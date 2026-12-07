@@ -4,6 +4,12 @@
 #include <wx/stdpaths.h>
 #include <wx/utils.h>
 
+#ifdef __WXMSW__
+// Порядок важен: winsock2.h должен идти до windows.h.
+// Но для ShellExecuteW winsock не нужен, поэтому подключаем только shellapi.
+#include <shellapi.h>
+#endif
+
 // ============================================================
 //  HelpManager
 // ============================================================
@@ -67,7 +73,6 @@ void HelpManager::showHelp(wxWindow* parent,
     }
 
     // Формируем URL вида file:///путь/к/файлу.html#anchor
-    // Заменяем обратные слеши на прямые (Windows -> URL)
     wxString urlPath = path;
     urlPath.Replace("\\", "/");
 
@@ -78,7 +83,19 @@ void HelpManager::showHelp(wxWindow* parent,
 
     Logger::info("HelpManager: открытие справки: " + url.ToStdString());
 
-    // Открываем в системном браузере
+#ifdef __WXMSW__
+    HINSTANCE result = ShellExecuteW(nullptr, L"open",
+                                     url.wc_str(), nullptr, nullptr,
+                                     SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) {
+        wxMessageBox(
+            wxString::Format(
+                "Не удалось открыть браузер для справки.\n\n"
+                "Вы можете открыть файл вручную:\n%s",
+                path),
+            "Справка", wxOK | wxICON_WARNING, parent);
+    }
+#else
     if (!wxLaunchDefaultBrowser(url)) {
         wxMessageBox(
             wxString::Format(
@@ -87,4 +104,5 @@ void HelpManager::showHelp(wxWindow* parent,
                 path),
             "Справка", wxOK | wxICON_WARNING, parent);
     }
+#endif
 }

@@ -32,15 +32,6 @@ void SettingsDialog::createControls() {
                                wxSP_ARROW_KEYS, 1, 3600, 5);
     grid->Add(pollCtrl_, 0);
 
-    grid->Add(new wxStaticText(this, wxID_ANY, "Раскладка плиток:"),
-              0, wxALIGN_CENTER_VERTICAL);
-    layoutChoice_ = new wxChoice(this, wxID_ANY);
-    layoutChoice_->Append("1 печь");
-    layoutChoice_->Append("2 печи");
-    layoutChoice_->Append("4 печи");
-    layoutChoice_->Append("8 печей");
-    grid->Add(layoutChoice_, 0);
-
     v->Add(grid, 0, wxEXPAND | wxALL, 12);
 
     confirmCheck_ = new wxCheckBox(this, wxID_ANY,
@@ -71,26 +62,11 @@ void SettingsDialog::createControls() {
 void SettingsDialog::fillControls() {
     pollCtrl_->SetValue(settings_.poll_interval_sec);
     confirmCheck_->SetValue(settings_.confirm_start);
-
-    int layoutIdx = 0;  // по умолчанию 1 печь
-    switch (settings_.last_layout) {
-    case 1: layoutIdx = 0; break;
-    case 2: layoutIdx = 1; break;
-    case 4: layoutIdx = 2; break;
-    case 8: layoutIdx = 3; break;
-    default: layoutIdx = 2; break;  // 4 по умолчанию
-    }
-    layoutChoice_->SetSelection(layoutIdx);
 }
 
 bool SettingsDialog::collectSettings() {
     settings_.poll_interval_sec = pollCtrl_->GetValue();
     settings_.confirm_start     = confirmCheck_->GetValue();
-
-    static const int layouts[] = { 1, 2, 4, 8 };
-    int sel = layoutChoice_->GetSelection();
-    if (sel == wxNOT_FOUND) sel = 2;  // 4 печи
-    settings_.last_layout = layouts[sel];
 
     // Остальные поля (last_user_name, last_device_id, window_x/y/w/h)
     // не редактируются здесь и сохраняются такими, какими были загружены.

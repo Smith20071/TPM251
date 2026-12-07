@@ -91,7 +91,6 @@ void MainFrame::createMenuBar() {
 
     wxMenu* logMenu = new wxMenu();
     logMenu->Append(ID_Log,       "События");
-    logMenu->Append(ID_Telemetry, "История");
     mb->Append(logMenu, "&Журнал");
 
     wxMenu* usersMenu = new wxMenu();
@@ -126,8 +125,6 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onImportDefaults, this, ID_ImportDefaults);
     Bind(wxEVT_MENU, &MainFrame::onHelpContents, this, ID_HelpContents);
     Bind(wxEVT_MENU, &MainFrame::onLog,       this, ID_Log);
-    for (int id : {ID_Telemetry})
-        Bind(wxEVT_MENU, &MainFrame::onStub, this, id);
 }
 
 void MainFrame::createStatusBar() {

@@ -26,7 +26,4 @@ private:
 
     // Поведение
     wxCheckBox* confirmCheck_;
-
-    // Раскладка
-    wxChoice* layoutChoice_;
 };

@@ -20,12 +20,11 @@ private:
         ID_Defaults,
         ID_Parts,
         ID_Log,
-        ID_Telemetry,
         ID_Users,
         ID_Settings,
         ID_Devices,
         ID_ImportDefaults,
-        ID_HelpContents,
+        ID_HelpContents,        // <-- должен быть здесь
     };
 
     void createMenuBar();

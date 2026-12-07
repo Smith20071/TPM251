@@ -32,7 +32,7 @@ public:
         fillFromDefault(d_);
         CentreOnParent();
 
-        HelpManager::bindF1(this, "edit_default");
+        HelpManager::bindF1(this, "dictionaries/defaults");
     }
 
 private:
