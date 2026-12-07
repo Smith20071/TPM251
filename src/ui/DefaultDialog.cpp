@@ -1,0 +1,471 @@
+#include "utils/HelpManager.h"
+#include "ui/DefaultDialog.h"
+#include "services/EventLog.h"
+#include <wx/spinctrl.h>
+#include <wx/statbox.h>
+#include <wx/grid.h>
+
+// ============================================================
+//  Вспомогательный диалог: редактирование шаблона
+// ============================================================
+namespace {
+
+constexpr int kMaxSteps = 5;
+
+class EditDefaultDialog : public wxDialog {
+public:
+    EditDefaultDialog(wxWindow* parent, Default& d, bool isNew,
+                      MaterialRepository& materials,
+                      ModeRepository& modes,
+                      CoolingRepository& cooling)
+        : wxDialog(parent, wxID_ANY,
+                   isNew ? "Новый шаблон" : "Редактирование шаблона",
+                   wxDefaultPosition, wxSize(950, 800),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
+        , d_(d)
+    {
+        materials.listVisible(materials_);
+        modes.listVisible(modes_);
+        cooling.listVisible(cooling_);
+
+        createControls();
+        fillFromDefault(d_);
+        CentreOnParent();
+
+        HelpManager::bindF1(this, "edit_default");
+    }
+
+private:
+    void createControls() {
+        wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+
+        // --- Верхняя часть ---
+        wxFlexGridSizer* top = new wxFlexGridSizer(4, 2, 8, 8);
+        top->AddGrowableCol(1, 1);
+
+        top->Add(new wxStaticText(this, wxID_ANY, "Имя шаблона:"), 0, wxALIGN_CENTER_VERTICAL);
+        nameCtrl_ = new wxTextCtrl(this, wxID_ANY);
+        nameCtrl_->SetName("field_name");
+        nameCtrl_->SetToolTip("Уникальное имя шаблона, например «Закалка 40Х в масле»");
+        top->Add(nameCtrl_, 1, wxEXPAND);
+
+        top->Add(new wxStaticText(this, wxID_ANY, "Материал:"), 0, wxALIGN_CENTER_VERTICAL);
+        materialChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& m : materials_)
+            materialChoice_->Append(wxString::FromUTF8(m.name));
+        materialChoice_->Bind(wxEVT_CHOICE, &EditDefaultDialog::onMaterialChanged, this);
+        materialChoice_->SetName("field_material");
+        materialChoice_->SetToolTip("Марка стали. ГОСТ и Группа подтягиваются автоматически.");
+        top->Add(materialChoice_, 1, wxEXPAND);
+
+        top->Add(new wxStaticText(this, wxID_ANY, "Режим:"), 0, wxALIGN_CENTER_VERTICAL);
+        modeChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& m : modes_)
+            modeChoice_->Append(wxString::FromUTF8(m.name));
+        modeChoice_->SetName("field_mode");
+        modeChoice_->SetToolTip("Тип операции: закалка, отпуск, отжиг, нормализация...");
+        top->Add(modeChoice_, 1, wxEXPAND);
+
+        top->Add(new wxStaticText(this, wxID_ANY, "Среда охлаждения:"), 0, wxALIGN_CENTER_VERTICAL);
+        coolingChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& c : cooling_)
+            coolingChoice_->Append(wxString::FromUTF8(c.name));
+        coolingChoice_->SetName("field_cooling");
+        coolingChoice_->SetToolTip("Среда охлаждения после нагрева: вода, масло, воздух...");
+        top->Add(coolingChoice_, 1, wxEXPAND);
+
+        v->Add(top, 0, wxEXPAND | wxALL, 12);
+
+        // --- Информация о материале ---
+        wxFlexGridSizer* info = new wxFlexGridSizer(2, 2, 4, 8);
+        info->AddGrowableCol(1, 1);
+        info->Add(new wxStaticText(this, wxID_ANY, "ГОСТ:"), 0, wxALIGN_CENTER_VERTICAL);
+        gostText_ = new wxStaticText(this, wxID_ANY, "—");
+        gostText_->SetForegroundColour(wxColour(100, 100, 100));
+        info->Add(gostText_, 1, wxEXPAND);
+
+        info->Add(new wxStaticText(this, wxID_ANY, "Группа:"), 0, wxALIGN_CENTER_VERTICAL);
+        groupText_ = new wxStaticText(this, wxID_ANY, "—");
+        groupText_->SetForegroundColour(wxColour(100, 100, 100));
+        info->Add(groupText_, 1, wxEXPAND);
+        v->Add(info, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
+        // --- Шаги (wxGrid) ---
+        wxStaticBoxSizer* box = new wxStaticBoxSizer(wxVERTICAL, this, "Шаги (1–5)");
+        
+        grid_ = new wxGrid(this, wxID_ANY);
+        grid_->CreateGrid(kMaxSteps, 5);
+        grid_->SetName("grid_steps");
+        grid_->SetToolTip("Шаги режима. Нажмите F1 для справки по выбранной ячейке.");
+        
+        // Внешний вид сетки
+        grid_->EnableDragRowSize(false);
+        grid_->SetColLabelSize(45); 
+        grid_->SetRowLabelSize(40); 
+        
+        // Заголовки строк (номера шагов)
+        for (int i = 0; i < kMaxSteps; ++i)
+            grid_->SetRowLabelValue(i, wxString::Format("%d", i + 1));
+            
+        // Заголовки колонок (перенос строки \n для "двухэтажности")
+        grid_->SetColLabelValue(0, "Температура\n°C");
+        grid_->SetColLabelValue(1, "Выход\nМин, мин");
+        grid_->SetColLabelValue(2, "Выход\nК, мин/мм");
+        grid_->SetColLabelValue(3, "Выдержка\nМин, мин");
+        grid_->SetColLabelValue(4, "Выдержка\nК, мин/мм");
+
+        // Ширина колонок
+        grid_->SetColSize(0, 110);
+        grid_->SetColSize(1, 110);
+        grid_->SetColSize(2, 110);
+        grid_->SetColSize(3, 110);
+        grid_->SetColSize(4, 110);
+
+        // Разрешаем редактирование только ячеек (не заголовков)
+        grid_->EnableEditing(true);
+
+        box->Add(grid_, 1, wxEXPAND | wxALL, 6);
+        v->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
+        // --- Примечание ---
+        wxStaticBoxSizer* noteBox = new wxStaticBoxSizer(wxVERTICAL, this, "Примечание (из справочника)");
+        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
+                                    wxDefaultPosition, wxSize(-1, 150),
+                                    wxTE_MULTILINE | wxTE_RICH2);
+        noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
+        v->Add(noteBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
+        v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
+            // F1 на сетке: определить ячейку и открыть справку с якорем
+        grid_->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+            if (event.GetKeyCode() != WXK_F1) {
+                event.Skip();
+                return;
+            }
+            int col = grid_->GetGridCursorCol();
+            wxString anchor;
+            switch (col) {
+                case 0: anchor = "field_temp"; break;
+                case 1: anchor = "field_min_rate"; break;
+                case 2: anchor = "field_coeff_rate"; break;
+                case 3: anchor = "field_min_hold"; break;
+                case 4: anchor = "field_coeff_hold"; break;
+            }
+            HelpManager::showHelp(this, "edit_default", anchor);
+        });
+        SetSizer(v);
+
+        Bind(wxEVT_BUTTON, &EditDefaultDialog::onOk, this, wxID_OK);
+        nameCtrl_->SetFocus();
+    }
+
+    void fillFromDefault(const Default& d) {
+        nameCtrl_->SetValue(wxString::FromUTF8(d.name));
+        notesCtrl_->SetValue(wxString::FromUTF8(d.notes));
+
+        for (size_t i = 0; i < materials_.size(); ++i)
+            if (materials_[i].id == d.material_id) { materialChoice_->SetSelection(i); break; }
+        for (size_t i = 0; i < modes_.size(); ++i)
+            if (modes_[i].id == d.mode_id) { modeChoice_->SetSelection(i); break; }
+        for (size_t i = 0; i < cooling_.size(); ++i)
+            if (cooling_[i].id == d.cooling_id) { coolingChoice_->SetSelection(i); break; }
+
+        wxCommandEvent dummy;
+        onMaterialChanged(dummy);
+
+        // Очистка полей
+        for (int i = 0; i < kMaxSteps; ++i) {
+            grid_->SetCellValue(i, 0, "0");
+            grid_->SetCellValue(i, 1, "0");
+            grid_->SetCellValue(i, 2, "0.0");
+            grid_->SetCellValue(i, 3, "0");
+            grid_->SetCellValue(i, 4, "0.0");
+        }
+        
+        // Заполнение из данных
+        for (const auto& s : d.steps) {
+            if (s.number >= 1 && s.number <= kMaxSteps) {
+                int i = s.number - 1;
+                grid_->SetCellValue(i, 0, wxString::Format("%d", s.temp));
+                grid_->SetCellValue(i, 1, wxString::Format("%d", s.min_rate));
+                grid_->SetCellValue(i, 2, wxString::Format("%.1f", s.coeff_rate));
+                grid_->SetCellValue(i, 3, wxString::Format("%d", s.min_hold));
+                grid_->SetCellValue(i, 4, wxString::Format("%.1f", s.coeff_hold));
+            }
+        }
+    }
+
+    void onMaterialChanged(wxCommandEvent&) {
+        int sel = materialChoice_->GetSelection();
+        if (sel != wxNOT_FOUND && sel < static_cast<int>(materials_.size())) {
+            const auto& m = materials_[sel];
+            gostText_->SetLabel(m.gost.empty() ? "—" : wxString::FromUTF8(m.gost));
+            groupText_->SetLabel(m.group_name.empty() ? "—" : wxString::FromUTF8(m.group_name));
+        } else {
+            gostText_->SetLabel("—");
+            groupText_->SetLabel("—");
+        }
+    }
+
+    bool collectToDefault() {
+        wxString name = nameCtrl_->GetValue().Trim().Trim(false);
+        if (name.IsEmpty()) {
+            wxMessageBox("Имя шаблона не может быть пустым.", "Ошибка", wxOK | wxICON_WARNING, this);
+            nameCtrl_->SetFocus();
+            return false;
+        }
+        if (materialChoice_->GetSelection() == wxNOT_FOUND ||
+            modeChoice_->GetSelection() == wxNOT_FOUND ||
+            coolingChoice_->GetSelection() == wxNOT_FOUND) {
+            wxMessageBox("Выберите материал, режим и среду охлаждения.", "Ошибка", wxOK | wxICON_WARNING, this);
+            return false;
+        }
+
+        d_.name = name.utf8_string();
+
+        int mi = materialChoice_->GetSelection();
+        d_.material_id   = materials_[mi].id;
+        d_.material_name = materials_[mi].name;
+        d_.material_gost = materials_[mi].gost;
+        d_.material_group = materials_[mi].group_name;
+
+        int moi = modeChoice_->GetSelection();
+        d_.mode_id   = modes_[moi].id;
+        d_.mode_name = modes_[moi].name;
+
+        int ci = coolingChoice_->GetSelection();
+        d_.cooling_id   = cooling_[ci].id;
+        d_.cooling_name = cooling_[ci].name;
+
+        d_.notes = notesCtrl_->GetValue().utf8_string();
+
+        d_.steps.clear();
+        int next_number = 1;
+        for (int i = 0; i < kMaxSteps; ++i) {
+            int temp = 0;
+            if (!grid_->GetCellValue(i, 0).ToInt(&temp) || temp <= 0) continue;
+            
+            DefaultStep s;
+            s.number     = next_number++;
+            s.temp       = temp;
+            
+            long minR = 0;
+            grid_->GetCellValue(i, 1).ToLong(&minR);
+            s.min_rate = static_cast<int>(minR);
+            
+            double coeffR = 0;
+            grid_->GetCellValue(i, 2).ToDouble(&coeffR);
+            s.coeff_rate = coeffR;
+            
+            long minH = 0;
+            grid_->GetCellValue(i, 3).ToLong(&minH);
+            s.min_hold = static_cast<int>(minH);
+            
+            double coeffH = 0;
+            grid_->GetCellValue(i, 4).ToDouble(&coeffH);
+            s.coeff_hold = coeffH;
+            
+            d_.steps.push_back(s);
+        }
+        if (d_.steps.empty()) {
+            wxMessageBox("Нужен хотя бы один шаг: укажите температуру > 0.", "Ошибка", wxOK | wxICON_WARNING, this);
+            return false;
+        }
+        return true;
+    }
+
+    void onOk(wxCommandEvent&) {
+        if (!collectToDefault()) return;
+        EndModal(wxID_OK);
+    }
+
+    Default&             d_;
+    std::vector<Material> materials_;
+    std::vector<Mode>     modes_;
+    std::vector<Cooling>  cooling_;
+
+    wxTextCtrl*       nameCtrl_;
+    wxChoice*         materialChoice_;
+    wxChoice*         modeChoice_;
+    wxChoice*         coolingChoice_;
+    wxTextCtrl*       notesCtrl_;
+    wxStaticText*     gostText_;
+    wxStaticText*     groupText_;
+    
+    wxGrid*           grid_;
+};
+
+} // namespace
+
+// ============================================================
+//  DefaultDialog
+// ============================================================
+DefaultDialog::DefaultDialog(wxWindow* parent,
+                             DefaultRepository&  repo,
+                             MaterialRepository& materials,
+                             ModeRepository&     modes,
+                             CoolingRepository&  cooling)
+    : wxDialog(parent, wxID_ANY, "Справочник шаблонов (режимы по умолчанию)",
+               wxDefaultPosition, wxSize(1000, 600),
+               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
+    , repo_(repo)
+    , materials_(materials)
+    , modes_(modes)
+    , cooling_(cooling)
+{
+    createControls();
+    reloadList();
+}
+
+void DefaultDialog::createControls() {
+    wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+
+    list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                           wxLC_REPORT | wxLC_SINGLE_SEL);
+    list_->AppendColumn("Имя шаблона", wxLIST_FORMAT_LEFT, 300);
+    list_->AppendColumn("Материал",    wxLIST_FORMAT_LEFT, 150);
+    list_->AppendColumn("Режим",       wxLIST_FORMAT_LEFT, 150);
+    list_->AppendColumn("Среда",       wxLIST_FORMAT_LEFT, 130);
+    list_->AppendColumn("Скрыт",       wxLIST_FORMAT_CENTER, 60);
+
+    v->Add(list_, 1, wxEXPAND | wxALL, 8);
+
+    wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
+    btnAdd_     = new wxButton(this, wxID_ANY, "Добавить");
+    btnEdit_    = new wxButton(this, wxID_ANY, "Изменить");
+    btnHide_    = new wxButton(this, wxID_ANY, "Скрыть");
+    btnRestore_ = new wxButton(this, wxID_ANY, "Восстановить");
+    btnClose_   = new wxButton(this, wxID_CANCEL, "Закрыть");
+
+    h->Add(btnAdd_,     0, wxRIGHT, 6);
+    h->Add(btnEdit_,    0, wxRIGHT, 6);
+    h->Add(btnHide_,    0, wxRIGHT, 6);
+    h->Add(btnRestore_, 0, wxRIGHT, 6);
+    h->AddStretchSpacer();
+    h->Add(btnClose_,   0);
+
+    v->Add(h, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
+    SetSizer(v);
+
+    Bind(wxEVT_BUTTON, &DefaultDialog::onAdd,     this, btnAdd_->GetId());
+    Bind(wxEVT_BUTTON, &DefaultDialog::onEdit,    this, btnEdit_->GetId());
+    Bind(wxEVT_BUTTON, &DefaultDialog::onHide,    this, btnHide_->GetId());
+    Bind(wxEVT_BUTTON, &DefaultDialog::onRestore, this, btnRestore_->GetId());
+    Bind(wxEVT_BUTTON, &DefaultDialog::onClose,   this, wxID_CANCEL);
+    Bind(wxEVT_LIST_ITEM_SELECTED,   &DefaultDialog::onSelectionChanged, this, list_->GetId());
+    Bind(wxEVT_LIST_ITEM_DESELECTED, &DefaultDialog::onSelectionChanged, this, list_->GetId());
+    Bind(wxEVT_LIST_ITEM_ACTIVATED,  &DefaultDialog::onItemActivated,    this, list_->GetId());
+
+    updateButtons();
+}
+
+void DefaultDialog::reloadList() {
+    if (!repo_.listAll(items_)) {
+        wxMessageBox("Не удалось загрузить шаблоны:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        items_.clear();
+    }
+    list_->DeleteAllItems();
+    long i = 0;
+    for (const auto& d : items_) {
+        long row = list_->InsertItem(i, wxString::FromUTF8(d.name));
+        list_->SetItem(row, 1, wxString::FromUTF8(d.material_name));
+        list_->SetItem(row, 2, wxString::FromUTF8(d.mode_name));
+        list_->SetItem(row, 3, wxString::FromUTF8(d.cooling_name));
+        list_->SetItem(row, 4, d.hidden ? "да" : "");
+        if (d.hidden) list_->SetItemTextColour(row, wxColour(150, 150, 150));
+        ++i;
+    }
+    updateButtons();
+}
+
+void DefaultDialog::updateButtons() {
+    Default* d = selectedDefault();
+    btnEdit_->Enable(d != nullptr);
+    btnHide_->Enable(d != nullptr && !d->hidden);
+    btnRestore_->Enable(d != nullptr && d->hidden);
+}
+
+Default* DefaultDialog::selectedDefault() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return nullptr;
+    return &items_[sel];
+}
+
+void DefaultDialog::onAdd(wxCommandEvent&) {
+    Default d;
+    EditDefaultDialog dlg(this, d, true, materials_, modes_, cooling_);
+    if (dlg.ShowModal() != wxID_OK) return;
+    if (!repo_.insert(d)) {
+        wxMessageBox("Не удалось добавить шаблон:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write("Создан шаблон",
+        wxString::Format("ID %d '%s', шагов: %d",
+            d.id, wxString::FromUTF8(d.name.c_str()), static_cast<int>(d.steps.size())));
+    reloadList();
+}
+
+void DefaultDialog::onEdit(wxCommandEvent&) {
+    Default* d = selectedDefault();
+    if (!d) return;
+    Default copy = *d;
+    EditDefaultDialog dlg(this, copy, false, materials_, modes_, cooling_);
+    if (dlg.ShowModal() != wxID_OK) return;
+    if (!repo_.update(copy)) {
+        wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    wxString ch;
+    EventLog::diff("Имя",      d->name,          copy.name,          ch);
+    EventLog::diff("Материал", d->material_name, copy.material_name, ch);
+    EventLog::diff("Режим",    d->mode_name,     copy.mode_name,     ch);
+    EventLog::diff("Среда",    d->cooling_name,  copy.cooling_name,  ch);
+    if (!ch.IsEmpty())
+        EventLog::write("Изменён шаблон",
+            wxString::Format("ID %d '%s': %s", d->id, wxString::FromUTF8(d->name.c_str()), ch));
+    reloadList();
+}
+
+void DefaultDialog::onHide(wxCommandEvent&) {
+    Default* d = selectedDefault();
+    if (!d) return;
+    if (!repo_.hide(d->id)) {
+        wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write("Скрыт шаблон",
+        wxString::Format("ID %d '%s'", d->id, wxString::FromUTF8(d->name.c_str())));
+    reloadList();
+}
+
+void DefaultDialog::onRestore(wxCommandEvent&) {
+    Default* d = selectedDefault();
+    if (!d) return;
+    Default copy = *d;
+    copy.hidden = false;
+    if (!repo_.update(copy)) {
+        wxMessageBox("Не удалось восстановить запись:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write("Восстановлен шаблон",
+        wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
+    reloadList();
+}
+
+void DefaultDialog::onClose(wxCommandEvent&) {
+    EndModal(wxID_OK);
+}
+
+void DefaultDialog::onSelectionChanged(wxListEvent&) {
+    updateButtons();
+}
+
+void DefaultDialog::onItemActivated(wxListEvent&) {
+    wxCommandEvent dummy;
+    onEdit(dummy);
+}

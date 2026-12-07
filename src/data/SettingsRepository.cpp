@@ -1,0 +1,81 @@
+#include "data/SettingsRepository.h"
+
+bool SettingsRepository::load(AppSettings& out) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT poll_interval_sec, confirm_start, last_user_name, "
+        "       last_layout, last_device_id, telemetry_scale, "
+        "       window_x, window_y, window_width, window_height "
+        "FROM app_settings WHERE id = 1";
+
+    if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+
+    if (sqlite3_step(stmt) != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        return false;
+    }
+
+    out.poll_interval_sec = sqlite3_column_int(stmt, 0);
+    out.confirm_start     = sqlite3_column_int(stmt, 1) != 0;
+
+    const unsigned char* user = sqlite3_column_text(stmt, 2);
+    out.last_user_name = user ? reinterpret_cast<const char*>(user) : "";
+
+    out.last_layout = sqlite3_column_int(stmt, 3);
+
+    // last_device_id: NULL -> 0
+    if (sqlite3_column_type(stmt, 4) == SQLITE_NULL)
+        out.last_device_id = 0;
+    else
+        out.last_device_id = sqlite3_column_int(stmt, 4);
+
+    out.telemetry_scale = sqlite3_column_int(stmt, 5);
+
+    out.window_x      = sqlite3_column_int(stmt, 6);
+    out.window_y      = sqlite3_column_int(stmt, 7);
+    out.window_width  = sqlite3_column_int(stmt, 8);
+    out.window_height = sqlite3_column_int(stmt, 9);
+
+    sqlite3_finalize(stmt);
+    return true;
+}
+
+bool SettingsRepository::save(const AppSettings& s) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "UPDATE app_settings SET "
+        "  poll_interval_sec = ?, confirm_start = ?, last_user_name = ?, "
+        "  last_layout = ?, last_device_id = ?, telemetry_scale = ?, "
+        "  window_x = ?, window_y = ?, window_width = ?, window_height = ? "
+        "WHERE id = 1";
+
+    if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+
+    sqlite3_bind_int (stmt, 1, s.poll_interval_sec);
+    sqlite3_bind_int (stmt, 2, s.confirm_start ? 1 : 0);
+    sqlite3_bind_text(stmt, 3, s.last_user_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 4, s.last_layout);
+
+    // last_device_id: 0 -> NULL
+    if (s.last_device_id > 0)
+        sqlite3_bind_int(stmt, 5, s.last_device_id);
+    else
+        sqlite3_bind_null(stmt, 5);
+
+    sqlite3_bind_int (stmt, 6, s.telemetry_scale);
+    sqlite3_bind_int (stmt, 7, s.window_x);
+    sqlite3_bind_int (stmt, 8, s.window_y);
+    sqlite3_bind_int (stmt, 9, s.window_width);
+    sqlite3_bind_int (stmt, 10, s.window_height);
+
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
+    sqlite3_finalize(stmt);
+    return ok;
+}

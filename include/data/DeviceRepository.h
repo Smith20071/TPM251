@@ -1,0 +1,24 @@
+#pragma once
+#include <vector>
+#include "data/Database.h"
+#include "data/Models.h"
+
+class DeviceRepository {
+public:
+    explicit DeviceRepository(Database& db) : db_(db) {}
+
+    // Все 8 печей, сортировка: sort_order, id
+    bool listAll(std::vector<Device>& out);
+
+    // Одна печь по id (1..8)
+    bool getById(int id, Device& out);
+
+    // Обновить (по d.id). Записи фиксированы — insert/delete нет.
+    bool update(const Device& d);
+
+    const std::string& lastError() const { return last_error_; }
+
+private:
+    Database& db_;
+    std::string last_error_;
+};

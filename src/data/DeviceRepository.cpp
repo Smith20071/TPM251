@@ -1,0 +1,112 @@
+#include "data/DeviceRepository.h"
+
+namespace {
+
+void fillDevice(sqlite3_stmt* stmt, Device& d) {
+    d.id         = sqlite3_column_int(stmt, 0);
+    
+    const unsigned char* n = sqlite3_column_text(stmt, 1);
+    d.name       = n ? reinterpret_cast<const char*>(n) : "";
+    
+    const unsigned char* h = sqlite3_column_text(stmt, 2);
+    d.host       = h ? reinterpret_cast<const char*>(h) : "";
+    
+    d.port       = sqlite3_column_int(stmt, 3);
+    d.addr       = sqlite3_column_int(stmt, 4);
+    d.enable     = sqlite3_column_int(stmt, 5) != 0;
+    d.sort_order = sqlite3_column_int(stmt, 6);
+    
+    const unsigned char* nt = sqlite3_column_text(stmt, 7);
+    d.notes      = nt ? reinterpret_cast<const char*>(nt) : "";
+
+    // last_part_id: NULL -> 0
+    if (sqlite3_column_type(stmt, 8) == SQLITE_NULL)
+        d.last_part_id = 0;
+    else
+        d.last_part_id = sqlite3_column_int(stmt, 8);
+    
+    const unsigned char* u = sqlite3_column_text(stmt, 9);
+    d.updated_at = u ? reinterpret_cast<const char*>(u) : "";
+}
+
+const char* kSelectCols =
+    "SELECT id, name, host, port, addr, enable, sort_order, notes, "
+    "       last_part_id, updated_at "
+    "FROM devices ";
+
+} // namespace
+
+bool DeviceRepository::listAll(std::vector<Device>& out) {
+    out.clear();
+    sqlite3_stmt* stmt = nullptr;
+    std::string sql = std::string(kSelectCols) + "ORDER BY sort_order, id";
+    
+    if (sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        Device d;
+        fillDevice(stmt, d);
+        out.push_back(d);
+    }
+    sqlite3_finalize(stmt);
+    return true;
+}
+
+bool DeviceRepository::getById(int id, Device& out) {
+    sqlite3_stmt* stmt = nullptr;
+    std::string sql = std::string(kSelectCols) + "WHERE id = ?";
+    
+    if (sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    sqlite3_bind_int(stmt, 1, id);
+    
+    bool found = false;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        fillDevice(stmt, out);
+        found = true;
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+bool DeviceRepository::update(const Device& d) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "UPDATE devices SET "
+        "  name = ?, host = ?, port = ?, addr = ?, "
+        "  enable = ?, sort_order = ?, notes = ?, "
+        "  last_part_id = ?, "
+        "  updated_at = datetime('now','localtime') "
+        "WHERE id = ?";
+        
+    if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    
+    sqlite3_bind_text(stmt, 1, d.name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, d.host.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 3, d.port);
+    sqlite3_bind_int (stmt, 4, d.addr);
+    sqlite3_bind_int (stmt, 5, d.enable ? 1 : 0);
+    sqlite3_bind_int (stmt, 6, d.sort_order);
+    sqlite3_bind_text(stmt, 7, d.notes.c_str(), -1, SQLITE_TRANSIENT);
+
+    // last_part_id: 0 -> NULL
+    if (d.last_part_id > 0)
+        sqlite3_bind_int(stmt, 8, d.last_part_id);
+    else
+        sqlite3_bind_null(stmt, 8);
+
+    sqlite3_bind_int (stmt, 9, d.id);
+
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
+    sqlite3_finalize(stmt);
+    
+    return ok;
+}

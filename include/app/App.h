@@ -1,0 +1,18 @@
+#pragma once
+#include <wx/wx.h>
+#include <memory>
+#include "data/Database.h"
+#include "modbus/DeviceManager.h"
+
+class App : public wxApp {
+public:
+    virtual bool OnInit() override;
+    virtual int  OnExit() override;
+
+    Database&       db()       { return *db_; }
+    DeviceManager&  devices()  { return *devices_; }
+
+private:
+    std::unique_ptr<Database>      db_;
+    std::unique_ptr<DeviceManager> devices_;
+};

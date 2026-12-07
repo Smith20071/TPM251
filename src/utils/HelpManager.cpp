@@ -1,0 +1,90 @@
+#include "utils/HelpManager.h"
+#include "utils/Logger.h"
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
+#include <wx/utils.h>
+
+// ============================================================
+//  HelpManager
+// ============================================================
+wxString HelpManager::helpDir() {
+    wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+    return exePath.GetPath() + wxFILE_SEP_PATH +
+           "data" + wxFILE_SEP_PATH +
+           "help" + wxFILE_SEP_PATH;
+}
+
+void HelpManager::bindF1(wxWindow* form, const wxString& contextName) {
+    if (!form) return;
+
+    if (!contextName.IsEmpty()) {
+        form->SetName(contextName);
+    }
+
+    form->Bind(wxEVT_CHAR_HOOK,
+        [form](wxKeyEvent& event) {
+            if (event.GetKeyCode() == WXK_F1) {
+                wxString context = form->GetName();
+
+                wxWindow* focused = wxWindow::FindFocus();
+                wxString anchor;
+                if (focused && focused != form) {
+                    anchor = focused->GetName();
+                }
+
+                HelpManager::showHelp(form, context, anchor);
+                return;
+            }
+            event.Skip();
+        });
+}
+
+void HelpManager::showHelp(wxWindow* parent,
+                           const wxString& context,
+                           const wxString& anchor) {
+    if (context.IsEmpty()) {
+        wxMessageBox("Для этого окна справка не настроена.",
+                     "Справка", wxOK | wxICON_INFORMATION, parent);
+        return;
+    }
+
+    wxString fileName = context;
+    if (fileName.Find('.') == wxNOT_FOUND) {
+        fileName += ".html";
+    }
+
+    wxString path = helpDir() + fileName;
+
+    if (!wxFileName::FileExists(path)) {
+        Logger::info("HelpManager: файл справки не найден: " + path.ToStdString());
+        wxMessageBox(
+            wxString::Format(
+                "Файл справки для этого окна ещё не создан.\n\n"
+                "Ожидаемый путь:\n%s",
+                path),
+            "Справка", wxOK | wxICON_INFORMATION, parent);
+        return;
+    }
+
+    // Формируем URL вида file:///путь/к/файлу.html#anchor
+    // Заменяем обратные слеши на прямые (Windows -> URL)
+    wxString urlPath = path;
+    urlPath.Replace("\\", "/");
+
+    wxString url = "file:///" + urlPath;
+    if (!anchor.IsEmpty()) {
+        url += "#" + anchor;
+    }
+
+    Logger::info("HelpManager: открытие справки: " + url.ToStdString());
+
+    // Открываем в системном браузере
+    if (!wxLaunchDefaultBrowser(url)) {
+        wxMessageBox(
+            wxString::Format(
+                "Не удалось открыть браузер для справки.\n\n"
+                "Вы можете открыть файл вручную:\n%s",
+                path),
+            "Справка", wxOK | wxICON_WARNING, parent);
+    }
+}

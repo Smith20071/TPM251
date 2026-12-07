@@ -1,0 +1,296 @@
+#include "services/EventLog.h"
+#include "ui/CoolingDialog.h"
+#include <wx/spinctrl.h>
+#include <algorithm>
+
+// ============================================================
+//  Вспомогательный диалог: редактирование одной записи
+// ============================================================
+namespace {
+
+class EditCoolingDialog : public wxDialog {
+public:
+    EditCoolingDialog(wxWindow* parent, Cooling& c, bool isNew)
+        : wxDialog(parent, wxID_ANY,
+                   isNew ? "Новая среда охлаждения" : "Редактирование среды охлаждения",
+                   wxDefaultPosition, wxSize(420, 280))
+        , c_(c)
+    {
+        wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+        wxFlexGridSizer* grid = new wxFlexGridSizer(3, 2, 8, 8);
+        grid->AddGrowableCol(1, 1);
+
+        grid->Add(new wxStaticText(this, wxID_ANY, "Название:"),
+                  0, wxALIGN_CENTER_VERTICAL);
+        nameCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(c_.name));
+        grid->Add(nameCtrl_, 1, wxEXPAND);
+
+        grid->Add(new wxStaticText(this, wxID_ANY, "Порядок:"),
+                  0, wxALIGN_CENTER_VERTICAL);
+        sortCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                                   wxDefaultPosition, wxDefaultSize,
+                                   wxSP_ARROW_KEYS, 0, 9999, c_.sort_order);
+        grid->Add(sortCtrl_, 0);
+
+        grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
+                  0, wxALIGN_TOP);
+        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(c_.notes),
+                                    wxDefaultPosition, wxSize(-1, 80),
+                                    wxTE_MULTILINE);
+        grid->Add(notesCtrl_, 1, wxEXPAND);
+
+        v->Add(grid, 1, wxEXPAND | wxALL, 12);
+        v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
+        SetSizer(v);
+
+        Bind(wxEVT_BUTTON, &EditCoolingDialog::onOk, this, wxID_OK);
+        nameCtrl_->SetFocus();
+        CentreOnParent();
+    }
+
+private:
+    void onOk(wxCommandEvent&) {
+        wxString name = nameCtrl_->GetValue().Trim().Trim(false);
+        if (name.IsEmpty()) {
+            wxMessageBox("Название не может быть пустым.", "Ошибка",
+                         wxOK | wxICON_WARNING, this);
+            nameCtrl_->SetFocus();
+            return;
+        }
+        c_.name       = name.utf8_string();
+        c_.sort_order = sortCtrl_->GetValue();
+        c_.notes      = notesCtrl_->GetValue().utf8_string();
+        EndModal(wxID_OK);
+    }
+
+    Cooling&    c_;
+    wxTextCtrl* nameCtrl_;
+    wxSpinCtrl* sortCtrl_;
+    wxTextCtrl* notesCtrl_;
+};
+
+} // namespace
+
+// ============================================================
+//  CoolingDialog
+// ============================================================
+CoolingDialog::CoolingDialog(wxWindow* parent, CoolingRepository& repo)
+    : wxDialog(parent, wxID_ANY, "Справочник сред охлаждения",
+               wxDefaultPosition, wxSize(700, 500),
+               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
+    , repo_(repo)
+{
+    createControls();
+    reloadList();
+}
+
+void CoolingDialog::createControls() {
+    wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+
+    list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                           wxLC_REPORT | wxLC_SINGLE_SEL);
+    list_->AppendColumn("Название",  wxLIST_FORMAT_LEFT, 260);
+    list_->AppendColumn("Порядок",   wxLIST_FORMAT_RIGHT, 80);
+    list_->AppendColumn("Скрыт",     wxLIST_FORMAT_CENTER, 70);
+    list_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 260);
+
+    v->Add(list_, 1, wxEXPAND | wxALL, 8);
+
+    wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
+    btnAdd_     = new wxButton(this, wxID_ANY, "Добавить");
+    btnEdit_    = new wxButton(this, wxID_ANY, "Изменить");
+    btnHide_    = new wxButton(this, wxID_ANY, "Скрыть");
+    btnRestore_ = new wxButton(this, wxID_ANY, "Восстановить");
+    btnClose_   = new wxButton(this, wxID_CANCEL, "Закрыть");
+
+    h->Add(btnAdd_,     0, wxRIGHT, 6);
+    h->Add(btnEdit_,    0, wxRIGHT, 6);
+    h->Add(btnHide_,    0, wxRIGHT, 6);
+    h->Add(btnRestore_, 0, wxRIGHT, 6);
+    h->AddStretchSpacer();
+    h->Add(btnClose_,   0);
+
+    v->Add(h, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
+    SetSizer(v);
+
+    Bind(wxEVT_BUTTON, &CoolingDialog::onAdd,     this, btnAdd_->GetId());
+    Bind(wxEVT_BUTTON, &CoolingDialog::onEdit,    this, btnEdit_->GetId());
+    Bind(wxEVT_BUTTON, &CoolingDialog::onHide,    this, btnHide_->GetId());
+    Bind(wxEVT_BUTTON, &CoolingDialog::onRestore, this, btnRestore_->GetId());
+    Bind(wxEVT_BUTTON, &CoolingDialog::onClose,   this, wxID_CANCEL);
+    Bind(wxEVT_LIST_ITEM_SELECTED,   &CoolingDialog::onSelectionChanged, this, list_->GetId());
+    Bind(wxEVT_LIST_ITEM_DESELECTED, &CoolingDialog::onSelectionChanged, this, list_->GetId());
+    Bind(wxEVT_LIST_COL_CLICK,       &CoolingDialog::onColumnClick,      this, list_->GetId());
+    Bind(wxEVT_LIST_ITEM_ACTIVATED, &CoolingDialog::onItemActivated, this, list_->GetId());
+
+    updateButtons();
+}
+
+void CoolingDialog::applySort() {
+    std::sort(items_.begin(), items_.end(), [this](const Cooling& a, const Cooling& b) {
+        int cmp = 0;
+        switch (sortColumn_) {
+        case 0:
+            cmp = a.name.compare(b.name);
+            break;
+        case 1:
+            cmp = (a.sort_order < b.sort_order) ? -1 : (a.sort_order > b.sort_order ? 1 : 0);
+            break;
+        case 2:
+            cmp = (a.hidden < b.hidden) ? -1 : (a.hidden > b.hidden ? 1 : 0);
+            break;
+        case 3:
+            cmp = a.notes.compare(b.notes);
+            break;
+        default:
+            cmp = 0;
+            break;
+        }
+        return sortAsc_ ? (cmp < 0) : (cmp > 0);
+    });
+}
+
+void CoolingDialog::fillList() {
+    list_->DeleteAllItems();
+
+    wxString cols[] = { "Название", "Порядок", "Скрыт", "Примечание" };
+    for (int i = 0; i < 4; ++i) {
+        wxString title = cols[i];
+        if (i == sortColumn_) {
+            title += " ";
+            title += wxString(wxUniChar(sortAsc_ ? 0x25B2 : 0x25BC));
+        }
+        wxListItem info;
+        info.SetMask(wxLIST_MASK_TEXT);
+        info.SetText(title);
+        info.SetColumn(i);
+        list_->SetColumn(i, info);
+    }
+
+    long row = 0;
+    for (const auto& c : items_) {
+        long id = list_->InsertItem(row, wxString::FromUTF8(c.name));
+        list_->SetItem(id, 1, wxString::Format("%d", c.sort_order));
+        list_->SetItem(id, 2, c.hidden ? "да" : "");
+        list_->SetItem(id, 3, wxString::FromUTF8(c.notes));
+        if (c.hidden) list_->SetItemTextColour(id, wxColour(150, 150, 150));
+        ++row;
+    }
+}
+
+void CoolingDialog::reloadList() {
+    if (!repo_.listAll(items_)) {
+        wxMessageBox("Не удалось загрузить среды охлаждения:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        items_.clear();
+    }
+    applySort();
+    fillList();
+    updateButtons();
+}
+
+void CoolingDialog::updateButtons() {
+    Cooling* c = selectedCooling();
+    btnEdit_->Enable(c != nullptr);
+    btnHide_->Enable(c != nullptr && !c->hidden);
+    btnRestore_->Enable(c != nullptr && c->hidden);
+}
+
+Cooling* CoolingDialog::selectedCooling() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return nullptr;
+    return &items_[sel];
+}
+
+void CoolingDialog::onAdd(wxCommandEvent&) {
+    Cooling c;
+    c.sort_order = 0;
+    EditCoolingDialog dlg(this, c, true);
+    if (dlg.ShowModal() != wxID_OK) return;
+    if (!repo_.insert(c)) {
+        wxMessageBox("Не удалось добавить среду:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write("Создана среда охлаждения",
+        wxString::Format("ID %d '%s'", c.id, wxString::FromUTF8(c.name.c_str())));
+    reloadList();
+}
+
+void CoolingDialog::onEdit(wxCommandEvent&) {
+    Cooling* c = selectedCooling();
+    if (!c) return;
+    Cooling copy = *c;
+    EditCoolingDialog dlg(this, copy, false);
+    if (dlg.ShowModal() != wxID_OK) return;
+    if (!repo_.update(copy)) {
+        wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    // --- Логирование изменений ---
+    wxString ch;
+    EventLog::diff("Название", c->name,       copy.name,       ch);
+    EventLog::diff("Порядок",  c->sort_order, copy.sort_order, ch);
+    if (!ch.IsEmpty())
+        EventLog::write("Изменена среда охлаждения",
+            wxString::Format("ID %d '%s': %s",
+                c->id, wxString::FromUTF8(c->name.c_str()), ch));
+
+    reloadList();
+}
+
+void CoolingDialog::onHide(wxCommandEvent&) {
+    Cooling* c = selectedCooling();
+    if (!c) return;
+    if (!repo_.hide(c->id)) {
+        wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write("Скрыта среда охлаждения",
+        wxString::Format("ID %d '%s'", c->id, wxString::FromUTF8(c->name.c_str())));
+    reloadList();
+}
+
+void CoolingDialog::onRestore(wxCommandEvent&) {
+    Cooling* c = selectedCooling();
+    if (!c) return;
+    Cooling copy = *c;
+    copy.hidden = false;
+    if (!repo_.update(copy)) {
+        wxMessageBox("Не удалось восстановить запись:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write("Восстановлена среда охлаждения",
+        wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
+    reloadList();
+}
+
+void CoolingDialog::onClose(wxCommandEvent&) {
+    EndModal(wxID_OK);
+}
+
+void CoolingDialog::onSelectionChanged(wxListEvent&) {
+    updateButtons();
+}
+
+void CoolingDialog::onColumnClick(wxListEvent& event) {
+    int col = event.GetColumn();
+    if (col == sortColumn_) {
+        sortAsc_ = !sortAsc_;
+    } else {
+        sortColumn_ = col;
+        sortAsc_ = true;
+    }
+    applySort();
+    fillList();
+    updateButtons();
+}
+
+void CoolingDialog::onItemActivated(wxListEvent&) {
+    wxCommandEvent dummy;
+    onEdit(dummy);
+}

@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "name": "Win32",
+            "includePath": [
+                "${workspaceFolder}/include",
+                "${workspaceFolder}/third_party/sqlite",
+                "C:/wxWidgets/include",
+                "C:/wxWidgets/lib/gcc_lib/mswu"
+            ],
+            "defines": [
+                "_UNICODE",
+                "UNICODE",
+                "__WXMSW__",
+                "NDEBUG"
+            ],
+            "compilerPath": "C:/msys64/mingw64/bin/g++.exe",
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "windows-gcc-x64"
+        }
+    ],
+    "version": 4
+}

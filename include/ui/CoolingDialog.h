@@ -1,0 +1,40 @@
+#pragma once
+#include <wx/wx.h>
+#include <wx/listctrl.h>
+#include "data/Models.h"
+#include "data/CoolingRepository.h"
+
+class CoolingDialog : public wxDialog {
+public:
+    CoolingDialog(wxWindow* parent, CoolingRepository& repo);
+
+private:
+    void createControls();
+    void reloadList();
+    void fillList();
+    void applySort();
+    void updateButtons();
+    Cooling* selectedCooling();
+
+    void onAdd(wxCommandEvent&);
+    void onEdit(wxCommandEvent&);
+    void onHide(wxCommandEvent&);
+    void onRestore(wxCommandEvent&);
+    void onClose(wxCommandEvent&);
+    void onSelectionChanged(wxListEvent&);
+    void onColumnClick(wxListEvent&);
+    void onItemActivated(wxListEvent&);
+
+    CoolingRepository& repo_;
+    std::vector<Cooling> items_;
+
+    wxListCtrl* list_;
+    wxButton*   btnAdd_;
+    wxButton*   btnEdit_;
+    wxButton*   btnHide_;
+    wxButton*   btnRestore_;
+    wxButton*   btnClose_;
+
+    int  sortColumn_ = 0;
+    bool sortAsc_    = true;
+};

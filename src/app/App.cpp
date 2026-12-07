@@ -1,0 +1,135 @@
+#include "app/App.h"
+#include "ui/MainFrame.h"
+#include "ui/LoginDialog.h"
+#include "data/SettingsRepository.h"
+#include "data/DeviceRepository.h"
+#include "services/EventLog.h"
+#include "services/TelemetryLog.h"
+#include "utils/Logger.h"
+#include <wx/stdpaths.h>
+#include <wx/filename.h>
+
+bool App::OnInit() {
+    // Путь к БД и логу
+    wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+    wxString dataDir = exePath.GetPath() + wxFILE_SEP_PATH + "data";
+    if (!wxFileName::DirExists(dataDir))
+        wxFileName::Mkdir(dataDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+    wxString dbPath  = dataDir + wxFILE_SEP_PATH + "heatcontrol.db";
+    wxString logPath = dataDir + wxFILE_SEP_PATH + "heatcontrol.log";
+
+    Logger::init(logPath.ToStdString());
+    Logger::info("=== Запуск приложения ===");
+    Logger::info("Путь к БД: " + dbPath.ToStdString());
+
+    // Открытие БД
+    db_ = std::make_unique<Database>();
+    if (!db_->open(dbPath.ToStdString())) {
+        Logger::error("Не удалось открыть БД: " + db_->lastError());
+        wxMessageBox(wxString::Format("Не удалось открыть БД:\n%s\n\nОшибка: %s",
+                        dbPath, db_->lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR);
+        return false;
+    }
+    Logger::info("БД открыта");
+
+    if (!db_->initSchema()) {
+        Logger::error("Не удалось создать схему: " + db_->lastError());
+        wxMessageBox(wxString::Format("Не удалось создать схему:\n%s",
+                        db_->lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR);
+        return false;
+    }
+    Logger::info("Схема инициализирована");
+
+    EventLog::init(db_.get());
+    TelemetryLog::init(db_.get());
+
+    // Настройки
+    SettingsRepository settings(*db_);
+    AppSettings cfg;
+    if (!settings.load(cfg)) {
+        Logger::error("Не удалось загрузить настройки: " + settings.lastError());
+        wxMessageBox("Не удалось загрузить настройки:\n"
+                     + wxString::FromUTF8(settings.lastError())
+                     + "\n\nБудут использованы значения по умолчанию.",
+                     "Настройки", wxOK | wxICON_WARNING);
+    } else {
+        Logger::info("Настройки загружены (poll=" + std::to_string(cfg.poll_interval_sec) + " с)");
+    }
+
+    // Вход
+    Logger::info("Показ окна входа...");
+    LoginDialog dlg(nullptr, wxString::FromUTF8(cfg.last_user_name));
+    if (dlg.ShowModal() != wxID_OK) {
+        Logger::info("Вход отменён пользователем");
+        EventLog::write("Отмена входа", "Окно входа закрыто без авторизации");
+        return false;
+    }
+
+    Logger::info("Вход выполнен: " + dlg.user().name);
+    EventLog::setUser(dlg.user());
+    EventLog::write("Вход в систему", "Пользователь: " + dlg.user().name);
+
+    cfg.last_user_name = dlg.user().name;
+    settings.save(cfg);
+
+    // Менеджер устройств
+    Logger::info("Создание DeviceManager...");
+    devices_ = std::make_unique<DeviceManager>();
+
+    // Главное окно
+    Logger::info("Создание MainFrame...");
+    MainFrame* frame = new MainFrame(dlg.user(), *devices_);
+    Logger::info("MainFrame создан");
+
+    SetTopWindow(frame);
+    devices_->setSink(frame);
+    Logger::info("Sink установлен");
+
+    // Запуск потоков для включённых печей
+    {
+        DeviceRepository deviceRepo(*db_);
+        std::vector<Device> devs;
+        if (deviceRepo.listAll(devs)) {
+            int started = 0;
+            for (const auto& d : devs) {
+                if (d.enable && !d.host.empty()) {
+                    Logger::info(wxString::Format("Запуск потока печи %d (%s @ %s:%d)",
+                        d.id,
+                        wxString::FromUTF8(d.name),
+                        wxString::FromUTF8(d.host),
+                        d.port));
+                    devices_->startDevice(d, cfg.poll_interval_sec);
+                    ++started;
+                }
+            }
+            Logger::info("Запущено потоков: " + std::to_string(started));
+        } else {
+            Logger::error("Не удалось прочитать список устройств: " + deviceRepo.lastError());
+        }
+    }
+
+    Logger::info("Показ MainFrame...");
+    frame->Show(true);
+    Logger::info("MainFrame показан, OnInit завершён");
+    return true;
+}
+
+int App::OnExit() {
+    Logger::info("=== OnExit ===");
+
+    if (devices_) {
+        Logger::info("Остановка потоков устройств...");
+        devices_->stopAll();
+        Logger::info("Потоки остановлены");
+    }
+
+    EventLog::write("Выход из системы", "Приложение завершено");
+
+    devices_.reset();
+    db_.reset();
+    Logger::info("=== Приложение завершено ===");
+    Logger::close();
+    return 0;
+}

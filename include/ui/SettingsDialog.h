@@ -1,0 +1,32 @@
+#pragma once
+#include <wx/wx.h>
+#include <wx/spinctrl.h>
+#include <wx/choice.h>
+#include "data/Models.h"
+#include "data/SettingsRepository.h"
+
+class SettingsDialog : public wxDialog {
+public:
+    SettingsDialog(wxWindow* parent, SettingsRepository& repo);
+
+private:
+    void createControls();
+    void fillControls();
+    bool collectSettings();
+
+    void onSave(wxCommandEvent&);
+    void onClose(wxCommandEvent&);
+
+    SettingsRepository& repo_;
+    AppSettings         settings_;
+    AppSettings         oldSettings_;   // снимок «было» для логирования
+
+    // Опрос и телеметрия
+    wxSpinCtrl* pollCtrl_;
+
+    // Поведение
+    wxCheckBox* confirmCheck_;
+
+    // Раскладка
+    wxChoice* layoutChoice_;
+};
