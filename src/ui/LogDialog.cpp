@@ -52,7 +52,7 @@ void LogDialog::applySort() {
             cmp = a.device_name.compare(b.device_name);
             break;
         case 2: // Событие
-            cmp = a.event.compare(b.event);
+            cmp = a.event_name.compare(b.event_name);
             break;
         case 3: // Оператор
             cmp = a.operator_name.compare(b.operator_name);
@@ -88,11 +88,10 @@ void LogDialog::fillList() {
     long row = 0;
     for (const auto& e : items_) {
         long id = list_->InsertItem(row, wxString::FromUTF8(e.created_at));
-        // Для системных событий (device_id == 0) — пустая ячейка
         list_->SetItem(id, 1, e.device_id > 0
                               ? wxString::FromUTF8(e.device_name)
                               : wxString(""));
-        list_->SetItem(id, 2, wxString::FromUTF8(e.event));
+        list_->SetItem(id, 2, wxString::FromUTF8(e.event_name));
         list_->SetItem(id, 3, wxString::FromUTF8(e.operator_name));
         list_->SetItem(id, 4, wxString::FromUTF8(e.details));
         ++row;
@@ -124,7 +123,6 @@ void LogDialog::onColumnClick(wxListEvent& event) {
         sortAsc_ = !sortAsc_;
     } else {
         sortColumn_ = col;
-        // Для времени по умолчанию новые сверху, для остальных — по возрастанию
         sortAsc_ = (col != 0);
     }
     applySort();

@@ -302,7 +302,7 @@ void UserDialog::onAdd(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создан пользователь",
+    EventLog::write(EventType::UserCreated,
         wxString::Format("ID %d '%s', админ: %s",
             u.id, wxString::FromUTF8(u.name.c_str()),
             u.is_admin ? "да" : "нет"));
@@ -325,7 +325,7 @@ void UserDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Имя",   u->name,    copy.name,     ch);
     EventLog::diff("Админ", u->is_admin, copy.is_admin, ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменён пользователь",
+        EventLog::write(EventType::UserUpdated,
             wxString::Format("ID %d '%s': %s", u->id, wxString::FromUTF8(u->name.c_str()), ch));
     reloadList();
 }
@@ -340,7 +340,7 @@ void UserDialog::onChangePassword(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Сменён пароль",
+    EventLog::write(EventType::UserPasswordChanged,
         wxString::Format("Пользователь ID %d '%s'",
             u->id, wxString::FromUTF8(u->name.c_str())));
     wxMessageBox(wxString::Format("Пароль пользователя «%s» изменён.",
@@ -370,7 +370,7 @@ void UserDialog::onHide(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Скрыт пользователь",
+    EventLog::write(EventType::UserHidden,
         wxString::Format("ID %d '%s'", u->id, wxString::FromUTF8(u->name.c_str())));
     reloadList();
 }
@@ -385,7 +385,7 @@ void UserDialog::onRestore(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Восстановлен пользователь",
+    EventLog::write(EventType::UserRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
 }

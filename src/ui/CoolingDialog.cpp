@@ -212,7 +212,7 @@ void CoolingDialog::onAdd(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создана среда охлаждения",
+    EventLog::write(EventType::CoolingCreated,
         wxString::Format("ID %d '%s'", c.id, wxString::FromUTF8(c.name.c_str())));
     reloadList();
 }
@@ -234,9 +234,8 @@ void CoolingDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Название", c->name,       copy.name,       ch);
     EventLog::diff("Порядок",  c->sort_order, copy.sort_order, ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменена среда охлаждения",
-            wxString::Format("ID %d '%s': %s",
-                c->id, wxString::FromUTF8(c->name.c_str()), ch));
+        EventLog::write(EventType::CoolingUpdated,
+            wxString::Format("ID %d '%s': %s", c->id, wxString::FromUTF8(c->name.c_str()), ch));
 
     reloadList();
 }
@@ -249,7 +248,7 @@ void CoolingDialog::onHide(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Скрыта среда охлаждения",
+    EventLog::write(EventType::CoolingHidden,
         wxString::Format("ID %d '%s'", c->id, wxString::FromUTF8(c->name.c_str())));
     reloadList();
 }
@@ -264,7 +263,7 @@ void CoolingDialog::onRestore(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Восстановлена среда охлаждения",
+    EventLog::write(EventType::CoolingRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
 }

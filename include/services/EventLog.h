@@ -6,17 +6,85 @@
 
 class Database;
 
+// ============================================================
+//  Типы событий (совпадают с id в таблице event_types)
+// ============================================================
+enum class EventType : int {
+    // Пользователи (1–8)
+    Login               = 1,
+    Logout              = 2,
+    LoginCancelled      = 3,
+    UserCreated         = 4,
+    UserUpdated         = 5,
+    UserHidden          = 6,
+    UserRestored        = 7,
+    UserPasswordChanged = 8,
+
+    // Справочники (10–25)
+    MaterialCreated     = 10,
+    MaterialUpdated     = 11,
+    MaterialHidden      = 12,
+    MaterialRestored    = 13,
+    ModeCreated         = 14,
+    ModeUpdated         = 15,
+    ModeHidden          = 16,
+    ModeRestored        = 17,
+    CoolingCreated      = 18,
+    CoolingUpdated      = 19,
+    CoolingHidden       = 20,
+    CoolingRestored     = 21,
+    DefaultCreated      = 22,
+    DefaultUpdated      = 23,
+    DefaultHidden       = 24,
+    DefaultRestored     = 25,
+
+    // Рецепты (30–33)
+    PartCreated         = 30,
+    PartUpdated         = 31,
+    PartDeleted         = 32,
+    PartCopied          = 33,
+
+    // Печи и команды (40–47)
+    DeviceUpdated       = 40,
+    ProgramLoaded       = 41,
+    ProgramStarted      = 42,
+    ProgramStopped      = 43,
+    CommandError        = 44,
+    DeviceDisconnected  = 45,
+    DeviceReconnected   = 46,
+    DeviceAlarm         = 47,
+
+    // Настройки (50–51)
+    SettingsUpdated     = 50,
+    ImportDone          = 51,
+
+    // Резерв (60–64)
+    Other1              = 60,
+    Other2              = 61,
+    Other3              = 62,
+    Other4              = 63,
+    Other5              = 64,
+};
+
+// ============================================================
+//  Сквозной журнал событий.
+// ============================================================
 class EventLog {
 public:
     static void init(Database* db);
     static void setUser(const User& u);
 
-    static void write(const wxString& event, const wxString& details = "");
-    static void write(const wxString& event, const wxString& details, int device_id);
+    // Запись события
+    static void write(EventType type,
+                      const wxString& details = "",
+                      int device_id = 0);
 
+    // Последние limit записей, новые сверху
     static bool list(int limit, std::vector<LogEntry>& out);
+
     static const std::string& lastError() { return last_error_; }
 
+    // Хелперы для сборки строки изменений
     static void diff(const wxString& field, const std::string& oldV, const std::string& newV, wxString& changes);
     static void diff(const wxString& field, int oldV, int newV, wxString& changes);
     static void diff(const wxString& field, double oldV, double newV, wxString& changes);
@@ -25,9 +93,6 @@ public:
     static wxString stepsToString(const std::vector<Step>& steps);
 
 private:
-    static void writeImpl(const wxString& event, const wxString& details,
-                          int device_id, bool bindDevice);
-
     static Database*   db_;
     static int         user_id_;
     static std::string user_name_;

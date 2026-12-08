@@ -212,7 +212,7 @@ void ModeDialog::onAdd(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создан режим",
+    EventLog::write(EventType::ModeCreated,
         wxString::Format("ID %d '%s'", m.id, wxString::FromUTF8(m.name.c_str())));
     reloadList();
 }
@@ -232,7 +232,7 @@ void ModeDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Название", m->name,       copy.name,       ch);
     EventLog::diff("Порядок",  m->sort_order, copy.sort_order, ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменён режим",
+        EventLog::write(EventType::ModeUpdated,
             wxString::Format("ID %d '%s': %s", m->id, wxString::FromUTF8(m->name.c_str()), ch));
     reloadList();
 }
@@ -245,7 +245,7 @@ void ModeDialog::onHide(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Скрыт режим",
+    EventLog::write(EventType::ModeHidden,
         wxString::Format("ID %d '%s'", m->id, wxString::FromUTF8(m->name.c_str())));
     reloadList();
 }
@@ -260,7 +260,7 @@ void ModeDialog::onRestore(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Восстановлен режим",
+    EventLog::write(EventType::ModeRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
 }

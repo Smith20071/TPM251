@@ -21,6 +21,10 @@ th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
 th { background: #f0f0f0; }
 ol, ul { padding-left: 22px; }
 li { margin: 4px 0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -36,6 +40,12 @@ li { margin: 4px 0; }
 <p>Открывается из меню <b>Рецепты → Список рецептов</b>. В списке видны:
 название, материал, режим, среда, толщина, количество шагов.</p>
 
+<figure>
+  <img src="img/screenshots/recipes_list.png" alt="Список рецептов">
+  <figcaption>Список рецептов: название, материал, режим, среда,
+  толщина и количество шагов; кнопки управления сверху</figcaption>
+</figure>
+
 <table>
 <tr><th>Кнопка</th><th>Действие</th></tr>
 <tr><td>Добавить</td><td>Создать новый рецепт с нуля или из шаблона.</td></tr>
@@ -47,6 +57,12 @@ li { margin: 4px 0; }
 <h2>Создание рецепта</h2>
 
 <p>Нажмите <b>Добавить</b> — откроется форма редактирования.</p>
+
+<figure>
+  <img src="img/screenshots/recipe_edit.png" alt="Редактирование рецепта">
+  <figcaption>Форма рецепта: название, материал, режим, среда охлаждения,
+  толщина, примечание и пять шагов с полями температура / выход / выдержка</figcaption>
+</figure>
 
 <h3 id="field_name">Название</h3>
 <p>Уникальное имя рецепта. Рекомендуется включать марку и особенность:

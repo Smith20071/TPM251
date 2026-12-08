@@ -1,4 +1,5 @@
 #include "ui/ImportDefaultsDialog.h"
+#include "services/EventLog.h"
 #include <wx/filedlg.h>
 #include <wx/filename.h>
 
@@ -202,6 +203,10 @@ void ImportDefaultsDialog::showReport(const ImportReport& r) {
     }
 
     wxMessageBox(msg, "Импорт справочников", wxOK | wxICON_INFORMATION, this);
+
+    EventLog::write(EventType::ImportDone,
+        wxString::Format("Создано шаблонов: %d, перезаписано: %d, пропущено: %d, ошибок: %d",
+            r.createdDefaults, r.overwrittenDefaults, r.skippedDefaults, r.errors));
 
     loadPreview();
 }

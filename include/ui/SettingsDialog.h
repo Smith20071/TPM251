@@ -26,4 +26,6 @@ private:
 
     // Поведение
     wxCheckBox* confirmCheck_;
+    
+    wxChoice* closeActionChoice_;
 };

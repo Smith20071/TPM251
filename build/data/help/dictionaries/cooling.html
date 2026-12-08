@@ -15,6 +15,10 @@ code { background: #f4f4f4; padding: 1px 5px; border-radius: 3px;
 table { border-collapse: collapse; margin: 10px 0; }
 th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
 th { background: #f0f0f0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -28,7 +32,14 @@ th { background: #f0f0f0; }
 
 <h2>Список сред</h2>
 
-<p>Двойной клик по строке — редактирование.</p>
+<p>В таблице видны: название, порядок, признак «скрыт».
+Двойной клик по строке — редактирование.</p>
+
+<figure>
+  <img src="../img/screenshots/cooling.png" alt="Список сред охлаждения">
+  <figcaption>Список сред охлаждения: название и порядок сортировки;
+  скрытые среды отображаются серым</figcaption>
+</figure>
 
 <table>
 <tr><th>Кнопка</th><th>Действие</th></tr>
@@ -39,6 +50,11 @@ th { background: #f0f0f0; }
 </table>
 
 <h2>Поля формы</h2>
+
+<figure>
+  <img src="../img/screenshots/cooling_edit.png" alt="Редактирование среды охлаждения">
+  <figcaption>Форма среды охлаждения: название, порядок и примечание</figcaption>
+</figure>
 
 <h3 id="field_name">Название</h3>
 <p>Имя среды: <code>Вода</code>, <code>Масло</code>, <code>Воздух</code>,

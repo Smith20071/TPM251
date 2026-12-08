@@ -10,7 +10,19 @@
 #include <wx/filename.h>
 
 bool App::OnInit() {
-    // Путь к БД и логу
+    // Проверка единственного экземпляра
+    instanceChecker_ = std::make_unique<wxSingleInstanceChecker>("HeatControl");
+
+    if (instanceChecker_->IsAnotherRunning()) {
+        wxMessageBox(
+            "HeatControl уже запущен.\n\n"
+            "Если окно не видно, проверьте иконку в системном трее "
+            "(возле часов).",
+            "HeatControl", wxOK | wxICON_INFORMATION);
+        return false;
+    }
+
+    // Путь к БД
     wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
     wxString dataDir = exePath.GetPath() + wxFILE_SEP_PATH + "data";
     if (!wxFileName::DirExists(dataDir))
@@ -63,13 +75,13 @@ bool App::OnInit() {
     LoginDialog dlg(nullptr, wxString::FromUTF8(cfg.last_user_name));
     if (dlg.ShowModal() != wxID_OK) {
         Logger::info("Вход отменён пользователем");
-        EventLog::write("Отмена входа", "Окно входа закрыто без авторизации");
+        EventLog::write(EventType::LoginCancelled, "Окно входа закрыто без авторизации");
         return false;
     }
 
     Logger::info("Вход выполнен: " + dlg.user().name);
     EventLog::setUser(dlg.user());
-    EventLog::write("Вход в систему", "Пользователь: " + dlg.user().name);
+    EventLog::write(EventType::Login, "Пользователь: " + dlg.user().name);
 
     cfg.last_user_name = dlg.user().name;
     settings.save(cfg);
@@ -125,7 +137,7 @@ int App::OnExit() {
         Logger::info("Потоки остановлены");
     }
 
-    EventLog::write("Выход из системы", "Приложение завершено");
+    EventLog::write(EventType::Logout, "Приложение завершено");
 
     devices_.reset();
     db_.reset();

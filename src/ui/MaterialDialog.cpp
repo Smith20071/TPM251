@@ -229,7 +229,7 @@ void MaterialDialog::onAdd(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создан материал",
+    EventLog::write(EventType::MaterialCreated,
         wxString::Format("ID %d '%s'", m.id, wxString::FromUTF8(m.name.c_str())));
     reloadList();
 }
@@ -251,7 +251,7 @@ void MaterialDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Группа", m->group_name, copy.group_name, ch);
     EventLog::diff("Порядок", m->sort_order, copy.sort_order, ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменён материал",
+        EventLog::write(EventType::MaterialUpdated,
             wxString::Format("ID %d '%s': %s", m->id, wxString::FromUTF8(m->name.c_str()), ch));
     reloadList();
 }
@@ -264,7 +264,7 @@ void MaterialDialog::onHide(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Скрыт материал",
+    EventLog::write(EventType::MaterialHidden,
         wxString::Format("ID %d '%s'", m->id, wxString::FromUTF8(m->name.c_str())));
     reloadList();
 }
@@ -279,7 +279,7 @@ void MaterialDialog::onRestore(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Восстановлен материал",
+    EventLog::write(EventType::MaterialRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
 }

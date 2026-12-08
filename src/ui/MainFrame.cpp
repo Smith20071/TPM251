@@ -32,6 +32,8 @@
 #include <wx/display.h>
 #include <wx/stdpaths.h>
 #include <wx/filename.h>
+#include <wx/taskbar.h>
+#include <wx/menu.h>
 
 MainFrame::MainFrame(const User& user, DeviceManager& devices)
     : wxFrame(nullptr, wxID_ANY, "HeatControl",
@@ -62,10 +64,57 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     // Применить сохранённую геометрию окна
     loadWindowGeometry();
 
+    // Иконка в трее
+    trayIcon_ = new wxTaskBarIcon(wxTBI_DEFAULT_TYPE);
+    trayIcon_->SetIcon(wxIcon(app_xpm), "HeatControl");
+
+    // Двойной клик по иконке — показать окно
+    trayIcon_->Bind(wxEVT_TASKBAR_LEFT_DCLICK,
+        [this](wxTaskBarIconEvent&) {
+            Show();
+            Raise();
+            Iconize(false);
+            RequestUserAttention(wxUSER_ATTENTION_INFO);
+        });
+
+    // Правый клик — контекстное меню
+    trayIcon_->Bind(wxEVT_TASKBAR_RIGHT_UP,
+        [this](wxTaskBarIconEvent&) {
+            wxMenu menu;
+            menu.Append(ID_TrayOpen, "Открыть HeatControl");
+            menu.AppendSeparator();
+            menu.Append(ID_TrayExit, "Выход");
+
+            // Обработчики привязываем к самому меню, а не к MainFrame
+            menu.Bind(wxEVT_MENU,
+                [this](wxCommandEvent&) {
+                    Show();
+                    Raise();
+                    Iconize(false);
+                    RequestUserAttention(wxUSER_ATTENTION_INFO);
+                }, ID_TrayOpen);
+
+            menu.Bind(wxEVT_MENU,
+                [this](wxCommandEvent&) {
+                    reallyExit_ = true;
+                    Close(true);
+                }, ID_TrayExit);
+
+            trayIcon_->PopupMenu(&menu);
+        });
+
     CallAfter([this]() {
         refreshDashboard();
         updateStatusBar();
     });
+}
+
+MainFrame::~MainFrame() {
+    if (trayIcon_) {
+        trayIcon_->RemoveIcon();
+        delete trayIcon_;
+        trayIcon_ = nullptr;
+    }
 }
 
 // ============================================================
@@ -200,9 +249,49 @@ void MainFrame::onExit(wxCommandEvent&) {
 
 void MainFrame::onClose(wxCloseEvent& event) {
     Logger::info("MainFrame::onClose");
-    saveWindowGeometry();
-    devices_.stopAll();
-    event.Skip();
+
+    // Если нажали «Выход» в трее — закрываем по-настоящему
+    if (reallyExit_) {
+        saveWindowGeometry();
+        devices_.stopAll();
+        event.Skip();
+        return;
+    }
+
+    // Проверяем настройку «Действие при закрытии»
+    App* app = dynamic_cast<App*>(wxTheApp);
+    bool trayMode = true;   // по умолчанию — трей
+
+    if (app) {
+        SettingsRepository sr(app->db());
+        AppSettings cfg;
+        if (sr.load(cfg)) {
+            trayMode = (cfg.close_action == "tray");
+        }
+    }
+
+    if (trayMode) {
+        // Сворачиваем в трей, не закрываем программу
+        saveWindowGeometry();
+        Hide();
+        event.Veto();   // отменить закрытие
+
+        // Первый раз — показать уведомление, чтобы пользователь знал
+        static bool firstTime = true;
+        if (firstTime) {
+            firstTime = false;
+            trayIcon_->ShowBalloon(
+                "HeatControl",
+                "Программа свёрнута в трей и продолжает работать.\n"
+                "Двойной клик по иконке — открыть окно.",
+                5000);
+        }
+    } else {
+        // Обычное закрытие
+        saveWindowGeometry();
+        devices_.stopAll();
+        event.Skip();
+    }
 }
 
 void MainFrame::onAbout(wxCommandEvent&) {
@@ -391,7 +480,7 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
         cmd.slot, static_cast<int>(cmd.steps.size())));
 
     devices_.sendCommand(id, cmd);
-    EventLog::write("Загрузка программы",
+    EventLog::write(EventType::ProgramLoaded,
         wxString::Format("Печь %d: рецепт '%s', слот %d, шагов %d",
             id,
             wxString::FromUTF8(dlg.selectedPart().name),
@@ -422,6 +511,10 @@ void MainFrame::onTileStart(wxCommandEvent& event) {
     DeviceCommand cmd;
     cmd.type = CommandType::Start;
     devices_.sendCommand(id, cmd);
+
+    EventLog::write(EventType::ProgramStarted,
+        wxString::Format("Печь %d", id), id);
+
     Logger::info(wxString::Format("Отправлена команда Start в печь %d", id));
 }
 
@@ -436,7 +529,7 @@ void MainFrame::onTileStop(wxCommandEvent& event) {
     DeviceCommand cmd;
     cmd.type = CommandType::Stop;
     devices_.sendCommand(id, cmd);
-    EventLog::write("Запуск программы",
+    EventLog::write(EventType::ProgramStarted,
         wxString::Format("Печь %d", id), id);
     Logger::info(wxString::Format("Отправлена команда Stop в печь %d", id));
 }
@@ -466,9 +559,7 @@ void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
         default:                       commandName = "команда";             break;
         }
 
-        wxString evtName = wxString::Format("Ошибка (%s)", commandName);
-
-        EventLog::write(evtName,
+        EventLog::write(EventType::CommandError,
             wxString::Format("Печь %d: %s",
                 res.deviceId, wxString::FromUTF8(res.message)),
             res.deviceId);
@@ -565,4 +656,16 @@ void MainFrame::onImportDefaults(wxCommandEvent&) {
 
 void MainFrame::onHelpContents(wxCommandEvent&) {
     HelpManager::showHelp(this, "index");
+}
+
+void MainFrame::onTrayMenuOpen(wxCommandEvent&) {
+    Show();
+    Raise();
+    Iconize(false);
+    RequestUserAttention(wxUSER_ATTENTION_INFO);
+}
+
+void MainFrame::onTrayMenuExit(wxCommandEvent&) {
+    reallyExit_ = true;
+    Close(true);
 }

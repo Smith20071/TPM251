@@ -1,5 +1,6 @@
 #pragma once
 #include <wx/wx.h>
+#include <wx/taskbar.h>
 #include "data/Models.h"
 #include "modbus/DeviceState.h"
 
@@ -9,6 +10,7 @@ class DashboardPanel;
 class MainFrame : public wxFrame {
 public:
     MainFrame(const User& user, DeviceManager& devices);
+    ~MainFrame() override;
 
     const User& currentUser() const { return user_; }
 
@@ -25,6 +27,8 @@ private:
         ID_Devices,
         ID_ImportDefaults,
         ID_HelpContents,        // <-- должен быть здесь
+        ID_TrayOpen,      // новый
+        ID_TrayExit,      // новый
     };
 
     void createMenuBar();
@@ -37,6 +41,9 @@ private:
 
     void onExit(wxCommandEvent& event);
     void onClose(wxCloseEvent& event);
+    void onTrayIcon(wxTaskBarIconEvent& event);  // новый
+    void onTrayMenuOpen(wxCommandEvent& event);  // новый
+    void onTrayMenuExit(wxCommandEvent& event);  // новый  
     void onAbout(wxCommandEvent& event);
     void onStub(wxCommandEvent& event);
     void onMaterials(wxCommandEvent& event);
@@ -65,4 +72,7 @@ private:
     User           user_;
     DeviceManager& devices_;
     DashboardPanel* dashboard_ = nullptr;
+    
+    wxTaskBarIcon* trayIcon_ = nullptr;
+    bool           reallyExit_ = false;      // флаг «выходим по-настоящему»
 };

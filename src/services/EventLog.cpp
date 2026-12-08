@@ -19,19 +19,17 @@ void EventLog::setUser(const User& u) {
     user_name_ = u.name;
 }
 
-void EventLog::writeImpl(const wxString& event, const wxString& details,
-                         int device_id, bool bindDevice) {
+void EventLog::write(EventType type, const wxString& details, int device_id) {
     if (!db_) {
         last_error_ = "EventLog: database not initialized";
         return;
     }
 
-    std::string ev  = event.utf8_string();
     std::string det = details.utf8_string();
 
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "INSERT INTO log (created_at, event, details, operator, device_id) "
+        "INSERT INTO log (created_at, event_id, details, operator, device_id) "
         "VALUES (datetime('now','localtime'), ?, ?, ?, ?)";
 
     if (sqlite3_prepare_v2(db_->handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -39,7 +37,7 @@ void EventLog::writeImpl(const wxString& event, const wxString& details,
         return;
     }
 
-    sqlite3_bind_text(stmt, 1, ev.c_str(),  -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 1, static_cast<int>(type));
     sqlite3_bind_text(stmt, 2, det.c_str(), -1, SQLITE_TRANSIENT);
 
     if (user_id_ > 0)
@@ -47,7 +45,7 @@ void EventLog::writeImpl(const wxString& event, const wxString& details,
     else
         sqlite3_bind_null(stmt, 3);
 
-    if (bindDevice && device_id > 0)
+    if (device_id > 0)
         sqlite3_bind_int(stmt, 4, device_id);
     else
         sqlite3_bind_null(stmt, 4);
@@ -58,23 +56,16 @@ void EventLog::writeImpl(const wxString& event, const wxString& details,
     sqlite3_finalize(stmt);
 }
 
-void EventLog::write(const wxString& event, const wxString& details) {
-    writeImpl(event, details, 0, false);
-}
-
-void EventLog::write(const wxString& event, const wxString& details, int device_id) {
-    writeImpl(event, details, device_id, true);
-}
-
 bool EventLog::list(int limit, std::vector<LogEntry>& out) {
     out.clear();
     if (!db_) { last_error_ = "EventLog: database not initialized"; return false; }
 
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "SELECT l.id, l.created_at, l.event, l.details, l.operator, u.name, "
-        "       l.device_id, d.name "
+        "SELECT l.id, l.created_at, l.event_id, et.name, l.details, "
+        "       l.operator, u.name, l.device_id, d.name "
         "FROM log l "
+        "JOIN event_types et ON l.event_id = et.id "
         "LEFT JOIN users   u ON l.operator  = u.id "
         "LEFT JOIN devices d ON l.device_id = d.id "
         "ORDER BY l.id DESC "
@@ -87,26 +78,31 @@ bool EventLog::list(int limit, std::vector<LogEntry>& out) {
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         LogEntry e;
-        e.id          = sqlite3_column_int(stmt, 0);
+        e.id = sqlite3_column_int(stmt, 0);
+
         const unsigned char* t = sqlite3_column_text(stmt, 1);
-        e.created_at  = t ? reinterpret_cast<const char*>(t) : "";
-        const unsigned char* ev = sqlite3_column_text(stmt, 2);
-        e.event       = ev ? reinterpret_cast<const char*>(ev) : "";
-        const unsigned char* d = sqlite3_column_text(stmt, 3);
-        e.details     = d ? reinterpret_cast<const char*>(d) : "";
-        e.operator_id = sqlite3_column_int(stmt, 4);
-        const unsigned char* n = sqlite3_column_text(stmt, 5);
+        e.created_at = t ? reinterpret_cast<const char*>(t) : "";
+
+        e.event_id = sqlite3_column_int(stmt, 2);
+        const unsigned char* ev = sqlite3_column_text(stmt, 3);
+        e.event_name = ev ? reinterpret_cast<const char*>(ev) : "";
+
+        const unsigned char* d = sqlite3_column_text(stmt, 4);
+        e.details = d ? reinterpret_cast<const char*>(d) : "";
+
+        e.operator_id = sqlite3_column_int(stmt, 5);
+        const unsigned char* n = sqlite3_column_text(stmt, 6);
         e.operator_name = n ? reinterpret_cast<const char*>(n) : "";
 
-        if (sqlite3_column_type(stmt, 6) == SQLITE_NULL)
+        if (sqlite3_column_type(stmt, 7) == SQLITE_NULL)
             e.device_id = 0;
         else
-            e.device_id = sqlite3_column_int(stmt, 6);
+            e.device_id = sqlite3_column_int(stmt, 7);
 
-        const unsigned char* dn = sqlite3_column_text(stmt, 7);
+        const unsigned char* dn = sqlite3_column_text(stmt, 8);
         e.device_name = dn ? reinterpret_cast<const char*>(dn) : "";
 
-        out.push_back(e);
+        out.push_back(std::move(e));
     }
     sqlite3_finalize(stmt);
     return true;

@@ -38,6 +38,21 @@ void SettingsDialog::createControls() {
         "Подтверждать запуск программы на печи");
     v->Add(confirmCheck_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
+    // Действие при закрытии
+    wxBoxSizer* closeRow = new wxBoxSizer(wxHORIZONTAL);
+    closeRow->Add(new wxStaticText(this, wxID_ANY, "При закрытии окна:"),
+                  0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+
+    closeActionChoice_ = new wxChoice(this, wxID_ANY);
+    closeActionChoice_->Append("Сворачивать в трей (программа продолжает работать)");
+    closeActionChoice_->Append("Закрывать программу");
+    closeActionChoice_->SetToolTip(
+        "Что делать, когда пользователь закрывает главное окно.\n"
+        "Сворачивание в трей безопаснее: печь продолжает опрашиваться, телеметрия пишется.");
+    closeRow->Add(closeActionChoice_, 1, wxALIGN_CENTER_VERTICAL);
+
+    v->Add(closeRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
     wxStaticText* hint = new wxStaticText(this, wxID_ANY,
         "Период опроса общий для всех печей. Параметры подключения "
         "каждой печи настраиваются в разделе «Настройки - Устройства».");
@@ -62,12 +77,17 @@ void SettingsDialog::createControls() {
 void SettingsDialog::fillControls() {
     pollCtrl_->SetValue(settings_.poll_interval_sec);
     confirmCheck_->SetValue(settings_.confirm_start);
+    if (settings_.close_action == "close")
+        closeActionChoice_->SetSelection(1);
+    else
+        closeActionChoice_->SetSelection(0);   // "tray" по умолчанию
 }
 
 bool SettingsDialog::collectSettings() {
     settings_.poll_interval_sec = pollCtrl_->GetValue();
     settings_.confirm_start     = confirmCheck_->GetValue();
-
+    settings_.close_action = (closeActionChoice_->GetSelection() == 1)
+                             ? "close" : "tray";
     // Остальные поля (last_user_name, last_device_id, window_x/y/w/h)
     // не редактируются здесь и сохраняются такими, какими были загружены.
 
@@ -88,7 +108,7 @@ void SettingsDialog::onSave(wxCommandEvent&) {
     EventLog::diff("Подтверждать запуск", oldSettings_.confirm_start,     settings_.confirm_start,     ch);
     EventLog::diff("Раскладка",           oldSettings_.last_layout,       settings_.last_layout,       ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменены общие настройки", ch);
+        EventLog::write(EventType::SettingsUpdated, ch);
 
     EndModal(wxID_OK);
 }

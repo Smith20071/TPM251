@@ -148,6 +148,7 @@ struct AppSettings {
     int last_layout = 4;             // 1, 2, 4, 8
     int last_device_id = 0;          // 0 = не выбрана (или 1..8)
     int telemetry_scale = 10;        // масштаб графика телеметрии, мин
+    std::string close_action = "tray"; // "tray" или "close"
     int window_x = -1;               // -1 = по центру
     int window_y = -1;
     int window_width = 900;
@@ -160,11 +161,12 @@ struct AppSettings {
 struct LogEntry {
     int         id = 0;
     std::string created_at;
-    std::string event;
+    int         event_id = 0;        // код события (id из event_types)
+    std::string event_name;          // имя события (заполняется через JOIN)
     std::string details;
-    int         operator_id = 0;     // 0 = оператор не указан
+    int         operator_id = 0;
     std::string operator_name;
-    int         device_id = 0;       // 0 = системное событие (NULL в БД)
+    int         device_id = 0;
     std::string device_name;
 };
 

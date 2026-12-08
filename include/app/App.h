@@ -3,6 +3,8 @@
 #include <memory>
 #include "data/Database.h"
 #include "modbus/DeviceManager.h"
+#include <wx/snglinst.h>
+#include <memory>
 
 class App : public wxApp {
 public:
@@ -15,4 +17,5 @@ public:
 private:
     std::unique_ptr<Database>      db_;
     std::unique_ptr<DeviceManager> devices_;
+    std::unique_ptr<wxSingleInstanceChecker> instanceChecker_;
 };

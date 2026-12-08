@@ -481,7 +481,7 @@ void PartDialog::onAdd(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создан рецепт",
+    EventLog::write(EventType::PartCreated,
         wxString::Format("ID %d '%s', шаги: %s",
             p.id, wxString::FromUTF8(p.name.c_str()),
             EventLog::stepsToString(p.steps)));
@@ -507,7 +507,7 @@ void PartDialog::onCopy(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создан рецепт (копия)",
+    EventLog::write(EventType::PartCopied,
         wxString::Format("ID %d '%s', оригинал ID %d '%s'",
             copy.id, wxString::FromUTF8(copy.name.c_str()),
             p->id, wxString::FromUTF8(p->name.c_str())));
@@ -533,7 +533,7 @@ void PartDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Толщина",   p->thickness,     copy.thickness,     ch);
     EventLog::diffSteps(p->steps, copy.steps, ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменён рецепт",
+        EventLog::write(EventType::PartUpdated,
             wxString::Format("ID %d '%s': %s", p->id, wxString::FromUTF8(p->name.c_str()), ch));
     reloadList();
 }
@@ -555,7 +555,7 @@ void PartDialog::onRemove(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Удалён рецепт",
+    EventLog::write(EventType::PartDeleted,
         wxString::Format("ID %d '%s'", p->id, wxString::FromUTF8(p->name.c_str())));
     reloadList();
 }

@@ -3,11 +3,78 @@
 
 // ============================================================
 //  Встроенная схема (зеркало docs/schema.sql)
-//  Версия 2.2 — справочные шаблоны с формулами времени
+//  Версия 2.3 — event_types, log.event_id
 // ============================================================
 static const char* SCHEMA_SQL = R"SQL(
 PRAGMA foreign_keys = ON;
 
+-- ============================================================
+--  Типы событий (системный справочник, не редактируется)
+--  Группировка по смыслу:
+--    1–8   — пользователи
+--    10–25 — справочники
+--    30–33 — рецепты
+--    40–47 — печи и команды
+--    50–51 — настройки и импорт
+--    60–64 — резерв
+-- ============================================================
+CREATE TABLE event_types (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+
+INSERT INTO event_types (id, name) VALUES (1,  'Вход в систему');
+INSERT INTO event_types (id, name) VALUES (2,  'Выход из системы');
+INSERT INTO event_types (id, name) VALUES (3,  'Отмена входа');
+INSERT INTO event_types (id, name) VALUES (4,  'Создан пользователь');
+INSERT INTO event_types (id, name) VALUES (5,  'Изменён пользователь');
+INSERT INTO event_types (id, name) VALUES (6,  'Скрыт пользователь');
+INSERT INTO event_types (id, name) VALUES (7,  'Восстановлен пользователь');
+INSERT INTO event_types (id, name) VALUES (8,  'Сменён пароль');
+
+INSERT INTO event_types (id, name) VALUES (10, 'Создан материал');
+INSERT INTO event_types (id, name) VALUES (11, 'Изменён материал');
+INSERT INTO event_types (id, name) VALUES (12, 'Скрыт материал');
+INSERT INTO event_types (id, name) VALUES (13, 'Восстановлен материал');
+INSERT INTO event_types (id, name) VALUES (14, 'Создан режим');
+INSERT INTO event_types (id, name) VALUES (15, 'Изменён режим');
+INSERT INTO event_types (id, name) VALUES (16, 'Скрыт режим');
+INSERT INTO event_types (id, name) VALUES (17, 'Восстановлен режим');
+INSERT INTO event_types (id, name) VALUES (18, 'Создана среда');
+INSERT INTO event_types (id, name) VALUES (19, 'Изменена среда');
+INSERT INTO event_types (id, name) VALUES (20, 'Скрыта среда');
+INSERT INTO event_types (id, name) VALUES (21, 'Восстановлена среда');
+INSERT INTO event_types (id, name) VALUES (22, 'Создан шаблон');
+INSERT INTO event_types (id, name) VALUES (23, 'Изменён шаблон');
+INSERT INTO event_types (id, name) VALUES (24, 'Скрыт шаблон');
+INSERT INTO event_types (id, name) VALUES (25, 'Восстановлен шаблон');
+
+INSERT INTO event_types (id, name) VALUES (30, 'Создан рецепт');
+INSERT INTO event_types (id, name) VALUES (31, 'Изменён рецепт');
+INSERT INTO event_types (id, name) VALUES (32, 'Удалён рецепт');
+INSERT INTO event_types (id, name) VALUES (33, 'Создан рецепт (копия)');
+
+INSERT INTO event_types (id, name) VALUES (40, 'Изменены настройки печи');
+INSERT INTO event_types (id, name) VALUES (41, 'Загрузка программы');
+INSERT INTO event_types (id, name) VALUES (42, 'Запуск программы');
+INSERT INTO event_types (id, name) VALUES (43, 'Остановка программы');
+INSERT INTO event_types (id, name) VALUES (44, 'Ошибка команды');
+INSERT INTO event_types (id, name) VALUES (45, 'Потеря связи с печью');
+INSERT INTO event_types (id, name) VALUES (46, 'Восстановление связи с печью');
+INSERT INTO event_types (id, name) VALUES (47, 'Авария печи');
+
+INSERT INTO event_types (id, name) VALUES (50, 'Изменены общие настройки');
+INSERT INTO event_types (id, name) VALUES (51, 'Импорт справочников');
+
+INSERT INTO event_types (id, name) VALUES (60, 'Прочее событие 1');
+INSERT INTO event_types (id, name) VALUES (61, 'Прочее событие 2');
+INSERT INTO event_types (id, name) VALUES (62, 'Прочее событие 3');
+INSERT INTO event_types (id, name) VALUES (63, 'Прочее событие 4');
+INSERT INTO event_types (id, name) VALUES (64, 'Прочее событие 5');
+
+-- ============================================================
+--  Пользователи
+-- ============================================================
 CREATE TABLE users (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT    NOT NULL UNIQUE,
@@ -20,7 +87,6 @@ CREATE TABLE users (
 
 -- ============================================================
 --  Справочник марок стали
---  gost, group_name — заполняются из CSV или вручную
 -- ============================================================
 CREATE TABLE materials (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,7 +129,6 @@ CREATE TABLE parts (
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- Шаги рецепта: фиксированные времена (рецепт готов к запуску)
 CREATE TABLE steps (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     part_id  INTEGER NOT NULL REFERENCES parts(id) ON DELETE CASCADE,
@@ -74,11 +139,6 @@ CREATE TABLE steps (
     UNIQUE(part_id, number)
 );
 
--- ============================================================
---  Шаблоны (справочные режимы)
---  Уникальность по имени (а не по тройке).
---  notes — большой текст из справочника.
--- ============================================================
 CREATE TABLE defaults (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL UNIQUE,
@@ -90,12 +150,6 @@ CREATE TABLE defaults (
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- ============================================================
---  Шаги шаблона с формулами времени
---  time = max(min, coeff * thickness)
---  Пустые min и coeff (оба 0) = шаг с фиксированной температурой
---  без времени (используются 0).
--- ============================================================
 CREATE TABLE default_steps (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     default_id INTEGER NOT NULL REFERENCES defaults(id) ON DELETE CASCADE,
@@ -138,6 +192,7 @@ CREATE TABLE app_settings (
     last_layout       INTEGER NOT NULL DEFAULT 4 CHECK(last_layout IN (1,2,4,8)),
     last_device_id    INTEGER,
     telemetry_scale   INTEGER NOT NULL DEFAULT 10,
+    close_action      TEXT    NOT NULL DEFAULT 'tray',
     window_x          INTEGER NOT NULL DEFAULT -1,
     window_y          INTEGER NOT NULL DEFAULT -1,
     window_width      INTEGER NOT NULL DEFAULT 900,
@@ -146,10 +201,13 @@ CREATE TABLE app_settings (
 
 INSERT INTO app_settings (id) VALUES (1);
 
+-- ============================================================
+--  Журнал событий
+-- ============================================================
 CREATE TABLE log (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-    event      TEXT    NOT NULL,
+    event_id   INTEGER NOT NULL REFERENCES event_types(id),
     details    TEXT,
     operator   INTEGER REFERENCES users(id),
     device_id  INTEGER REFERENCES devices(id)
@@ -174,6 +232,7 @@ CREATE INDEX idx_devices_sort      ON devices(sort_order, id);
 CREATE INDEX idx_log_created       ON log(created_at);
 CREATE INDEX idx_log_operator      ON log(operator);
 CREATE INDEX idx_log_device        ON log(device_id);
+CREATE INDEX idx_log_device_event_time ON log(device_id, event_id, created_at);
 CREATE INDEX idx_telemetry_dev_time ON telemetry(device_id, created_at);
 )SQL";
 
@@ -214,9 +273,6 @@ bool Database::exec(const std::string& sql) {
     return true;
 }
 
-// ============================================================
-//  Миграции: добавить колонки, которых может не быть в старых БД
-// ============================================================
 namespace {
 
 bool columnExists(sqlite3* db, const char* table, const char* column) {
@@ -242,7 +298,6 @@ bool columnExists(sqlite3* db, const char* table, const char* column) {
 bool Database::initSchema() {
     if (!db_) { last_error_ = "database is not open"; return false; }
 
-    // 1. Есть ли уже таблица users?
     sqlite3_stmt* stmt = nullptr;
     int rc = sqlite3_prepare_v2(db_,
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='users'",
@@ -252,12 +307,11 @@ bool Database::initSchema() {
     if (sqlite3_step(stmt) == SQLITE_ROW) exists = sqlite3_column_int(stmt, 0) > 0;
     sqlite3_finalize(stmt);
 
-    // 2. Если нет — создаём схему целиком
     if (!exists) {
         if (!exec(SCHEMA_SQL)) return false;
     }
 
-    // 3. Миграции: колонки, появившиеся в новых версиях
+    // Миграции (на случай, если БД создана старой версией)
     if (!columnExists(db_, "materials", "gost")) {
         if (!exec("ALTER TABLE materials ADD COLUMN gost TEXT")) return false;
     }
@@ -269,12 +323,6 @@ bool Database::initSchema() {
             return false;
     }
 
-    if (!columnExists(db_, "app_settings", "telemetry_scale")) {
-        if (!exec("ALTER TABLE app_settings ADD COLUMN telemetry_scale INTEGER NOT NULL DEFAULT 10"))
-            return false;
-    }
-
-    // 4. Если нет ни одного пользователя — создаём admin/admin
     stmt = nullptr;
     rc = sqlite3_prepare_v2(db_, "SELECT count(*) FROM users", -1, &stmt, nullptr);
     if (rc != SQLITE_OK) { last_error_ = sqlite3_errmsg(db_); return false; }
@@ -293,7 +341,7 @@ bool Database::initSchema() {
 }
 
 // ============================================================
-//  Совместимость: старые аксессоры
+//  Совместимость
 // ============================================================
 std::string Database::getSettingText(const std::string& key, const std::string& def) {
     if (!db_) return def;

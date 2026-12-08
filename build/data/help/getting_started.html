@@ -21,6 +21,10 @@ th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
 th { background: #f0f0f0; }
 ol, ul { padding-left: 22px; }
 li { margin: 4px 0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -55,6 +59,12 @@ li { margin: 4px 0; }
 <p>Если вход успешен, откроется главное окно с плитками печей.</p>
 
 <h2>Обзор главного окна</h2>
+
+<figure>
+  <img src="img/screenshots/main.png" alt="Главное окно программы">
+  <figcaption>Главное окно: плитка печи с текущей температурой,
+  кнопками управления и статусной строкой внизу</figcaption>
+</figure>
 
 <h3>Меню</h3>
 <table>
@@ -103,6 +113,12 @@ li { margin: 4px 0; }
 <li><b>На плитке печи</b> нажмите «Загрузить», выберите рецепт и слот
 программы, затем «Старт».</li>
 </ol>
+
+<figure>
+  <img src="img/screenshots/devices_list.png" alt="Окно устройств (печей)">
+  <figcaption>Настройки → Устройства: список из восьми слотов,
+  у настроенной печи — имя, host, порт, адрес и флажок «Вкл»</figcaption>
+</figure>
 
 <div class="tip">
 <b>Совет:</b> если у вас есть файл CSV с типовыми режимами, начните

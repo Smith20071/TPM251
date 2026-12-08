@@ -19,6 +19,10 @@ code { background: #f4f4f4; padding: 1px 5px; border-radius: 3px;
 table { border-collapse: collapse; margin: 10px 0; }
 th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
 th { background: #f0f0f0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -35,7 +39,19 @@ th { background: #f0f0f0; }
 <p>В таблице видны: номер (id, он же номер плитки), имя, host, порт,
 адрес, статус «Вкл», примечание. Двойной клик по строке — редактирование.</p>
 
+<figure>
+  <img src="img/screenshots/devices_list.png" alt="Список устройств (печей)">
+  <figcaption>Список печей: номер, имя, host, порт, Modbus-адрес и статус «Вкл»;
+  двойной клик по строке открывает редактирование</figcaption>
+</figure>
+
 <h2>Поля формы</h2>
+
+<figure>
+  <img src="img/screenshots/device_edit.png" alt="Редактирование устройства">
+  <figcaption>Форма устройства: имя, IP-адрес шлюза, TCP-порт, адрес прибора,
+  примечание и галочка «Включено»</figcaption>
+</figure>
 
 <h3 id="field_name">Имя</h3>
 <p>Понятное имя печи, которое отображается на плитке в главном окне

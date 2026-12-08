@@ -401,7 +401,7 @@ void DefaultDialog::onAdd(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Создан шаблон",
+    EventLog::write(EventType::DefaultCreated,
         wxString::Format("ID %d '%s', шагов: %d",
             d.id, wxString::FromUTF8(d.name.c_str()), static_cast<int>(d.steps.size())));
     reloadList();
@@ -424,7 +424,7 @@ void DefaultDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Режим",    d->mode_name,     copy.mode_name,     ch);
     EventLog::diff("Среда",    d->cooling_name,  copy.cooling_name,  ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменён шаблон",
+        EventLog::write(EventType::DefaultUpdated,
             wxString::Format("ID %d '%s': %s", d->id, wxString::FromUTF8(d->name.c_str()), ch));
     reloadList();
 }
@@ -437,7 +437,7 @@ void DefaultDialog::onHide(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Скрыт шаблон",
+    EventLog::write(EventType::DefaultHidden,
         wxString::Format("ID %d '%s'", d->id, wxString::FromUTF8(d->name.c_str())));
     reloadList();
 }
@@ -452,7 +452,7 @@ void DefaultDialog::onRestore(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write("Восстановлен шаблон",
+    EventLog::write(EventType::DefaultRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
 }

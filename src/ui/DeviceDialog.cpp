@@ -291,9 +291,10 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
     EventLog::diff("Адрес", d->addr,   copy.addr,   ch);
     EventLog::diff("Вкл",   d->enable, copy.enable, ch);
     if (!ch.IsEmpty())
-        EventLog::write("Изменены настройки печи",
+        EventLog::write(EventType::DeviceUpdated,
             wxString::Format("ID %d '%s': %s",
-                d->id, wxString::FromUTF8(d->name.c_str()), ch));
+                d->id, wxString::FromUTF8(d->name.c_str()), ch),
+            d->id);
 
     reloadList();
 }
