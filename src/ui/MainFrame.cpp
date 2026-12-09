@@ -34,6 +34,7 @@
 #include <wx/filename.h>
 #include <wx/taskbar.h>
 #include <wx/menu.h>
+#include <wx/utils.h>   // для wxBell
 
 MainFrame::MainFrame(const User& user, DeviceManager& devices)
     : wxFrame(nullptr, wxID_ANY, "HeatControl",
@@ -54,6 +55,7 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
 
     Bind(EVT_DEVICE_STATE,          &MainFrame::onDeviceState,          this);
     Bind(EVT_DEVICE_COMMAND_RESULT, &MainFrame::onDeviceCommandResult, this);
+    Bind(EVT_DEVICE_PROGRAM_FINISHED, &MainFrame::onDeviceProgramFinished, this);
     Bind(wxEVT_CLOSE_WINDOW,        &MainFrame::onClose,                this);
 
     Bind(EVT_TILE_TELEMETRY_CLICKED, &MainFrame::onTileTelemetry, this);
@@ -435,7 +437,7 @@ void MainFrame::onTileTelemetry(wxCommandEvent& event) {
     }
 
     TelemetryRepository repo(app->db());
-    TelemetryDialog dlg(this, repo, id, devName);
+    TelemetryDialog dlg(this, repo, app->db(), id, devName);
     dlg.ShowModal();
 }
 
@@ -668,4 +670,29 @@ void MainFrame::onTrayMenuOpen(wxCommandEvent&) {
 void MainFrame::onTrayMenuExit(wxCommandEvent&) {
     reallyExit_ = true;
     Close(true);
+}
+
+void MainFrame::onDeviceProgramFinished(wxThreadEvent& event) {
+    int deviceId = event.GetInt();
+
+    // Логируем завершение
+    EventLog::write(EventType::ProgramStopped,
+        wxString::Format("Печь %d: программа завершена", deviceId),
+        deviceId);
+
+    // Проверяем настройку «звук по окончании»
+    App* app = dynamic_cast<App*>(wxTheApp);
+    bool playSound = true;
+    if (app) {
+        SettingsRepository sr(app->db());
+        AppSettings cfg;
+        if (sr.load(cfg)) playSound = cfg.sound_on_finish;
+    }
+
+    if (playSound) {
+        wxBell();   // системный «динь»
+    }
+
+    // Обновляем статусбар
+    SetStatusText(wxString::Format("Печь %d: программа завершена", deviceId), 2);
 }

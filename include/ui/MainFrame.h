@@ -54,6 +54,7 @@ private:
     void onUsers(wxCommandEvent& event);
     void onSettings(wxCommandEvent& event);
     void onDevices(wxCommandEvent& event);
+    void onDeviceProgramFinished(wxThreadEvent& event);
     void onLog(wxCommandEvent& event);
     void onImportDefaults(wxCommandEvent& event);   // новый обработчик
 

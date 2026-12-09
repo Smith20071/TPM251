@@ -1,5 +1,6 @@
 #include "data/Database.h"
 #include "utils/Sha256.h"
+#include <wx/string.h>
 
 // ============================================================
 //  Встроенная схема (зеркало docs/schema.sql)
@@ -22,55 +23,6 @@ CREATE TABLE event_types (
     id   INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
 );
-
-INSERT INTO event_types (id, name) VALUES (1,  'Вход в систему');
-INSERT INTO event_types (id, name) VALUES (2,  'Выход из системы');
-INSERT INTO event_types (id, name) VALUES (3,  'Отмена входа');
-INSERT INTO event_types (id, name) VALUES (4,  'Создан пользователь');
-INSERT INTO event_types (id, name) VALUES (5,  'Изменён пользователь');
-INSERT INTO event_types (id, name) VALUES (6,  'Скрыт пользователь');
-INSERT INTO event_types (id, name) VALUES (7,  'Восстановлен пользователь');
-INSERT INTO event_types (id, name) VALUES (8,  'Сменён пароль');
-
-INSERT INTO event_types (id, name) VALUES (10, 'Создан материал');
-INSERT INTO event_types (id, name) VALUES (11, 'Изменён материал');
-INSERT INTO event_types (id, name) VALUES (12, 'Скрыт материал');
-INSERT INTO event_types (id, name) VALUES (13, 'Восстановлен материал');
-INSERT INTO event_types (id, name) VALUES (14, 'Создан режим');
-INSERT INTO event_types (id, name) VALUES (15, 'Изменён режим');
-INSERT INTO event_types (id, name) VALUES (16, 'Скрыт режим');
-INSERT INTO event_types (id, name) VALUES (17, 'Восстановлен режим');
-INSERT INTO event_types (id, name) VALUES (18, 'Создана среда');
-INSERT INTO event_types (id, name) VALUES (19, 'Изменена среда');
-INSERT INTO event_types (id, name) VALUES (20, 'Скрыта среда');
-INSERT INTO event_types (id, name) VALUES (21, 'Восстановлена среда');
-INSERT INTO event_types (id, name) VALUES (22, 'Создан шаблон');
-INSERT INTO event_types (id, name) VALUES (23, 'Изменён шаблон');
-INSERT INTO event_types (id, name) VALUES (24, 'Скрыт шаблон');
-INSERT INTO event_types (id, name) VALUES (25, 'Восстановлен шаблон');
-
-INSERT INTO event_types (id, name) VALUES (30, 'Создан рецепт');
-INSERT INTO event_types (id, name) VALUES (31, 'Изменён рецепт');
-INSERT INTO event_types (id, name) VALUES (32, 'Удалён рецепт');
-INSERT INTO event_types (id, name) VALUES (33, 'Создан рецепт (копия)');
-
-INSERT INTO event_types (id, name) VALUES (40, 'Изменены настройки печи');
-INSERT INTO event_types (id, name) VALUES (41, 'Загрузка программы');
-INSERT INTO event_types (id, name) VALUES (42, 'Запуск программы');
-INSERT INTO event_types (id, name) VALUES (43, 'Остановка программы');
-INSERT INTO event_types (id, name) VALUES (44, 'Ошибка команды');
-INSERT INTO event_types (id, name) VALUES (45, 'Потеря связи с печью');
-INSERT INTO event_types (id, name) VALUES (46, 'Восстановление связи с печью');
-INSERT INTO event_types (id, name) VALUES (47, 'Авария печи');
-
-INSERT INTO event_types (id, name) VALUES (50, 'Изменены общие настройки');
-INSERT INTO event_types (id, name) VALUES (51, 'Импорт справочников');
-
-INSERT INTO event_types (id, name) VALUES (60, 'Прочее событие 1');
-INSERT INTO event_types (id, name) VALUES (61, 'Прочее событие 2');
-INSERT INTO event_types (id, name) VALUES (62, 'Прочее событие 3');
-INSERT INTO event_types (id, name) VALUES (63, 'Прочее событие 4');
-INSERT INTO event_types (id, name) VALUES (64, 'Прочее событие 5');
 
 -- ============================================================
 --  Пользователи
@@ -185,18 +137,20 @@ INSERT INTO devices (id, name, sort_order, enable) VALUES (7, 'Печь 7', 7, 0
 INSERT INTO devices (id, name, sort_order, enable) VALUES (8, 'Печь 8', 8, 0);
 
 CREATE TABLE app_settings (
-    id                INTEGER PRIMARY KEY CHECK(id = 1),
-    poll_interval_sec INTEGER NOT NULL DEFAULT 5,
-    confirm_start     INTEGER NOT NULL DEFAULT 1,
-    last_user_name    TEXT    NOT NULL DEFAULT '',
-    last_layout       INTEGER NOT NULL DEFAULT 4 CHECK(last_layout IN (1,2,4,8)),
-    last_device_id    INTEGER,
-    telemetry_scale   INTEGER NOT NULL DEFAULT 10,
-    close_action      TEXT    NOT NULL DEFAULT 'tray',
-    window_x          INTEGER NOT NULL DEFAULT -1,
-    window_y          INTEGER NOT NULL DEFAULT -1,
-    window_width      INTEGER NOT NULL DEFAULT 900,
-    window_height     INTEGER NOT NULL DEFAULT 650
+    id                 INTEGER PRIMARY KEY CHECK(id = 1),
+    poll_interval_sec  INTEGER NOT NULL DEFAULT 5,
+    confirm_start      INTEGER NOT NULL DEFAULT 1,
+    last_user_name     TEXT    NOT NULL DEFAULT '',
+    last_layout        INTEGER NOT NULL DEFAULT 4 CHECK(last_layout IN (1,2,4,8)),
+    last_device_id     INTEGER,
+    telemetry_scale    INTEGER NOT NULL DEFAULT 10,
+    close_action       TEXT    NOT NULL DEFAULT 'tray',
+    history_depth_days INTEGER NOT NULL DEFAULT 30,
+    sound_on_finish    INTEGER NOT NULL DEFAULT 1 CHECK(sound_on_finish IN (0,1)),
+    window_x           INTEGER NOT NULL DEFAULT -1,
+    window_y           INTEGER NOT NULL DEFAULT -1,
+    window_width       INTEGER NOT NULL DEFAULT 900,
+    window_height      INTEGER NOT NULL DEFAULT 650
 );
 
 INSERT INTO app_settings (id) VALUES (1);
@@ -309,6 +263,75 @@ bool Database::initSchema() {
 
     if (!exists) {
         if (!exec(SCHEMA_SQL)) return false;
+            // Заполняем event_types, если пусто
+    {
+        sqlite3_stmt* check = nullptr;
+        sqlite3_prepare_v2(db_, "SELECT count(*) FROM event_types", -1, &check, nullptr);
+        int cnt = 0;
+        if (sqlite3_step(check) == SQLITE_ROW) cnt = sqlite3_column_int(check, 0);
+        sqlite3_finalize(check);
+
+        if (cnt == 0) {
+            struct { int id; const char* name; } events[] = {
+                {  1, "Вход в систему" },
+                {  2, "Выход из системы" },
+                {  3, "Отмена входа" },
+                {  4, "Создан пользователь" },
+                {  5, "Изменён пользователь" },
+                {  6, "Скрыт пользователь" },
+                {  7, "Восстановлен пользователь" },
+                {  8, "Сменён пароль" },
+                { 10, "Создан материал" },
+                { 11, "Изменён материал" },
+                { 12, "Скрыт материал" },
+                { 13, "Восстановлен материал" },
+                { 14, "Создан режим" },
+                { 15, "Изменён режим" },
+                { 16, "Скрыт режим" },
+                { 17, "Восстановлен режим" },
+                { 18, "Создана среда" },
+                { 19, "Изменена среда" },
+                { 20, "Скрыта среда" },
+                { 21, "Восстановлена среда" },
+                { 22, "Создан шаблон" },
+                { 23, "Изменён шаблон" },
+                { 24, "Скрыт шаблон" },
+                { 25, "Восстановлен шаблон" },
+                { 30, "Создан рецепт" },
+                { 31, "Изменён рецепт" },
+                { 32, "Удалён рецепт" },
+                { 33, "Создан рецепт (копия)" },
+                { 40, "Изменены настройки печи" },
+                { 41, "Загрузка программы" },
+                { 42, "Запуск программы" },
+                { 43, "Остановка программы" },
+                { 44, "Ошибка команды" },
+                { 45, "Потеря связи с печью" },
+                { 46, "Восстановление связи с печью" },
+                { 47, "Авария печи" },
+                { 50, "Изменены общие настройки" },
+                { 51, "Импорт справочников" },
+                { 60, "Прочее событие 1" },
+                { 61, "Прочее событие 2" },
+                { 62, "Прочее событие 3" },
+                { 63, "Прочее событие 4" },
+                { 64, "Прочее событие 5" },
+            };
+
+            sqlite3_stmt* ins = nullptr;
+            sqlite3_prepare_v2(db_,
+                "INSERT INTO event_types (id, name) VALUES (?, ?)",
+                -1, &ins, nullptr);
+            for (const auto& e : events) {
+                std::string utf8 = wxString(e.name).utf8_string();
+                sqlite3_reset(ins);
+                sqlite3_bind_int (ins, 1, e.id);
+                sqlite3_bind_text(ins, 2, utf8.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(ins);
+            }
+            sqlite3_finalize(ins);
+        }
+    }
     }
 
     // Миграции (на случай, если БД создана старой версией)
@@ -320,6 +343,15 @@ bool Database::initSchema() {
     }
     if (!columnExists(db_, "devices", "last_part_id")) {
         if (!exec("ALTER TABLE devices ADD COLUMN last_part_id INTEGER REFERENCES parts(id)"))
+            return false;
+    }
+    if (!columnExists(db_, "app_settings", "history_depth_days")) {
+        if (!exec("ALTER TABLE app_settings ADD COLUMN history_depth_days INTEGER NOT NULL DEFAULT 30"))
+            return false;
+    }
+
+    if (!columnExists(db_, "app_settings", "sound_on_finish")) {
+        if (!exec("ALTER TABLE app_settings ADD COLUMN sound_on_finish INTEGER NOT NULL DEFAULT 1"))
             return false;
     }
 

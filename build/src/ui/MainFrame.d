@@ -172,6 +172,8 @@ build/src/ui/MainFrame.o: src/ui/MainFrame.cpp include/ui/MainFrame.h \
  C:/wxWidgets/include/wx/datetimectrl.h \
  C:/wxWidgets/include/wx/msw/datetimectrl.h \
  C:/wxWidgets/include/wx/msw/datectrl.h C:/wxWidgets/include/wx/dateevt.h \
+ C:/wxWidgets/include/wx/timectrl.h \
+ C:/wxWidgets/include/wx/msw/timectrl.h \
  include/data/TelemetryRepository.h include/ui/ImportDefaultsDialog.h \
  include/services/CsvImporter.h include/modbus/DeviceManager.h \
  include/modbus/DeviceThread.h include/modbus/ModbusTcpClient.h \
@@ -469,6 +471,8 @@ C:/wxWidgets/include/wx/datetimectrl.h:
 C:/wxWidgets/include/wx/msw/datetimectrl.h:
 C:/wxWidgets/include/wx/msw/datectrl.h:
 C:/wxWidgets/include/wx/dateevt.h:
+C:/wxWidgets/include/wx/timectrl.h:
+C:/wxWidgets/include/wx/msw/timectrl.h:
 include/data/TelemetryRepository.h:
 include/ui/ImportDefaultsDialog.h:
 include/services/CsvImporter.h:

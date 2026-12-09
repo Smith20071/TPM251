@@ -53,6 +53,28 @@ void SettingsDialog::createControls() {
 
     v->Add(closeRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
+    // Глубина истории
+    wxBoxSizer* depthRow = new wxBoxSizer(wxHORIZONTAL);
+    depthRow->Add(new wxStaticText(this, wxID_ANY, "Глубина истории, дней:"),
+                  0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+
+    historyDepthCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                                       wxDefaultPosition, wxDefaultSize,
+                                       wxSP_ARROW_KEYS, 1, 3650, 30);
+    historyDepthCtrl_->SetToolTip(
+        "Сколько дней истории показывать по умолчанию в списке запусков рецептов.\n"
+        "По умолчанию 30 дней. Можно менять от 1 до 3650.");
+    depthRow->Add(historyDepthCtrl_, 0, wxALIGN_CENTER_VERTICAL);
+
+    v->Add(depthRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);    
+
+    // Звуковой сигнал по окончании программы
+    soundOnFinishCheck_ = new wxCheckBox(this, wxID_ANY,
+        "Звуковой сигнал по окончании программы");
+    soundOnFinishCheck_->SetToolTip(
+        "Если включено, программа издаст звук, когда печь завершит выполнение программы.");
+    v->Add(soundOnFinishCheck_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
     wxStaticText* hint = new wxStaticText(this, wxID_ANY,
         "Период опроса общий для всех печей. Параметры подключения "
         "каждой печи настраиваются в разделе «Настройки - Устройства».");
@@ -77,10 +99,15 @@ void SettingsDialog::createControls() {
 void SettingsDialog::fillControls() {
     pollCtrl_->SetValue(settings_.poll_interval_sec);
     confirmCheck_->SetValue(settings_.confirm_start);
-    if (settings_.close_action == "close")
+    if (settings_.close_action == "close") {
         closeActionChoice_->SetSelection(1);
-    else
+    } else {
         closeActionChoice_->SetSelection(0);   // "tray" по умолчанию
+    }
+
+    historyDepthCtrl_->SetValue(settings_.history_depth_days > 0
+                                ? settings_.history_depth_days : 30);
+    soundOnFinishCheck_->SetValue(settings_.sound_on_finish);
 }
 
 bool SettingsDialog::collectSettings() {
@@ -88,6 +115,8 @@ bool SettingsDialog::collectSettings() {
     settings_.confirm_start     = confirmCheck_->GetValue();
     settings_.close_action = (closeActionChoice_->GetSelection() == 1)
                              ? "close" : "tray";
+    settings_.history_depth_days = historyDepthCtrl_->GetValue();
+    settings_.sound_on_finish = soundOnFinishCheck_->GetValue();
     // Остальные поля (last_user_name, last_device_id, window_x/y/w/h)
     // не редактируются здесь и сохраняются такими, какими были загружены.
 

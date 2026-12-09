@@ -1,8 +1,7 @@
 build/src/ui/TelemetryDialog.o: src/ui/TelemetryDialog.cpp \
- include/data/SettingsRepository.h include/data/Database.h \
- third_party/sqlite/sqlite3.h include/data/Models.h include/app/App.h \
- C:/wxWidgets/include/wx/wx.h C:/wxWidgets/include/wx/defs.h \
- C:/wxWidgets/include/wx/platform.h C:/wxWidgets/include/wx/compiler.h \
+ include/ui/TelemetryDialog.h C:/wxWidgets/include/wx/wx.h \
+ C:/wxWidgets/include/wx/defs.h C:/wxWidgets/include/wx/platform.h \
+ C:/wxWidgets/include/wx/compiler.h \
  C:/wxWidgets/lib/gcc_lib/mswu/wx/setup.h \
  C:/wxWidgets/include/wx/msw/libraries.h \
  C:/wxWidgets/include/wx/msw/gccpriv.h \
@@ -147,19 +146,24 @@ build/src/ui/TelemetryDialog.o: src/ui/TelemetryDialog.cpp \
  C:/wxWidgets/include/wx/generic/textdlgg.h \
  C:/wxWidgets/include/wx/valtext.h C:/wxWidgets/include/wx/filedlg.h \
  C:/wxWidgets/include/wx/msw/filedlg.h C:/wxWidgets/include/wx/mdi.h \
- C:/wxWidgets/include/wx/msw/mdi.h include/modbus/DeviceManager.h \
- include/modbus/DeviceThread.h include/modbus/ModbusTcpClient.h \
- include/modbus/DeviceState.h C:/wxWidgets/include/wx/snglinst.h \
- include/ui/TelemetryDialog.h C:/wxWidgets/include/wx/datectrl.h \
+ C:/wxWidgets/include/wx/msw/mdi.h C:/wxWidgets/include/wx/datectrl.h \
  C:/wxWidgets/include/wx/datetimectrl.h \
  C:/wxWidgets/include/wx/msw/datetimectrl.h \
  C:/wxWidgets/include/wx/msw/datectrl.h C:/wxWidgets/include/wx/dateevt.h \
- include/data/TelemetryRepository.h C:/wxWidgets/include/wx/dcbuffer.h
-include/data/SettingsRepository.h:
-include/data/Database.h:
-third_party/sqlite/sqlite3.h:
-include/data/Models.h:
-include/app/App.h:
+ C:/wxWidgets/include/wx/timectrl.h \
+ C:/wxWidgets/include/wx/msw/timectrl.h include/data/Models.h \
+ include/data/TelemetryRepository.h include/data/Database.h \
+ third_party/sqlite/sqlite3.h include/ui/SelectRunDialog.h \
+ C:/wxWidgets/include/wx/listctrl.h C:/wxWidgets/include/wx/listbase.h \
+ C:/wxWidgets/include/wx/itemattr.h \
+ C:/wxWidgets/include/wx/systhemectrl.h \
+ C:/wxWidgets/include/wx/withimages.h \
+ C:/wxWidgets/include/wx/msw/listctrl.h include/data/SettingsRepository.h \
+ include/app/App.h include/modbus/DeviceManager.h \
+ include/modbus/DeviceThread.h include/modbus/ModbusTcpClient.h \
+ include/modbus/DeviceState.h C:/wxWidgets/include/wx/snglinst.h \
+ C:/wxWidgets/include/wx/dcbuffer.h
+include/ui/TelemetryDialog.h:
 C:/wxWidgets/include/wx/wx.h:
 C:/wxWidgets/include/wx/defs.h:
 C:/wxWidgets/include/wx/platform.h:
@@ -401,16 +405,29 @@ C:/wxWidgets/include/wx/filedlg.h:
 C:/wxWidgets/include/wx/msw/filedlg.h:
 C:/wxWidgets/include/wx/mdi.h:
 C:/wxWidgets/include/wx/msw/mdi.h:
-include/modbus/DeviceManager.h:
-include/modbus/DeviceThread.h:
-include/modbus/ModbusTcpClient.h:
-include/modbus/DeviceState.h:
-C:/wxWidgets/include/wx/snglinst.h:
-include/ui/TelemetryDialog.h:
 C:/wxWidgets/include/wx/datectrl.h:
 C:/wxWidgets/include/wx/datetimectrl.h:
 C:/wxWidgets/include/wx/msw/datetimectrl.h:
 C:/wxWidgets/include/wx/msw/datectrl.h:
 C:/wxWidgets/include/wx/dateevt.h:
+C:/wxWidgets/include/wx/timectrl.h:
+C:/wxWidgets/include/wx/msw/timectrl.h:
+include/data/Models.h:
 include/data/TelemetryRepository.h:
+include/data/Database.h:
+third_party/sqlite/sqlite3.h:
+include/ui/SelectRunDialog.h:
+C:/wxWidgets/include/wx/listctrl.h:
+C:/wxWidgets/include/wx/listbase.h:
+C:/wxWidgets/include/wx/itemattr.h:
+C:/wxWidgets/include/wx/systhemectrl.h:
+C:/wxWidgets/include/wx/withimages.h:
+C:/wxWidgets/include/wx/msw/listctrl.h:
+include/data/SettingsRepository.h:
+include/app/App.h:
+include/modbus/DeviceManager.h:
+include/modbus/DeviceThread.h:
+include/modbus/ModbusTcpClient.h:
+include/modbus/DeviceState.h:
+C:/wxWidgets/include/wx/snglinst.h:
 C:/wxWidgets/include/wx/dcbuffer.h:

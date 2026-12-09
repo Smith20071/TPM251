@@ -16,6 +16,7 @@
 // ============================================================
 wxDECLARE_EVENT(EVT_DEVICE_STATE,          wxThreadEvent);
 wxDECLARE_EVENT(EVT_DEVICE_COMMAND_RESULT, wxThreadEvent);
+wxDECLARE_EVENT(EVT_DEVICE_PROGRAM_FINISHED, wxThreadEvent);
 
 // Пейлоад для EVT_DEVICE_COMMAND_RESULT
 struct CommandResult {
@@ -79,4 +80,5 @@ private:
     std::queue<DeviceCommand> commands_;
 
     std::atomic<bool>         stopFlag_;
+    int prevMode_ = 0;   // предыдущий режим прибора (для обнаружения завершения)
 };

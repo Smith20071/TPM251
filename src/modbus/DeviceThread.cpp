@@ -8,8 +8,9 @@
 // ============================================================
 //  Определения событий (объявлены в .h)
 // ============================================================
-wxDEFINE_EVENT(EVT_DEVICE_STATE,          wxThreadEvent);
-wxDEFINE_EVENT(EVT_DEVICE_COMMAND_RESULT, wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_STATE,            wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_COMMAND_RESULT,   wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_PROGRAM_FINISHED, wxThreadEvent);
 
 // ============================================================
 //  Коды исключительных ситуаций ТРМ251 (регистр 0x0003)
@@ -214,6 +215,11 @@ void DeviceThread::pollOnce() {
     }
     std::string nowStr  = nowString();
 
+    // Обнаружение завершения программы:
+    // был режим «Работа» (1), стал «Стоп» (0) или «Завершено» (3)
+    bool justFinished = (prevMode_ == 1 && (mode == 0 || mode == 3));
+    prevMode_ = mode;
+
     updateState([&](DeviceState& s) {
         s.connected   = true;
         s.temperature = temp;
@@ -228,10 +234,15 @@ void DeviceThread::pollOnce() {
     });
     publishState();
 
-    // Запись точки в телеметрию (для графика истории).
-    // getState() возвращает копию под мьютексом — можно безопасно
-    // передавать в TelemetryLog, не держа мьютекс во время БД-транзакции.
+    // Запись точки в телеметрию
     TelemetryLog::write(getState());
+
+    // Если программа только что завершилась — послать событие в UI
+    if (justFinished) {
+        auto* evt = new wxThreadEvent(EVT_DEVICE_PROGRAM_FINISHED);
+        evt->SetInt(device_.id);
+        wxQueueEvent(sink_, evt);
+    }
 }
 
 // ============================================================
@@ -406,6 +417,8 @@ wxThread::ExitCode DeviceThread::Entry() {
         return static_cast<ExitCode>(0);
     }
 
+    bool firstPoll = true;
+
     while (!stopFlag_ && !TestDestroy()) {
         // 1. Разобрать все накопившиеся команды
         while (hasCommands()) {
@@ -417,7 +430,15 @@ wxThread::ExitCode DeviceThread::Entry() {
         if (stopFlag_ || TestDestroy()) break;
         pollOnce();
 
-        // 3. Подождать интервал (с прерыванием по stop или новой команде)
+        // 3. После первого опроса запоминаем текущий режим,
+        //    чтобы не сработало ложное «завершение», если печь
+        //    уже стояла к моменту подключения.
+        if (firstPoll) {
+            firstPoll = false;
+            prevMode_ = getState().mode;
+        }
+
+        // 4. Подождать интервал
         waitInterval();
     }
 

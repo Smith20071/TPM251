@@ -5,6 +5,7 @@ bool SettingsRepository::load(AppSettings& out) {
     const char* sql =
         "SELECT poll_interval_sec, confirm_start, last_user_name, "
         "       last_layout, last_device_id, telemetry_scale, close_action, "
+        "       history_depth_days, sound_on_finish, "
         "       window_x, window_y, window_width, window_height "
         "FROM app_settings WHERE id = 1";
 
@@ -36,10 +37,13 @@ bool SettingsRepository::load(AppSettings& out) {
     const unsigned char* ca = sqlite3_column_text(stmt, 6);
     out.close_action = ca ? reinterpret_cast<const char*>(ca) : "tray";
 
-    out.window_x      = sqlite3_column_int(stmt, 7);
-    out.window_y      = sqlite3_column_int(stmt, 8);
-    out.window_width  = sqlite3_column_int(stmt, 9);
-    out.window_height = sqlite3_column_int(stmt, 10);
+    out.history_depth_days = sqlite3_column_int(stmt, 7);
+    out.sound_on_finish    = sqlite3_column_int(stmt, 8) != 0;
+
+    out.window_x      = sqlite3_column_int(stmt, 9);
+    out.window_y      = sqlite3_column_int(stmt, 10);
+    out.window_width  = sqlite3_column_int(stmt, 11);
+    out.window_height = sqlite3_column_int(stmt, 12);
 
     sqlite3_finalize(stmt);
     return true;
@@ -51,6 +55,7 @@ bool SettingsRepository::save(const AppSettings& s) {
         "UPDATE app_settings SET "
         "  poll_interval_sec = ?, confirm_start = ?, last_user_name = ?, "
         "  last_layout = ?, last_device_id = ?, telemetry_scale = ?, close_action = ?, "
+        "  history_depth_days = ?, sound_on_finish = ?, "
         "  window_x = ?, window_y = ?, window_width = ?, window_height = ? "
         "WHERE id = 1";
 
@@ -71,10 +76,12 @@ bool SettingsRepository::save(const AppSettings& s) {
 
     sqlite3_bind_int (stmt, 6, s.telemetry_scale);
     sqlite3_bind_text(stmt, 7, s.close_action.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int (stmt, 8, s.window_x);
-    sqlite3_bind_int (stmt, 9, s.window_y);
-    sqlite3_bind_int (stmt, 10, s.window_width);
-    sqlite3_bind_int (stmt, 11, s.window_height);
+    sqlite3_bind_int (stmt, 8, s.history_depth_days);
+    sqlite3_bind_int (stmt, 9, s.sound_on_finish ? 1 : 0);
+    sqlite3_bind_int (stmt, 10, s.window_x);
+    sqlite3_bind_int (stmt, 11, s.window_y);
+    sqlite3_bind_int (stmt, 12, s.window_width);
+    sqlite3_bind_int (stmt, 13, s.window_height);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

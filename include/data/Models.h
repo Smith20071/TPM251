@@ -149,6 +149,8 @@ struct AppSettings {
     int last_device_id = 0;          // 0 = не выбрана (или 1..8)
     int telemetry_scale = 10;        // масштаб графика телеметрии, мин
     std::string close_action = "tray"; // "tray" или "close"
+    int history_depth_days = 30;     // глубина истории в списке запусков, дней
+    bool sound_on_finish = true;     // звук по окончании программы
     int window_x = -1;               // -1 = по центру
     int window_y = -1;
     int window_width = 900;

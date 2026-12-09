@@ -28,4 +28,7 @@ private:
     wxCheckBox* confirmCheck_;
     
     wxChoice* closeActionChoice_;
+
+    wxSpinCtrl* historyDepthCtrl_;
+    wxCheckBox* soundOnFinishCheck_;
 };
