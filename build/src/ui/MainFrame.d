@@ -146,7 +146,8 @@ build/src/ui/MainFrame.o: src/ui/MainFrame.cpp include/ui/MainFrame.h \
  C:/wxWidgets/include/wx/valtext.h C:/wxWidgets/include/wx/filedlg.h \
  C:/wxWidgets/include/wx/msw/filedlg.h C:/wxWidgets/include/wx/mdi.h \
  C:/wxWidgets/include/wx/msw/mdi.h C:/wxWidgets/include/wx/taskbar.h \
- C:/wxWidgets/include/wx/msw/taskbar.h include/data/Models.h \
+ C:/wxWidgets/include/wx/msw/taskbar.h C:/wxWidgets/include/wx/sound.h \
+ C:/wxWidgets/include/wx/msw/sound.h include/data/Models.h \
  include/modbus/DeviceState.h include/ui/MaterialDialog.h \
  C:/wxWidgets/include/wx/listctrl.h C:/wxWidgets/include/wx/listbase.h \
  C:/wxWidgets/include/wx/itemattr.h \
@@ -180,8 +181,8 @@ build/src/ui/MainFrame.o: src/ui/MainFrame.cpp include/ui/MainFrame.h \
  include/services/EventLog.h include/utils/Logger.h \
  include/utils/HelpManager.h include/app/App.h \
  C:/wxWidgets/include/wx/snglinst.h include/ui/AppIcon.xpm \
- C:/wxWidgets/include/wx/display.h C:/wxWidgets/include/wx/vidmode.h \
- C:/wxWidgets/include/wx/stdpaths.h \
+ C:/wxWidgets/include/wx/notifmsg.h C:/wxWidgets/include/wx/display.h \
+ C:/wxWidgets/include/wx/vidmode.h C:/wxWidgets/include/wx/stdpaths.h \
  C:/wxWidgets/include/wx/msw/stdpaths.h \
  C:/wxWidgets/include/wx/filename.h C:/wxWidgets/include/wx/file.h \
  C:/wxWidgets/include/wx/convauto.h
@@ -429,6 +430,8 @@ C:/wxWidgets/include/wx/mdi.h:
 C:/wxWidgets/include/wx/msw/mdi.h:
 C:/wxWidgets/include/wx/taskbar.h:
 C:/wxWidgets/include/wx/msw/taskbar.h:
+C:/wxWidgets/include/wx/sound.h:
+C:/wxWidgets/include/wx/msw/sound.h:
 include/data/Models.h:
 include/modbus/DeviceState.h:
 include/ui/MaterialDialog.h:
@@ -485,6 +488,7 @@ include/utils/HelpManager.h:
 include/app/App.h:
 C:/wxWidgets/include/wx/snglinst.h:
 include/ui/AppIcon.xpm:
+C:/wxWidgets/include/wx/notifmsg.h:
 C:/wxWidgets/include/wx/display.h:
 C:/wxWidgets/include/wx/vidmode.h:
 C:/wxWidgets/include/wx/stdpaths.h:

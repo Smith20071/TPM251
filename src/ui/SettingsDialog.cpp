@@ -3,7 +3,7 @@
 
 SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     : wxDialog(parent, wxID_ANY, "Общие настройки",
-               wxDefaultPosition, wxSize(480, 320),
+               wxDefaultPosition, wxSize(520, 460),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
 {
@@ -68,12 +68,43 @@ void SettingsDialog::createControls() {
 
     v->Add(depthRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);    
 
-    // Звуковой сигнал по окончании программы
-    soundOnFinishCheck_ = new wxCheckBox(this, wxID_ANY,
-        "Звуковой сигнал по окончании программы");
-    soundOnFinishCheck_->SetToolTip(
-        "Если включено, программа издаст звук, когда печь завершит выполнение программы.");
-    v->Add(soundOnFinishCheck_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    // --- Секция «Звуковое оповещение» ---
+    wxStaticBoxSizer* soundBox = new wxStaticBoxSizer(wxVERTICAL, this,
+        "Звуковое оповещение");
+
+    soundEnabledCheck_ = new wxCheckBox(this, wxID_ANY,
+        "Включить уведомление");
+    soundEnabledCheck_->SetToolTip(
+        "Если включено, программа будет проигрывать звуковые файлы при завершении программы "
+        "или критической ошибке печи.\n"
+        "Файлы: data/sounds/finish.wav и data/sounds/error.wav.");
+    soundBox->Add(soundEnabledCheck_, 0, wxALL, 6);
+
+    wxFlexGridSizer* soundGrid = new wxFlexGridSizer(2, 2, 6, 8);
+    soundGrid->AddGrowableCol(1, 1);
+
+    soundGrid->Add(new wxStaticText(this, wxID_ANY, "Длительность, сек:"),
+                   0, wxALIGN_CENTER_VERTICAL);
+    soundDurationCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                                        wxDefaultPosition, wxDefaultSize,
+                                        wxSP_ARROW_KEYS, 10, 3600, 300);
+    soundDurationCtrl_->SetToolTip(
+        "Сколько секунд играть сигнал в цикле, если оператор не отключил его вручную.\n"
+        "По умолчанию 300 секунд (5 минут).");
+    soundGrid->Add(soundDurationCtrl_, 0);
+
+    soundGrid->Add(new wxStaticText(this, wxID_ANY, "Громкость, %:"),
+                   0, wxALIGN_CENTER_VERTICAL);
+    soundVolumeCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                                      wxDefaultPosition, wxDefaultSize,
+                                      wxSP_ARROW_KEYS, 0, 100, 70);
+    soundVolumeCtrl_->SetToolTip(
+        "Громкость звукового сигнала: 0 (тихо) — 100 (максимум).");
+    soundGrid->Add(soundVolumeCtrl_, 0);
+
+    soundBox->Add(soundGrid, 0, wxEXPAND | wxALL, 6);
+
+    v->Add(soundBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     wxStaticText* hint = new wxStaticText(this, wxID_ANY,
         "Период опроса общий для всех печей. Параметры подключения "
@@ -107,7 +138,10 @@ void SettingsDialog::fillControls() {
 
     historyDepthCtrl_->SetValue(settings_.history_depth_days > 0
                                 ? settings_.history_depth_days : 30);
-    soundOnFinishCheck_->SetValue(settings_.sound_on_finish);
+    soundEnabledCheck_->SetValue(settings_.sound_enabled);
+    soundDurationCtrl_->SetValue(settings_.sound_duration_sec > 0
+                                 ? settings_.sound_duration_sec : 300);
+    soundVolumeCtrl_->SetValue(settings_.sound_volume);
 }
 
 bool SettingsDialog::collectSettings() {
@@ -116,7 +150,9 @@ bool SettingsDialog::collectSettings() {
     settings_.close_action = (closeActionChoice_->GetSelection() == 1)
                              ? "close" : "tray";
     settings_.history_depth_days = historyDepthCtrl_->GetValue();
-    settings_.sound_on_finish = soundOnFinishCheck_->GetValue();
+    settings_.sound_enabled      = soundEnabledCheck_->GetValue();
+    settings_.sound_duration_sec = soundDurationCtrl_->GetValue();
+    settings_.sound_volume       = soundVolumeCtrl_->GetValue();
     // Остальные поля (last_user_name, last_device_id, window_x/y/w/h)
     // не редактируются здесь и сохраняются такими, какими были загружены.
 

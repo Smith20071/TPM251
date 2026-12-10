@@ -30,5 +30,7 @@ private:
     wxChoice* closeActionChoice_;
 
     wxSpinCtrl* historyDepthCtrl_;
-    wxCheckBox* soundOnFinishCheck_;
+    wxCheckBox* soundEnabledCheck_;
+    wxSpinCtrl* soundDurationCtrl_;
+    wxSpinCtrl* soundVolumeCtrl_;
 };

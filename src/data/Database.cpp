@@ -1,23 +1,17 @@
 #include "data/Database.h"
 #include "utils/Sha256.h"
+#include "utils/Logger.h"
 #include <wx/string.h>
 
 // ============================================================
 //  Встроенная схема (зеркало docs/schema.sql)
-//  Версия 2.3 — event_types, log.event_id
+//  Версия 2.4 - карты маршрутов, кривые отпуска, исключения
 // ============================================================
 static const char* SCHEMA_SQL = R"SQL(
 PRAGMA foreign_keys = ON;
 
 -- ============================================================
 --  Типы событий (системный справочник, не редактируется)
---  Группировка по смыслу:
---    1–8   — пользователи
---    10–25 — справочники
---    30–33 — рецепты
---    40–47 — печи и команды
---    50–51 — настройки и импорт
---    60–64 — резерв
 -- ============================================================
 CREATE TABLE event_types (
     id   INTEGER PRIMARY KEY,
@@ -114,6 +108,77 @@ CREATE TABLE default_steps (
     UNIQUE(default_id, number)
 );
 
+-- ============================================================
+--  Кривые отпуска (температура - твёрдость)
+-- ============================================================
+CREATE TABLE curves (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    temp        INTEGER NOT NULL,
+    hardness    REAL    NOT NULL,
+    src         INTEGER NOT NULL DEFAULT 0,
+    src_name    TEXT    NOT NULL DEFAULT 'Пользовательская',
+    notes       TEXT
+);
+
+CREATE INDEX idx_curves_material ON curves(material_id, temp);
+
+-- ============================================================
+--  Предупреждения (запрещённые зоны) для марки + операции
+-- ============================================================
+CREATE TABLE exclusions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    mode_id     INTEGER NOT NULL REFERENCES modes(id),
+    temp_from   INTEGER NOT NULL,
+    temp_to     INTEGER NOT NULL,
+    warning     TEXT    NOT NULL
+);
+
+CREATE INDEX idx_exclusions_material ON exclusions(material_id, mode_id);
+
+-- ============================================================
+--  Шаблонные маршрутные карты
+-- ============================================================
+CREATE TABLE default_routes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    hard_min    INTEGER NOT NULL,
+    hard_max    INTEGER NOT NULL,
+    op1_id      INTEGER NOT NULL REFERENCES defaults(id),
+    op2_id      INTEGER REFERENCES defaults(id),
+    op3_id      INTEGER REFERENCES defaults(id),
+    purpose     TEXT,
+    notes       TEXT,
+    hidden      INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_default_routes_material ON default_routes(material_id, hard_min, hard_max);
+
+-- ============================================================
+--  Фактические маршрутные карты
+-- ============================================================
+CREATE TABLE routes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    hard_min    INTEGER NOT NULL,
+    hard_max    INTEGER NOT NULL,
+    part1_id    INTEGER REFERENCES parts(id),
+    part2_id    INTEGER REFERENCES parts(id),
+    part3_id    INTEGER REFERENCES parts(id),
+    notes       TEXT,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_routes_material ON routes(material_id);
+
+-- ============================================================
+--  Устройства (печи)
+-- ============================================================
 CREATE TABLE devices (
     id           INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 8),
     name         TEXT    NOT NULL DEFAULT '',
@@ -136,6 +201,9 @@ INSERT INTO devices (id, name, sort_order, enable) VALUES (6, 'Печь 6', 6, 0
 INSERT INTO devices (id, name, sort_order, enable) VALUES (7, 'Печь 7', 7, 0);
 INSERT INTO devices (id, name, sort_order, enable) VALUES (8, 'Печь 8', 8, 0);
 
+-- ============================================================
+--  Настройки приложения
+-- ============================================================
 CREATE TABLE app_settings (
     id                 INTEGER PRIMARY KEY CHECK(id = 1),
     poll_interval_sec  INTEGER NOT NULL DEFAULT 5,
@@ -146,7 +214,9 @@ CREATE TABLE app_settings (
     telemetry_scale    INTEGER NOT NULL DEFAULT 10,
     close_action       TEXT    NOT NULL DEFAULT 'tray',
     history_depth_days INTEGER NOT NULL DEFAULT 30,
-    sound_on_finish    INTEGER NOT NULL DEFAULT 1 CHECK(sound_on_finish IN (0,1)),
+    sound_enabled      INTEGER NOT NULL DEFAULT 1 CHECK(sound_enabled IN (0,1)),
+    sound_duration_sec INTEGER NOT NULL DEFAULT 300,
+    sound_volume       INTEGER NOT NULL DEFAULT 70 CHECK(sound_volume BETWEEN 0 AND 100),
     window_x           INTEGER NOT NULL DEFAULT -1,
     window_y           INTEGER NOT NULL DEFAULT -1,
     window_width       INTEGER NOT NULL DEFAULT 900,
@@ -247,23 +317,118 @@ bool columnExists(sqlite3* db, const char* table, const char* column) {
     return found;
 }
 
+bool tableExists(sqlite3* db, const char* table) {
+    sqlite3_stmt* stmt = nullptr;
+    std::string sql = std::string("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='") + table + "'";
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+        return false;
+
+    bool found = false;
+    if (sqlite3_step(stmt) == SQLITE_ROW) found = sqlite3_column_int(stmt, 0) > 0;
+    sqlite3_finalize(stmt);
+    return found;
+}
+
 } // namespace
 
 bool Database::initSchema() {
     if (!db_) { last_error_ = "database is not open"; return false; }
 
-    sqlite3_stmt* stmt = nullptr;
-    int rc = sqlite3_prepare_v2(db_,
-        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='users'",
-        -1, &stmt, nullptr);
-    if (rc != SQLITE_OK) { last_error_ = sqlite3_errmsg(db_); return false; }
-    bool exists = false;
-    if (sqlite3_step(stmt) == SQLITE_ROW) exists = sqlite3_column_int(stmt, 0) > 0;
-    sqlite3_finalize(stmt);
+    // 1. Есть ли уже таблица users?
+    bool exists = tableExists(db_, "users");
 
+    // 2. Если нет - создаём схему целиком
     if (!exists) {
         if (!exec(SCHEMA_SQL)) return false;
-            // Заполняем event_types, если пусто
+    }
+
+    // 3. Миграции: колонки, появившиеся в новых версиях
+    if (!columnExists(db_, "materials", "gost")) {
+        if (!exec("ALTER TABLE materials ADD COLUMN gost TEXT")) return false;
+    }
+    if (!columnExists(db_, "materials", "group_name")) {
+        if (!exec("ALTER TABLE materials ADD COLUMN group_name TEXT")) return false;
+    }
+    if (!columnExists(db_, "devices", "last_part_id")) {
+        if (!exec("ALTER TABLE devices ADD COLUMN last_part_id INTEGER REFERENCES parts(id)"))
+            return false;
+    }
+    if (!columnExists(db_, "app_settings", "history_depth_days")) {
+        if (!exec("ALTER TABLE app_settings ADD COLUMN history_depth_days INTEGER NOT NULL DEFAULT 30"))
+            return false;
+    }
+    if (!columnExists(db_, "app_settings", "sound_enabled")) {
+        if (!exec("ALTER TABLE app_settings ADD COLUMN sound_enabled INTEGER NOT NULL DEFAULT 1"))
+            return false;
+    }
+    if (!columnExists(db_, "app_settings", "sound_duration_sec")) {
+        if (!exec("ALTER TABLE app_settings ADD COLUMN sound_duration_sec INTEGER NOT NULL DEFAULT 300"))
+            return false;
+    }
+    if (!columnExists(db_, "app_settings", "sound_volume")) {
+        if (!exec("ALTER TABLE app_settings ADD COLUMN sound_volume INTEGER NOT NULL DEFAULT 70"))
+            return false;
+    }
+
+    // 4. Миграция: таблицы карт маршрутов (если их нет)
+    if (!tableExists(db_, "curves")) {
+        const char* migrateSQL = R"SQL(
+CREATE TABLE curves (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    temp        INTEGER NOT NULL,
+    hardness    REAL    NOT NULL,
+    src         INTEGER NOT NULL DEFAULT 0,
+    src_name    TEXT    NOT NULL DEFAULT 'Пользовательская',
+    notes       TEXT
+);
+CREATE INDEX idx_curves_material ON curves(material_id, temp);
+
+CREATE TABLE exclusions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    mode_id     INTEGER NOT NULL REFERENCES modes(id),
+    temp_from   INTEGER NOT NULL,
+    temp_to     INTEGER NOT NULL,
+    warning     TEXT    NOT NULL
+);
+CREATE INDEX idx_exclusions_material ON exclusions(material_id, mode_id);
+
+CREATE TABLE default_routes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    hard_min    INTEGER NOT NULL,
+    hard_max    INTEGER NOT NULL,
+    op1_id      INTEGER NOT NULL REFERENCES defaults(id),
+    op2_id      INTEGER REFERENCES defaults(id),
+    op3_id      INTEGER REFERENCES defaults(id),
+    purpose     TEXT,
+    notes       TEXT,
+    hidden      INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_default_routes_material ON default_routes(material_id, hard_min, hard_max);
+
+CREATE TABLE routes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    hard_min    INTEGER NOT NULL,
+    hard_max    INTEGER NOT NULL,
+    part1_id    INTEGER REFERENCES parts(id),
+    part2_id    INTEGER REFERENCES parts(id),
+    part3_id    INTEGER REFERENCES parts(id),
+    notes       TEXT,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_routes_material ON routes(material_id);
+)SQL";
+        if (!exec(migrateSQL)) return false;
+    }
+
+    // 5. Заполнение event_types, если пусто
     {
         sqlite3_stmt* check = nullptr;
         sqlite3_prepare_v2(db_, "SELECT count(*) FROM event_types", -1, &check, nullptr);
@@ -332,41 +497,22 @@ bool Database::initSchema() {
             sqlite3_finalize(ins);
         }
     }
-    }
 
-    // Миграции (на случай, если БД создана старой версией)
-    if (!columnExists(db_, "materials", "gost")) {
-        if (!exec("ALTER TABLE materials ADD COLUMN gost TEXT")) return false;
-    }
-    if (!columnExists(db_, "materials", "group_name")) {
-        if (!exec("ALTER TABLE materials ADD COLUMN group_name TEXT")) return false;
-    }
-    if (!columnExists(db_, "devices", "last_part_id")) {
-        if (!exec("ALTER TABLE devices ADD COLUMN last_part_id INTEGER REFERENCES parts(id)"))
-            return false;
-    }
-    if (!columnExists(db_, "app_settings", "history_depth_days")) {
-        if (!exec("ALTER TABLE app_settings ADD COLUMN history_depth_days INTEGER NOT NULL DEFAULT 30"))
-            return false;
-    }
+    // 6. Если нет ни одного пользователя - создаём admin/admin
+    {
+        sqlite3_stmt* stmt = nullptr;
+        int rc = sqlite3_prepare_v2(db_, "SELECT count(*) FROM users", -1, &stmt, nullptr);
+        if (rc != SQLITE_OK) { last_error_ = sqlite3_errmsg(db_); return false; }
+        int userCount = 0;
+        if (sqlite3_step(stmt) == SQLITE_ROW) userCount = sqlite3_column_int(stmt, 0);
+        sqlite3_finalize(stmt);
 
-    if (!columnExists(db_, "app_settings", "sound_on_finish")) {
-        if (!exec("ALTER TABLE app_settings ADD COLUMN sound_on_finish INTEGER NOT NULL DEFAULT 1"))
-            return false;
-    }
-
-    stmt = nullptr;
-    rc = sqlite3_prepare_v2(db_, "SELECT count(*) FROM users", -1, &stmt, nullptr);
-    if (rc != SQLITE_OK) { last_error_ = sqlite3_errmsg(db_); return false; }
-    int userCount = 0;
-    if (sqlite3_step(stmt) == SQLITE_ROW) userCount = sqlite3_column_int(stmt, 0);
-    sqlite3_finalize(stmt);
-
-    if (userCount == 0) {
-        std::string adminHash = sha256::hash("admin");
-        std::string sql = "INSERT INTO users (name, password, is_admin) VALUES ('admin', '"
-                        + adminHash + "', 1)";
-        if (!exec(sql)) return false;
+        if (userCount == 0) {
+            std::string adminHash = sha256::hash("admin");
+            std::string sql = "INSERT INTO users (name, password, is_admin) VALUES ('admin', '"
+                            + adminHash + "', 1)";
+            if (!exec(sql)) return false;
+        }
     }
 
     return true;

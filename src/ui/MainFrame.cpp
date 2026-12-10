@@ -29,6 +29,7 @@
 #include "utils/HelpManager.h"
 #include "app/App.h"
 #include "ui/AppIcon.xpm"
+#include <wx/notifmsg.h>
 #include <wx/display.h>
 #include <wx/stdpaths.h>
 #include <wx/filename.h>
@@ -48,6 +49,36 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     createStatusBar();
     createCentralPanel();
     applyPermissions();
+
+    // Плашка тревоги (над статусбаром)
+    alarmPanel_ = new wxPanel(this);
+    alarmPanel_->SetBackgroundColour(wxColour(220, 60, 60));
+    wxBoxSizer* alarmSizer = new wxBoxSizer(wxHORIZONTAL);
+    alarmText_ = new wxStaticText(alarmPanel_, wxID_ANY, "");
+    alarmText_->SetForegroundColour(*wxWHITE);
+    wxFont alarmFont = alarmText_->GetFont();
+    alarmFont.SetPointSize(10);
+    alarmFont.SetWeight(wxFONTWEIGHT_BOLD);
+    alarmText_->SetFont(alarmFont);
+    alarmSizer->Add(alarmText_, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, 8);
+    btnStopAlarm_ = new wxButton(alarmPanel_, ID_StopAlarm, "Остановить сигнал");
+    alarmSizer->Add(btnStopAlarm_, 0, wxALIGN_CENTER_VERTICAL | wxALL, 2);
+    alarmPanel_->SetSizer(alarmSizer);
+    alarmPanel_->Hide();
+
+    // Вставляем плашку между центральной панелью и статусбаром
+    wxSizer* frameSizer = GetSizer();
+    if (frameSizer) {
+        frameSizer->Add(alarmPanel_, 0, wxEXPAND);
+    }
+
+    alarmTimer_ = new wxTimer(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        stopAlarm();
+    }, alarmTimer_->GetId());
+
+    Bind(wxEVT_BUTTON, &MainFrame::onStopAlarm, this, ID_StopAlarm);
+    Bind(EVT_DEVICE_ERROR, &MainFrame::onDeviceError, this);
 
     SetTitle(wxString::Format("HeatControl — %s%s",
         wxString::FromUTF8(user_.name),
@@ -251,6 +282,9 @@ void MainFrame::onExit(wxCommandEvent&) {
 
 void MainFrame::onClose(wxCloseEvent& event) {
     Logger::info("MainFrame::onClose");
+
+    if (alarmTimer_) alarmTimer_->Stop();
+    if (alarmPlaying_) { wxSound::Stop(); alarmPlaying_ = false; }
 
     // Если нажали «Выход» в трее — закрываем по-настоящему
     if (reallyExit_) {
@@ -510,6 +544,10 @@ void MainFrame::onTileStart(wxCommandEvent& event) {
         if (r != wxYES) return;
     }
 
+    if (alarmPlaying_) {
+        stopAlarm();
+    }
+
     DeviceCommand cmd;
     cmd.type = CommandType::Start;
     devices_.sendCommand(id, cmd);
@@ -675,24 +713,121 @@ void MainFrame::onTrayMenuExit(wxCommandEvent&) {
 void MainFrame::onDeviceProgramFinished(wxThreadEvent& event) {
     int deviceId = event.GetInt();
 
-    // Логируем завершение
     EventLog::write(EventType::ProgramStopped,
         wxString::Format("Печь %d: программа завершена", deviceId),
         deviceId);
 
-    // Проверяем настройку «звук по окончании»
-    App* app = dynamic_cast<App*>(wxTheApp);
-    bool playSound = true;
-    if (app) {
-        SettingsRepository sr(app->db());
-        AppSettings cfg;
-        if (sr.load(cfg)) playSound = cfg.sound_on_finish;
-    }
-
-    if (playSound) {
-        wxBell();   // системный «динь»
-    }
-
-    // Обновляем статусбар
     SetStatusText(wxString::Format("Печь %d: программа завершена", deviceId), 2);
+
+    startAlarm(false, deviceId);   // false = завершение (не ошибка)
+}
+
+// ============================================================
+//  Звуковая тревога
+// ============================================================
+void MainFrame::onDeviceError(wxThreadEvent& event) {
+    int deviceId = event.GetInt();
+    wxString reason = event.GetString();
+
+    EventLog::write(EventType::CommandError,
+        wxString::Format("Печь %d: %s", deviceId, reason),
+        deviceId);
+
+    SetStatusText(wxString::Format("Печь %d: %s", deviceId, reason), 2);
+
+    startAlarm(true, deviceId);   // true = ошибка
+}
+
+void MainFrame::startAlarm(bool isError, int deviceId) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsRepository sr(app->db());
+    AppSettings cfg;
+    if (!sr.load(cfg)) return;
+
+    if (!cfg.sound_enabled) return;
+
+    // Запоминаем, что за событие (ошибка или завершение).
+    // Ошибка приоритетнее: если уже играет завершение, а пришла ошибка —
+    // переключаемся на ошибку.
+    if (isError || !alarmPlaying_) {
+        alarmIsError_ = isError;
+    }
+
+    // Обновляем текст плашки (имя печи — из текущего состояния)
+    alarmText_->SetLabel(
+        wxString::Format("%s: Печь %d",
+            alarmIsError_ ? "Ошибка" : "Программа завершена",
+            deviceId));
+    alarmPanel_->Show();
+    Layout();
+
+    // Проигрываем звук (если ещё не играет)
+    if (!alarmPlaying_) {
+        wxString soundFile = isError ? "error.wav" : "finish.wav";
+
+        wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+        wxString soundPath = exePath.GetPath() + wxFILE_SEP_PATH +
+                             "data" + wxFILE_SEP_PATH +
+                             "sounds" + wxFILE_SEP_PATH + soundFile;
+
+        if (wxFileName::FileExists(soundPath)) {
+            wxSound sound(soundPath, false);
+            if (sound.IsOk()) {
+                sound.Play(wxSOUND_ASYNC | wxSOUND_LOOP);
+                alarmPlaying_ = true;
+            }
+        } else {
+            Logger::info("Sound file not found: " + soundPath.ToStdString());
+        }
+
+        // Таймер на автостоп
+        if (cfg.sound_duration_sec > 0) {
+            alarmTimer_->StartOnce(cfg.sound_duration_sec * 1000);
+        }
+    }
+
+    // Принудительно показать главное окно поверх всех
+    Show();
+    Raise();
+    Iconize(false);
+    RequestUserAttention(wxUSER_ATTENTION_INFO);
+}
+
+void MainFrame::stopAlarm() {
+    if (alarmPlaying_) {
+        wxSound::Stop();
+        alarmPlaying_ = false;
+    }
+
+    if (alarmTimer_->IsRunning()) {
+        alarmTimer_->Stop();
+    }
+
+    alarmPanel_->Hide();
+    Layout();
+    alarmDevices_.Clear();
+    alarmIsError_ = false;
+}
+
+void MainFrame::updateAlarmPanel() {
+    if (!alarmText_) return;
+
+    wxString text;
+    if (alarmIsError_) {
+        text = "Ошибка: " + alarmDevices_;
+    } else {
+        text = "Программа завершена: " + alarmDevices_;
+    }
+
+    alarmText_->SetLabel(text);
+    if (!alarmPanel_->IsShown()) {
+        alarmPanel_->Show();
+    }
+    Layout();
+}
+
+void MainFrame::onStopAlarm(wxCommandEvent&) {
+    stopAlarm();
 }

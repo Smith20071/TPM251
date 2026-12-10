@@ -151,6 +151,7 @@ build/src/app/App.o: src/app/App.cpp include/app/App.h \
  include/modbus/ModbusTcpClient.h include/modbus/DeviceState.h \
  C:/wxWidgets/include/wx/snglinst.h include/ui/MainFrame.h \
  C:/wxWidgets/include/wx/taskbar.h C:/wxWidgets/include/wx/msw/taskbar.h \
+ C:/wxWidgets/include/wx/sound.h C:/wxWidgets/include/wx/msw/sound.h \
  include/ui/LoginDialog.h include/data/SettingsRepository.h \
  include/data/DeviceRepository.h include/services/EventLog.h \
  include/services/TelemetryLog.h include/utils/Logger.h \
@@ -411,6 +412,8 @@ C:/wxWidgets/include/wx/snglinst.h:
 include/ui/MainFrame.h:
 C:/wxWidgets/include/wx/taskbar.h:
 C:/wxWidgets/include/wx/msw/taskbar.h:
+C:/wxWidgets/include/wx/sound.h:
+C:/wxWidgets/include/wx/msw/sound.h:
 include/ui/LoginDialog.h:
 include/data/SettingsRepository.h:
 include/data/DeviceRepository.h:

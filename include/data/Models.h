@@ -150,7 +150,9 @@ struct AppSettings {
     int telemetry_scale = 10;        // масштаб графика телеметрии, мин
     std::string close_action = "tray"; // "tray" или "close"
     int history_depth_days = 30;     // глубина истории в списке запусков, дней
-    bool sound_on_finish = true;     // звук по окончании программы
+    bool sound_enabled = true;       // звуковое оповещение включено
+    int sound_duration_sec = 300;    // длительность сигнала, сек
+    int sound_volume = 70;           // громкость 0-100
     int window_x = -1;               // -1 = по центру
     int window_y = -1;
     int window_width = 900;

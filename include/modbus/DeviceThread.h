@@ -14,9 +14,10 @@
 //  EVT_DEVICE_STATE — обновление снимка состояния.
 //  EVT_DEVICE_COMMAND_RESULT — результат выполнения команды.
 // ============================================================
-wxDECLARE_EVENT(EVT_DEVICE_STATE,          wxThreadEvent);
-wxDECLARE_EVENT(EVT_DEVICE_COMMAND_RESULT, wxThreadEvent);
+wxDECLARE_EVENT(EVT_DEVICE_STATE,            wxThreadEvent);
+wxDECLARE_EVENT(EVT_DEVICE_COMMAND_RESULT,   wxThreadEvent);
 wxDECLARE_EVENT(EVT_DEVICE_PROGRAM_FINISHED, wxThreadEvent);
+wxDECLARE_EVENT(EVT_DEVICE_ERROR,            wxThreadEvent);
 
 // Пейлоад для EVT_DEVICE_COMMAND_RESULT
 struct CommandResult {

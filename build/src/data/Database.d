@@ -1,7 +1,8 @@
 build/src/data/Database.o: src/data/Database.cpp include/data/Database.h \
  third_party/sqlite/sqlite3.h include/utils/Sha256.h \
- C:/wxWidgets/include/wx/string.h C:/wxWidgets/include/wx/defs.h \
- C:/wxWidgets/include/wx/platform.h C:/wxWidgets/include/wx/compiler.h \
+ include/utils/Logger.h C:/wxWidgets/include/wx/string.h \
+ C:/wxWidgets/include/wx/defs.h C:/wxWidgets/include/wx/platform.h \
+ C:/wxWidgets/include/wx/compiler.h \
  C:/wxWidgets/lib/gcc_lib/mswu/wx/setup.h \
  C:/wxWidgets/include/wx/msw/libraries.h \
  C:/wxWidgets/include/wx/msw/gccpriv.h \
@@ -20,6 +21,7 @@ build/src/data/Database.o: src/data/Database.cpp include/data/Database.h \
 include/data/Database.h:
 third_party/sqlite/sqlite3.h:
 include/utils/Sha256.h:
+include/utils/Logger.h:
 C:/wxWidgets/include/wx/string.h:
 C:/wxWidgets/include/wx/defs.h:
 C:/wxWidgets/include/wx/platform.h:

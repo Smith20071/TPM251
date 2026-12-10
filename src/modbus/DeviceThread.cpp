@@ -11,6 +11,7 @@
 wxDEFINE_EVENT(EVT_DEVICE_STATE,            wxThreadEvent);
 wxDEFINE_EVENT(EVT_DEVICE_COMMAND_RESULT,   wxThreadEvent);
 wxDEFINE_EVENT(EVT_DEVICE_PROGRAM_FINISHED, wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_ERROR,            wxThreadEvent);
 
 // ============================================================
 //  Коды исключительных ситуаций ТРМ251 (регистр 0x0003)
@@ -159,12 +160,21 @@ void DeviceThread::pollOnce() {
     std::vector<uint16_t> regs;
     if (!client_.readHoldingRegisters(0x0003, 15, regs) || regs.size() < 15) {
         std::string err = client_.lastError();
+        bool wasConnected = getState().connected;   // <-- ДОБАВИТЬ
+
         client_.disconnect();
         updateState([&err](DeviceState& s) {
             s.connected = false;
             s.error = "ошибка опроса: " + err;
         });
         publishState();
+
+        if (wasConnected) {                         // <-- ДОБАВИТЬ
+            auto* evt = new wxThreadEvent(EVT_DEVICE_ERROR);
+            evt->SetInt(device_.id);
+            evt->SetString("Потеря связи с печью");
+            wxQueueEvent(sink_, evt);
+        }
         return;
     }
 
@@ -218,6 +228,7 @@ void DeviceThread::pollOnce() {
     // Обнаружение завершения программы:
     // был режим «Работа» (1), стал «Стоп» (0) или «Завершено» (3)
     bool justFinished = (prevMode_ == 1 && (mode == 0 || mode == 3));
+    bool justAlarmed = (prevMode_ != 2 && mode == 2);
     prevMode_ = mode;
 
     updateState([&](DeviceState& s) {
@@ -241,6 +252,13 @@ void DeviceThread::pollOnce() {
     if (justFinished) {
         auto* evt = new wxThreadEvent(EVT_DEVICE_PROGRAM_FINISHED);
         evt->SetInt(device_.id);
+        wxQueueEvent(sink_, evt);
+    }
+
+    if (justAlarmed) {
+        auto* evt = new wxThreadEvent(EVT_DEVICE_ERROR);
+        evt->SetInt(device_.id);
+        evt->SetString("Авария печи");
         wxQueueEvent(sink_, evt);
     }
 }

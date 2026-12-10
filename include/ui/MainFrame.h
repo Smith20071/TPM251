@@ -1,6 +1,7 @@
 #pragma once
 #include <wx/wx.h>
 #include <wx/taskbar.h>
+#include <wx/sound.h>
 #include "data/Models.h"
 #include "modbus/DeviceState.h"
 
@@ -29,6 +30,7 @@ private:
         ID_HelpContents,        // <-- должен быть здесь
         ID_TrayOpen,      // новый
         ID_TrayExit,      // новый
+        ID_StopAlarm,     // новый       
     };
 
     void createMenuBar();
@@ -70,10 +72,24 @@ private:
 
     void updateStatusBar();
 
+    void onDeviceError(wxThreadEvent& event);
+    void onStopAlarm(wxCommandEvent& event);
+    void startAlarm(bool isError, int deviceId);
+    void stopAlarm();
+    void updateAlarmPanel();
+
     User           user_;
     DeviceManager& devices_;
     DashboardPanel* dashboard_ = nullptr;
     
     wxTaskBarIcon* trayIcon_ = nullptr;
     bool           reallyExit_ = false;      // флаг «выходим по-настоящему»
+
+    wxPanel*      alarmPanel_      = nullptr;
+    wxStaticText* alarmText_       = nullptr;
+    wxButton*     btnStopAlarm_    = nullptr;
+    wxTimer*      alarmTimer_      = nullptr;
+    wxString      alarmDevices_;     // список печей для текста
+    bool          alarmPlaying_    = false;
+    bool          alarmIsError_    = false;
 };
