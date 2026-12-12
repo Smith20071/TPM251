@@ -34,6 +34,7 @@ struct Mode {
     std::string name;
     int         sort_order = 0;
     bool        hidden = false;
+    int         extra_tab = 0;    // 0 = нет вкладки, 1 = Точки, 2+ = резерв
     std::string notes;
     std::string created_at;
 };
@@ -119,6 +120,84 @@ struct Default {
 
     // Шаги шаблона (с формулами времени)
     std::vector<DefaultStep> steps;
+};
+
+// ============================================================
+//  Кривая отпуска (точка «температура → твёрдость»)
+// ============================================================
+struct CurvePoint {
+    int         id = 0;
+    int         material_id = 0;
+    int         temp = 0;           // температура отпуска, °C
+    double      hardness = 0.0;     // твёрдость, HRC
+    int         src = 0;            // 0 = пользовательская, >0 = справочная
+    std::string src_name;           // «Пользовательская», «Марочник», ...
+    std::string notes;
+};
+
+// ============================================================
+//  Предупреждение (запрещённая зона)
+// ============================================================
+struct Exclusion {
+    int         id = 0;
+    int         material_id = 0;
+    int         mode_id = 0;
+    int         temp_from = 0;
+    int         temp_to = 0;
+    std::string warning;            // текст предупреждения
+};
+
+// ============================================================
+//  Шаблонная маршрутная карта (справочная)
+// ============================================================
+struct DefaultRoute {
+    int         id = 0;
+    std::string name;
+    int         material_id = 0;
+    int         hard_min = 0;
+    int         hard_max = 0;
+    int         op1_id = 0;         // ссылка на defaults
+    int         op2_id = 0;         // 0 = нет
+    int         op3_id = 0;         // 0 = нет
+    std::string purpose;
+    std::string notes;
+    bool        hidden = false;
+    std::string created_at;
+
+    // Имена для отображения (заполняются JOIN)
+    std::string material_name;
+    std::string op1_name;
+    std::string op2_name;
+    std::string op3_name;
+};
+
+// ============================================================
+//  Фактическая маршрутная карта (для конкретной детали)
+// ============================================================
+struct Route {
+    int         id = 0;
+    std::string name;
+    int         material_id = 0;
+    int         hard_target = 0;    // целевая твёрдость (одно число)
+    double      thickness = 0.0;    // толщина заготовки, мм
+    int         mode1_id = 0;       // скелет (режим операции 1), 0 = нет
+    int         mode2_id = 0;       // скелет (режим операции 2), 0 = нет
+    int         mode3_id = 0;       // скелет (режим операции 3), 0 = нет
+    int         part1_id = 0;       // рецепт операции 1, 0 = нет
+    int         part2_id = 0;       // рецепт операции 2, 0 = нет
+    int         part3_id = 0;       // рецепт операции 3, 0 = нет
+    std::string notes;
+    std::string created_at;
+    std::string updated_at;
+
+    // Имена для отображения (заполняются JOIN)
+    std::string material_name;
+    std::string mode1_name;
+    std::string mode2_name;
+    std::string mode3_name;
+    std::string part1_name;
+    std::string part2_name;
+    std::string part3_name;
 };
 
 // ============================================================

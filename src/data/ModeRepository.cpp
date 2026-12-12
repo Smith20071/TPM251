@@ -8,14 +8,15 @@ void fillMode(sqlite3_stmt* stmt, Mode& m) {
     m.name       = n ? reinterpret_cast<const char*>(n) : "";
     m.sort_order = sqlite3_column_int(stmt, 2);
     m.hidden     = sqlite3_column_int(stmt, 3) != 0;
-    const unsigned char* nt = sqlite3_column_text(stmt, 4);
+    m.extra_tab  = sqlite3_column_int(stmt, 4);
+    const unsigned char* nt = sqlite3_column_text(stmt, 5);
     m.notes      = nt ? reinterpret_cast<const char*>(nt) : "";
-    const unsigned char* c = sqlite3_column_text(stmt, 5);
+    const unsigned char* c = sqlite3_column_text(stmt, 6);
     m.created_at = c ? reinterpret_cast<const char*>(c) : "";
 }
 
 const char* kSelectCols =
-    "SELECT id, name, sort_order, hidden, notes, created_at FROM modes ";
+    "SELECT id, name, sort_order, hidden, extra_tab, notes, created_at FROM modes ";
 
 } // namespace
 
@@ -73,7 +74,8 @@ bool ModeRepository::getById(int id, Mode& out) {
 bool ModeRepository::insert(Mode& out) {
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "INSERT INTO modes (name, sort_order, hidden, notes) VALUES (?, ?, ?, ?)";
+        "INSERT INTO modes (name, sort_order, hidden, extra_tab, notes) "
+        "VALUES (?, ?, ?, ?, ?)";
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
         last_error_ = sqlite3_errmsg(db_.handle());
         return false;
@@ -81,7 +83,8 @@ bool ModeRepository::insert(Mode& out) {
     sqlite3_bind_text(stmt, 1, out.name.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int (stmt, 2, out.sort_order);
     sqlite3_bind_int (stmt, 3, out.hidden ? 1 : 0);
-    sqlite3_bind_text(stmt, 4, out.notes.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 4, out.extra_tab);
+    sqlite3_bind_text(stmt, 5, out.notes.c_str(), -1, SQLITE_TRANSIENT);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
@@ -93,7 +96,8 @@ bool ModeRepository::insert(Mode& out) {
 bool ModeRepository::update(const Mode& m) {
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "UPDATE modes SET name=?, sort_order=?, hidden=?, notes=? WHERE id=?";
+        "UPDATE modes SET name=?, sort_order=?, hidden=?, extra_tab=?, notes=? "
+        "WHERE id=?";
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
         last_error_ = sqlite3_errmsg(db_.handle());
         return false;
@@ -101,8 +105,9 @@ bool ModeRepository::update(const Mode& m) {
     sqlite3_bind_text(stmt, 1, m.name.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int (stmt, 2, m.sort_order);
     sqlite3_bind_int (stmt, 3, m.hidden ? 1 : 0);
-    sqlite3_bind_text(stmt, 4, m.notes.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int (stmt, 5, m.id);
+    sqlite3_bind_int (stmt, 4, m.extra_tab);
+    sqlite3_bind_text(stmt, 5, m.notes.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 6, m.id);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

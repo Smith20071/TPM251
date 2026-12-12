@@ -9,7 +9,7 @@
 #include "ui/DeviceDialog.h"
 #include "ui/LogDialog.h"
 #include "ui/DashboardPanel.h"
-#include "ui/LoadProgramDialog.h"
+#include "ui/PartDialog.h"
 #include "ui/TelemetryDialog.h"
 #include "ui/ImportDefaultsDialog.h"
 #include "data/MaterialRepository.h"
@@ -36,6 +36,9 @@
 #include <wx/taskbar.h>
 #include <wx/menu.h>
 #include <wx/utils.h>   // для wxBell
+#include "ui/RouteDialog.h"
+#include "data/RouteRepository.h"
+#include "data/DefaultRouteRepository.h"
 
 MainFrame::MainFrame(const User& user, DeviceManager& devices)
     : wxFrame(nullptr, wxID_ANY, "HeatControl",
@@ -168,7 +171,8 @@ void MainFrame::createMenuBar() {
     mb->Append(dictMenu, "&Справочники");
 
     wxMenu* partsMenu = new wxMenu();
-    partsMenu->Append(ID_Parts, "Список рецептов");
+    partsMenu->Append(ID_Parts,  "Список рецептов");
+    partsMenu->Append(ID_Routes, "Карты маршрутов");
     mb->Append(partsMenu, "&Рецепты");
 
     wxMenu* logMenu = new wxMenu();
@@ -207,6 +211,7 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onImportDefaults, this, ID_ImportDefaults);
     Bind(wxEVT_MENU, &MainFrame::onHelpContents, this, ID_HelpContents);
     Bind(wxEVT_MENU, &MainFrame::onLog,       this, ID_Log);
+    Bind(wxEVT_MENU, &MainFrame::onRoutes, this, ID_Routes);
 }
 
 void MainFrame::createStatusBar() {
@@ -486,7 +491,6 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
     DeviceRepository dr(app->db());
     Device dev;
     bool haveDev = dr.getById(id, dev);
-    int lastPartId = haveDev ? dev.last_part_id : 0;
 
     PartRepository     repo(app->db());
     MaterialRepository materials(app->db());
@@ -494,8 +498,7 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
     CoolingRepository  cooling(app->db());
     DefaultRepository  defaults(app->db());
 
-    LoadProgramDialog dlg(this, repo, materials, modes, cooling, defaults,
-                          id, st.program, lastPartId);
+    PartDialog dlg(this, repo, materials, modes, cooling, defaults, true, 0, 0, 0);
     if (dlg.ShowModal() != wxID_OK) return;
 
     DeviceCommand cmd;
@@ -516,13 +519,6 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
         cmd.slot, static_cast<int>(cmd.steps.size())));
 
     devices_.sendCommand(id, cmd);
-    EventLog::write(EventType::ProgramLoaded,
-        wxString::Format("Печь %d: рецепт '%s', слот %d, шагов %d",
-            id,
-            wxString::FromUTF8(dlg.selectedPart().name),
-            cmd.slot,
-            static_cast<int>(cmd.steps.size())),
-        id);
 }
 
 void MainFrame::onTileStart(wxCommandEvent& event) {
@@ -830,4 +826,20 @@ void MainFrame::updateAlarmPanel() {
 
 void MainFrame::onStopAlarm(wxCommandEvent&) {
     stopAlarm();
+}
+
+void MainFrame::onRoutes(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    RouteRepository        repo(app->db());
+    PartRepository         parts(app->db());
+    MaterialRepository     materials(app->db());
+    ModeRepository         modes(app->db());
+    CoolingRepository      cooling(app->db());
+    DefaultRepository      defaults(app->db());
+    DefaultRouteRepository defaultRoutes(app->db());
+
+    RouteDialog dlg(this, repo, parts, materials, modes, cooling, defaults, defaultRoutes);
+    dlg.ShowModal();
 }

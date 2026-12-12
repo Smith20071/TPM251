@@ -22,6 +22,7 @@ private:
         ID_Cooling,
         ID_Defaults,
         ID_Parts,
+        ID_Routes,      // новый
         ID_Log,
         ID_Users,
         ID_Settings,
@@ -67,6 +68,7 @@ private:
 
     void onDeviceState(wxThreadEvent& event);
     void onDeviceCommandResult(wxThreadEvent& event);
+    void onRoutes(wxCommandEvent& event);
 
     void onHelpContents(wxCommandEvent& event);
 

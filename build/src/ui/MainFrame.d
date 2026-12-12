@@ -168,8 +168,7 @@ build/src/ui/MainFrame.o: src/ui/MainFrame.cpp include/ui/MainFrame.h \
  include/data/SettingsRepository.h include/ui/DeviceDialog.h \
  include/data/DeviceRepository.h include/ui/LogDialog.h \
  include/ui/DashboardPanel.h include/ui/DeviceTile.h \
- include/ui/LoadProgramDialog.h include/ui/TelemetryDialog.h \
- C:/wxWidgets/include/wx/datectrl.h \
+ include/ui/TelemetryDialog.h C:/wxWidgets/include/wx/datectrl.h \
  C:/wxWidgets/include/wx/datetimectrl.h \
  C:/wxWidgets/include/wx/msw/datetimectrl.h \
  C:/wxWidgets/include/wx/msw/datectrl.h C:/wxWidgets/include/wx/dateevt.h \
@@ -185,7 +184,8 @@ build/src/ui/MainFrame.o: src/ui/MainFrame.cpp include/ui/MainFrame.h \
  C:/wxWidgets/include/wx/vidmode.h C:/wxWidgets/include/wx/stdpaths.h \
  C:/wxWidgets/include/wx/msw/stdpaths.h \
  C:/wxWidgets/include/wx/filename.h C:/wxWidgets/include/wx/file.h \
- C:/wxWidgets/include/wx/convauto.h
+ C:/wxWidgets/include/wx/convauto.h include/ui/RouteDialog.h \
+ include/data/RouteRepository.h include/data/DefaultRouteRepository.h
 include/ui/MainFrame.h:
 C:/wxWidgets/include/wx/wx.h:
 C:/wxWidgets/include/wx/defs.h:
@@ -467,7 +467,6 @@ include/data/DeviceRepository.h:
 include/ui/LogDialog.h:
 include/ui/DashboardPanel.h:
 include/ui/DeviceTile.h:
-include/ui/LoadProgramDialog.h:
 include/ui/TelemetryDialog.h:
 C:/wxWidgets/include/wx/datectrl.h:
 C:/wxWidgets/include/wx/datetimectrl.h:
@@ -496,3 +495,6 @@ C:/wxWidgets/include/wx/msw/stdpaths.h:
 C:/wxWidgets/include/wx/filename.h:
 C:/wxWidgets/include/wx/file.h:
 C:/wxWidgets/include/wx/convauto.h:
+include/ui/RouteDialog.h:
+include/data/RouteRepository.h:
+include/data/DefaultRouteRepository.h:

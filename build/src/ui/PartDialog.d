@@ -154,9 +154,9 @@ build/src/ui/PartDialog.o: src/ui/PartDialog.cpp include/ui/PartDialog.h \
  third_party/sqlite/sqlite3.h include/data/MaterialRepository.h \
  include/data/ModeRepository.h include/data/CoolingRepository.h \
  include/data/DefaultRepository.h include/ui/SelectDefaultDialog.h \
- include/services/EventLog.h include/utils/HelpManager.h \
- C:/wxWidgets/include/wx/spinctrl.h C:/wxWidgets/include/wx/spinbutt.h \
- C:/wxWidgets/include/wx/range.h C:/wxWidgets/include/wx/msw/spinbutt.h \
+ include/services/EventLog.h C:/wxWidgets/include/wx/spinctrl.h \
+ C:/wxWidgets/include/wx/spinbutt.h C:/wxWidgets/include/wx/range.h \
+ C:/wxWidgets/include/wx/msw/spinbutt.h \
  C:/wxWidgets/include/wx/msw/spinctrl.h \
  C:/wxWidgets/include/wx/generic/spinctlg.h
 include/ui/PartDialog.h:
@@ -417,7 +417,6 @@ include/data/CoolingRepository.h:
 include/data/DefaultRepository.h:
 include/ui/SelectDefaultDialog.h:
 include/services/EventLog.h:
-include/utils/HelpManager.h:
 C:/wxWidgets/include/wx/spinctrl.h:
 C:/wxWidgets/include/wx/spinbutt.h:
 C:/wxWidgets/include/wx/range.h:
