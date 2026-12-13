@@ -239,7 +239,19 @@ bool ModbusTcpClient::transaction(uint8_t function,
         got += static_cast<size_t>(n);
     }
 
-    // 6. Exception-ответ?
+    // 6. Адрес прибора в MBAP обязан совпадать с запрошенным. Иначе ответ
+    // пришёл от другого прибора: так ведёт себя "прозрачный" шлюз без
+    // маршрутизации по адресам (и одиночный эмулятор). Принять такие данные
+    // значило бы показать оператору чужую печь как свою. RTU-клиент делает
+    // ту же проверку по первому байту кадра.
+    const int rUnit = static_cast<int>(header[6]);
+    if (rUnit != unitId_) {
+        setError("ответ от адреса " + std::to_string(rUnit) +
+                 " вместо " + std::to_string(unitId_));
+        return false;
+    }
+
+    // 7. Exception-ответ?
     if (responseData[0] & 0x80) {
         uint8_t exc = responseData.size() > 1 ? responseData[1] : 0;
         setError("Modbus exception 0x" +
