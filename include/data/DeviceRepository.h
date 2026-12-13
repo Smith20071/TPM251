@@ -16,6 +16,10 @@ public:
     // Обновить (по d.id). Записи фиксированы — insert/delete нет.
     bool update(const Device& d);
 
+    // Разрешить/запретить обслуживание печи (галочка «Обслуживать» на плитке).
+    // Отдельный запрос: настройки канала и адрес не трогаются.
+    bool setService(int id, bool service);
+
     const std::string& lastError() const { return last_error_; }
 
 private:

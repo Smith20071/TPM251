@@ -31,6 +31,9 @@ public:
     // Установить имя печи (из DeviceRepository)
     void setDeviceName(int deviceId, const wxString& name);
 
+    // Разрешить/запретить обслуживание печи (галочка на плитке)
+    void setServiceState(int deviceId, bool on);
+
 private:
     void createTiles();
     void rebuildGrid(const std::vector<int>& ids);

@@ -224,7 +224,8 @@ struct Device {
     int         port = 502;          // устарело: переехало в Connection.port
     int         addr = 16;           // Modbus-адрес ТРМ251
     int         connection_id = 0;   // канал связи (0 = не настроен)
-    bool        enable = false;      // подключена ли печь
+    bool        enable = false;      // печь есть в системе (настройки, админ)
+    bool        service = true;      // разрешено обслуживание (галочка на плитке)
     int         sort_order = 0;
     std::string notes;
     int         last_part_id = 0;    // последний выбранный рецепт (0 = нет)

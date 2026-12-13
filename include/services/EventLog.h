@@ -67,6 +67,7 @@ enum class EventType : int {
 
     // Связь (55)
     ConnectionUpdated   = 55,   // интерфейсы связи (connections)
+    DeviceServiceChanged = 56,  // обслуживание печи разрешено/запрещено
 
     // Резерв (60–64)
     Other1              = 60,

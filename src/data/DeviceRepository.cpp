@@ -33,11 +33,13 @@ void fillDevice(sqlite3_stmt* stmt, Device& d) {
         d.connection_id = 0;
     else
         d.connection_id = sqlite3_column_int(stmt, 10);
+
+    d.service = sqlite3_column_int(stmt, 11) != 0;
 }
 
 const char* kSelectCols =
     "SELECT id, name, host, port, addr, enable, sort_order, notes, "
-    "       last_part_id, updated_at, connection_id "
+    "       last_part_id, updated_at, connection_id, service "
     "FROM devices ";
 
 } // namespace
@@ -85,7 +87,7 @@ bool DeviceRepository::update(const Device& d) {
         "UPDATE devices SET "
         "  name = ?, host = ?, port = ?, addr = ?, connection_id = ?, "
         "  enable = ?, sort_order = ?, notes = ?, "
-        "  last_part_id = ?, "
+        "  last_part_id = ?, service = ?, "
         "  updated_at = datetime('now','localtime') "
         "WHERE id = ?";
         
@@ -114,11 +116,29 @@ bool DeviceRepository::update(const Device& d) {
     else
         sqlite3_bind_null(stmt, 9);
 
-    sqlite3_bind_int (stmt, 10, d.id);
+    sqlite3_bind_int (stmt, 10, d.service ? 1 : 0);
+    sqlite3_bind_int (stmt, 11, d.id);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
     sqlite3_finalize(stmt);
     
+    return ok;
+}
+
+bool DeviceRepository::setService(int id, bool service) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "UPDATE devices SET service = ? WHERE id = ?";
+
+    if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    sqlite3_bind_int(stmt, 1, service ? 1 : 0);
+    sqlite3_bind_int(stmt, 2, id);
+
+    const bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
+    sqlite3_finalize(stmt);
     return ok;
 }

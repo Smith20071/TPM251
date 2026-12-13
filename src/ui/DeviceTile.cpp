@@ -6,6 +6,7 @@
 wxDEFINE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
+wxDEFINE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);
 
 namespace {
 
@@ -72,8 +73,9 @@ constexpr int kBtnH     = 22;
 constexpr int kBtnGap   = 4;
 constexpr int kBtnPad   = 6;
 
-// Высота нижней панели: два ряда кнопок
-constexpr int kButtonsH = kBtnH * 2 + kBtnGap + kBtnPad * 2;
+// Высота нижней панели: галочка «Обслуживать» и два ряда кнопок
+constexpr int kCheckH   = 20;
+constexpr int kButtonsH = kCheckH + kBtnH * 2 + kBtnGap * 2 + kBtnPad;
 
 } // namespace
 
@@ -110,6 +112,15 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
     btnStop_->Enable(false);
     btnStop_->SetToolTip("Остановить выполнение программы.");
 
+    chkService_ = new wxCheckBox(this, wxID_ANY, "Обслуживать печь");
+    chkService_->SetFont(f);
+    chkService_->SetValue(true);
+    chkService_->SetToolTip(
+        "Снять галочку - программа перестанет опрашивать эту печь: не будет "
+        "тревоги о потере связи, печь не попадёт в списки для загрузки программ. "
+        "Плитка останется на месте, настройка сохраняется после перезапуска.");
+    chkService_->Bind(wxEVT_CHECKBOX, &DeviceTile::onServiceToggle, this);
+
     Bind(wxEVT_PAINT,     &DeviceTile::onPaint, this);
     Bind(wxEVT_LEFT_DOWN, &DeviceTile::onLeftDown, this);
     Bind(wxEVT_SIZE,      &DeviceTile::onSize, this);
@@ -122,6 +133,8 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
 //  Внешние сеттеры
 // ============================================================
 void DeviceTile::setState(const DeviceState& state) {
+    if (!service_) return;   // печь не обслуживается - данные не принимаем
+
     state_ = state;
 
     // Добавляем точку в историю, если есть время и связь
@@ -161,6 +174,31 @@ void DeviceTile::setDeviceName(const wxString& name) {
     Refresh();
 }
 
+void DeviceTile::setService(bool on) {
+    if (service_ == on) return;
+    service_ = on;
+    if (chkService_) chkService_->SetValue(on);
+
+    if (!on) {
+        // Старые показания не оставляем: печь не опрашивается
+        state_ = DeviceState();
+        state_.id = deviceId_;
+        state_.connected = false;
+        history_.clear();
+        for (int k = 0; k < 3; ++k) btnStart_[k]->Enable(false);
+        btnStop_->Enable(false);
+    }
+    Refresh();
+}
+
+void DeviceTile::onServiceToggle(wxCommandEvent&) {
+    wxCommandEvent evt(EVT_TILE_SERVICE_CHANGED);
+    evt.SetInt(deviceId_);
+    evt.SetExtraLong(chkService_ && chkService_->GetValue() ? 1 : 0);
+    evt.SetEventObject(this);
+    wxPostEvent(GetParent(), evt);
+}
+
 // ============================================================
 //  Компоновка кнопок (прибиты к низу)
 // ============================================================
@@ -175,12 +213,14 @@ void DeviceTile::layoutButtons() {
     if (W <= 0 || H <= 0) return;
 
     const int btnW = (W - kBtnPad * 2 - kBtnGap * 2) / 3;
-    const int yStart = H - kBtnPad - kBtnH * 2 - kBtnGap;
     const int yStop  = H - kBtnPad - kBtnH;
+    const int yStart = yStop - kBtnGap - kBtnH;
+    const int yCheck = yStart - kBtnGap - kCheckH;
 
     for (int k = 0; k < 3; ++k)
         btnStart_[k]->SetSize(kBtnPad + k * (btnW + kBtnGap), yStart, btnW, kBtnH);
     btnStop_->SetSize(kBtnPad, yStop, W - kBtnPad * 2, kBtnH);
+    if (chkService_) chkService_->SetSize(kBtnPad, yCheck, W - kBtnPad * 2, kCheckH);
 }
 
 // ============================================================
@@ -427,6 +467,38 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     dc.SetPen(wxPen(wxColour(200, 200, 200), 1));
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
     dc.DrawRectangle(0, 0, W, H);
+
+    // Печь не обслуживается: место на экране сохраняем, но ничего не показываем
+    if (!service_) {
+        const int pad0 = 6;
+        int yy = pad0;
+
+        wxString offTitle = wxString::Format("%d. ", deviceId_);
+        offTitle += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
+
+        dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(wxColour(120, 120, 120));
+        dc.DrawText(offTitle, pad0, yy);
+        yy += 24;
+
+        dc.SetFont(wxFont(13, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(wxColour(150, 150, 150));
+        dc.DrawText("Не обслуживается", pad0, yy);
+        yy += 24;
+
+        dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_NORMAL));
+        dc.SetTextForeground(wxColour(150, 150, 150));
+        dc.DrawLabel(
+            "Печь не опрашивается: тревоги о потере связи нет, в списках для "
+            "загрузки программ она не предлагается.\n\n"
+            "Поставьте галочку «Обслуживать печь», когда включите её.",
+            wxRect(pad0, yy, W - pad0 * 2, H - kButtonsH - yy - pad0),
+            wxALIGN_LEFT | wxALIGN_TOP);
+        return;
+    }
 
     const int pad = 6;
     int y = pad;

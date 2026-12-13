@@ -75,6 +75,7 @@ private:
     void onTileTelemetry(wxCommandEvent& event);
     void onTileStart(wxCommandEvent& event);
     void onTileStop(wxCommandEvent& event);
+    void onTileServiceChanged(wxCommandEvent& event);
 
     void onDeviceState(wxThreadEvent& event);
     void onDeviceCommandResult(wxThreadEvent& event);

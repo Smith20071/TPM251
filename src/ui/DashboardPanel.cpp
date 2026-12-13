@@ -24,6 +24,7 @@ DashboardPanel::DashboardPanel(wxWindow* parent)
     Bind(EVT_TILE_TELEMETRY_CLICKED, &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_START_CLICKED,     &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_STOP_CLICKED,      &DashboardPanel::forwardTileEvent, this);
+    Bind(EVT_TILE_SERVICE_CHANGED,   &DashboardPanel::forwardTileEvent, this);
 
     // Начальная пустая раскладка — покажет emptyHint
     rebuildGrid({});
@@ -110,6 +111,12 @@ void DashboardPanel::setDeviceName(int deviceId, const wxString& name) {
     if (deviceId < 1 || deviceId > 8) return;
     auto* t = tiles_[deviceId - 1];
     if (t) t->setDeviceName(name);
+}
+
+void DashboardPanel::setServiceState(int deviceId, bool on) {
+    if (deviceId < 1 || deviceId > 8) return;
+    auto* t = tiles_[deviceId - 1];
+    if (t) t->setService(on);
 }
 
 // ============================================================

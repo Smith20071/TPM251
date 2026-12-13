@@ -8,6 +8,7 @@
 wxDECLARE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);   // extraLong = номер программы
 wxDECLARE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
+wxDECLARE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);   // extraLong = 1 включить / 0 выключить
 
 // ============================================================
 //  Плитка печи. Показывает температуру, состояние и то, что
@@ -20,6 +21,9 @@ public:
 
     void setState(const DeviceState& state);
     void setDeviceName(const wxString& name);
+    // Разрешить/запретить обслуживание (галочка «Обслуживать печь»)
+    void setService(bool on);
+    bool serviceOn() const { return service_; }
 
     int deviceId() const { return deviceId_; }
 
@@ -27,6 +31,7 @@ private:
     void onPaint(wxPaintEvent&);
     void onLeftDown(wxMouseEvent&);
     void onStopBtn(wxCommandEvent&);
+    void onServiceToggle(wxCommandEvent&);
     void onSize(wxSizeEvent&);
 
     void postStart(int slot);
@@ -46,6 +51,10 @@ private:
 
     wxButton* btnStart_[3] = { nullptr, nullptr, nullptr };
     wxButton* btnStop_ = nullptr;
+    wxCheckBox* chkService_ = nullptr;
+
+    // false — печь не обслуживается: не опрашивается, плитка остаётся на месте
+    bool service_ = true;
 
     wxRect graphRect_;
 

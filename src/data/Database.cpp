@@ -549,6 +549,7 @@ bool Database::initSchema() {
             { "exclusions", "kind",       "kind TEXT NOT NULL DEFAULT ''" },
             { "exclusions", "trust",      "trust TEXT NOT NULL DEFAULT ''" },
             { "exclusions", "source",     "source TEXT NOT NULL DEFAULT ''" },
+            { "devices",    "service",    "service INTEGER NOT NULL DEFAULT 1" },
         };
         for (const auto& c : cols)
             if (!ensureColumn(db_, c.table, c.column, c.ddl)) return false;
@@ -617,6 +618,7 @@ bool Database::initSchema() {
                 { 53, "Точка отпуска" },
                 { 54, "Запрещённая зона" },
                 { 55, "Интерфейс связи" },
+                { 56, "Обслуживание печи" },
                 { 60, "Прочее событие 1" },
                 { 61, "Прочее событие 2" },
                 { 62, "Прочее событие 3" },
@@ -649,6 +651,7 @@ bool Database::initSchema() {
             { 53, "Точка отпуска" },
             { 54, "Запрещённая зона" },
             { 55, "Интерфейс связи" },
+            { 56, "Обслуживание печи" },
         };
         sqlite3_stmt* ins = nullptr;
         if (sqlite3_prepare_v2(db_,

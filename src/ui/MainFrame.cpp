@@ -109,6 +109,7 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(EVT_TILE_TELEMETRY_CLICKED, &MainFrame::onTileTelemetry, this);
     Bind(EVT_TILE_START_CLICKED,     &MainFrame::onTileStart,     this);
     Bind(EVT_TILE_STOP_CLICKED,      &MainFrame::onTileStop,      this);
+    Bind(EVT_TILE_SERVICE_CHANGED,   &MainFrame::onTileServiceChanged, this);
 
     // Применить сохранённую геометрию окна
     loadWindowGeometry();
@@ -272,12 +273,13 @@ void MainFrame::applyPermissions() {
 }
 
 void MainFrame::updateStatusBar() {
-    int n = devices_.connectedCount();
-    SetStatusText(wxString::Format("Подключено: %d из 8", n), 0);
+    const int n     = devices_.connectedCount();
+    const int total = static_cast<int>(enabledDeviceIds_.size());
+    SetStatusText(wxString::Format("Подключено: %d из %d", n, total), 0);
 }
 
 // ============================================================
-//  Обновление состава плиток (только enable=1)
+//  Обновление состава плиток (enable=1; service влияет только на опрос)
 // ============================================================
 void MainFrame::refreshDashboard() {
     App* app = dynamic_cast<App*>(wxTheApp);
@@ -290,19 +292,24 @@ void MainFrame::refreshDashboard() {
         return;
     }
 
-    std::vector<int> enabledIds;
-    for (const auto& d : devs) {
-        dashboard_->setDeviceName(d.id, wxString::FromUTF8(d.name));
-        // Плитка — на каждую включённую печь. Подключение теперь через
-        // интерфейс связи, поэтому host здесь уже не критерий.
-        if (d.enable) {
-            enabledIds.push_back(d.id);
-        }
-    }
-    dashboard_->refresh(enabledIds);
+    std::vector<int> tileIds;    // плитки: все печи из настроек
+    std::vector<int> polledIds;  // опрашиваемые: ещё и обслуживание разрешено
 
-    // Кого опрашиваем — по этим печам имеет смысл сигналить о потере связи
-    enabledDeviceIds_ = enabledIds;
+    for (const auto& d : devs) {
+        if (!d.enable) continue;
+
+        dashboard_->setDeviceName(d.id, wxString::FromUTF8(d.name));
+        // Плитка остаётся на месте и у необслуживаемой печи: на ней галочка,
+        // которой оператор включает печь обратно.
+        dashboard_->setServiceState(d.id, d.service);
+
+        tileIds.push_back(d.id);
+        if (d.service) polledIds.push_back(d.id);
+    }
+    dashboard_->refresh(tileIds);
+
+    // Сигналим о потере связи только по печам, которые реально опрашиваются
+    enabledDeviceIds_ = polledIds;
 }
 
 // ============================================================
@@ -458,16 +465,15 @@ void MainFrame::onParts(wxCommandEvent&) {
     CurveRepository    curves(app->db());
     ExclusionRepository exclusions(app->db());
 
-    // Включённые печи — для загрузки отдельного рецепта.
-    // Подключение теперь через интерфейс связи (TCP или RTU), поэтому
-    // старый host здесь не критерий: иначе RTU-печи пропадали из списка.
+    // Печи для загрузки рецепта: включены в настройках и обслуживаются
+    // (галочка на плитке). Подключение — через интерфейс связи, host не критерий.
     std::vector<Device> furnaces;
     {
         DeviceRepository dr(app->db());
         std::vector<Device> all;
         if (dr.listAll(all))
             for (const auto& d : all)
-                if (d.enable) furnaces.push_back(d);
+                if (d.enable && d.service) furnaces.push_back(d);
     }
 
     PartDialog dlg(this, repo, materials, modes, cooling, defaults,
@@ -555,16 +561,19 @@ void MainFrame::restartDevices() {
     if (!connRepo.listAll(conns))   conns.clear();
     if (!deviceRepo.listAll(devs))  devs.clear();
 
-    // Поток — на канал связи; печи на канале различаются адресом
-    devices_.configure(conns, devs, cfg.poll_interval_sec);
-
-    int enabledDevices = 0;
+    // Опрашиваем только печи, которые включены в настройках и разрешены
+    // к обслуживанию галочкой на плитке: выключенная печь не должна ни
+    // занимать линию таймаутами, ни поднимать тревогу.
+    std::vector<Device> polled;
     for (const auto& d : devs)
-        if (d.enable) ++enabledDevices;
+        if (d.enable && d.service) polled.push_back(d);
+
+    // Поток — на канал связи; печи на канале различаются адресом
+    devices_.configure(conns, polled, cfg.poll_interval_sec);
 
     Logger::info(wxString::Format(
-        "Опрос перезапущен: каналов %d, включённых печей %d",
-        static_cast<int>(conns.size()), enabledDevices));
+        "Опрос перезапущен: каналов %d, печей на опросе %d",
+        static_cast<int>(conns.size()), static_cast<int>(polled.size())));
 
     // Обновить состав плиток (могли включить/выключить печь)
     refreshDashboard();
@@ -655,6 +664,77 @@ void MainFrame::onTileStop(wxCommandEvent& event) {
     EventLog::write(EventType::ProgramStarted,
         wxString::Format("Печь %d", id), id);
     Logger::info(wxString::Format("Отправлена команда Stop в печь %d", id));
+}
+
+// Галочка «Обслуживать печь» на плитке.
+// Это НЕ настройка устройства: печь остаётся в системе и на главном окне,
+// но перестаёт опрашиваться, тревожить потерей связи и предлагаться
+// для загрузки программ. Флаг хранится в базе (devices.service).
+static wxString deviceModeText(int mode) {
+    switch (mode) {
+    case 0: return "Стоп";
+    case 1: return "Работа";
+    case 2: return "Авария";
+    case 3: return "Завершено";
+    case 7: return "Настройка";
+    default: return wxString::Format("режим %d", mode);
+    }
+}
+
+void MainFrame::onTileServiceChanged(wxCommandEvent& event) {
+    const int  id = event.GetInt();
+    const bool on = event.GetExtraLong() != 0;
+
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    DeviceRepository repo(app->db());
+    Device d;
+    if (!repo.getById(id, d)) return;
+    if (d.service == on) return;   // ничего не изменилось
+
+    // Печь в работе: выключить обслуживание можно, но осознанно.
+    // Программа в приборе продолжает выполняться - просто программа
+    // перестанет за ней следить.
+    if (!on) {
+        const DeviceState st = devices_.getState(id);
+        if (st.connected && st.mode != 0) {
+            const int r = wxMessageBox(
+                wxString::Format(
+                    "Печь %d сейчас в работе (%s).\n\n"
+                    "Перестать её обслуживать? Программа в приборе продолжит "
+                    "выполняться, но HeatControl перестанет её опрашивать: "
+                    "не будет ни графика, ни тревоги о завершении.",
+                    id, deviceModeText(st.mode)),
+                "Обслуживание печи", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+            if (r != wxYES) {
+                if (dashboard_) dashboard_->setServiceState(id, true);
+                return;
+            }
+        }
+    }
+
+    if (!repo.setService(id, on)) {
+        wxMessageBox("Не удалось сохранить настройку обслуживания:\n" +
+                     wxString::FromUTF8(repo.lastError()),
+                     "Печь", wxOK | wxICON_ERROR, this);
+        // Вернуть галочку в прежнее положение
+        if (dashboard_) dashboard_->setServiceState(id, d.service);
+        return;
+    }
+
+    EventLog::write(EventType::DeviceServiceChanged,
+        on ? wxString("Обслуживание разрешено: печь опрашивается")
+           : wxString("Обслуживание запрещено: печь не опрашивается"),
+        id);
+
+    // Печь выключили - её потеря связи больше не событие
+    offlineSince_.erase(id);
+    linkAlarmMuted_.erase(id);
+    if (alarmPlaying_ && alarmDeviceId_ == id) stopAlarm();
+
+    // Перезапуск опроса без этой печи (или с ней) и обновление плиток
+    restartDevices();
 }
 
 // ============================================================
@@ -1000,15 +1080,15 @@ void MainFrame::onRoutes(wxCommandEvent&) {
     CurveRepository        curves(app->db());
     ExclusionRepository    exclusions(app->db());
 
-    // Включённые печи — для кнопок «Загрузить карту» (список и карточка карты).
-    // Как и на плитках: критерий один — галочка «Включено».
+    // Печи для кнопок «Загрузить карту» (список и карточка карты):
+    // включены в настройках и обслуживаются (галочка на плитке).
     std::vector<Device> furnaces;
     {
         DeviceRepository dr(app->db());
         std::vector<Device> all;
         if (dr.listAll(all)) {
             for (const auto& d : all)
-                if (d.enable) furnaces.push_back(d);
+                if (d.enable && d.service) furnaces.push_back(d);
         }
     }
 
