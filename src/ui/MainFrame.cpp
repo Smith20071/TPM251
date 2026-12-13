@@ -394,10 +394,41 @@ void MainFrame::onParts(wxCommandEvent&) {
     DefaultRepository  defaults(app->db());
     CurveRepository    curves(app->db());
     ExclusionRepository exclusions(app->db());
+
+    // Включённые печи — для загрузки отдельного рецепта
+    std::vector<Device> furnaces;
+    {
+        DeviceRepository dr(app->db());
+        std::vector<Device> all;
+        if (dr.listAll(all))
+            for (const auto& d : all)
+                if (d.enable && !d.host.empty()) furnaces.push_back(d);
+    }
+
     PartDialog dlg(this, repo, materials, modes, cooling, defaults,
-                   false, 0, 0, 0, 0.0, 0, &curves, &exclusions);
+                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions, &devices_, furnaces);
     dlg.SetTitle("Список рецептов");
-    dlg.ShowModal();
+    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.selectedDeviceId() <= 0) return;
+
+    DeviceCommand cmd;
+    cmd.type  = CommandType::LoadProgram;
+    cmd.slot  = dlg.selectedSlot();
+    cmd.t_scl = 0;
+    cmd.steps = dlg.selectedPart().steps;
+
+    Logger::info(wxString::Format(
+        "Отправка LoadProgram в печь %d: рецепт '%s', слот %d, шагов %d",
+        dlg.selectedDeviceId(), wxString::FromUTF8(dlg.selectedPart().name),
+        cmd.slot, static_cast<int>(cmd.steps.size())));
+
+    EventLog::write(EventType::ProgramLoaded,
+        wxString::Format("Печь %d, программа %d: '%s'",
+            dlg.selectedDeviceId(), cmd.slot,
+            wxString::FromUTF8(dlg.selectedPart().name)),
+        dlg.selectedDeviceId());
+
+    devices_.sendCommand(dlg.selectedDeviceId(), cmd);
 }
 
 void MainFrame::onUsers(wxCommandEvent&) {
@@ -504,9 +535,24 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
     CurveRepository    curves(app->db());
     ExclusionRepository exclusions(app->db());
 
+    // Печи для выбора; печь, с плитки которой открыли, ставим первой
+    std::vector<Device> furnaces;
+    {
+        std::vector<Device> all;
+        if (dr.listAll(all)) {
+            for (const auto& d : all)
+                if (d.id == id) { furnaces.push_back(d); break; }
+            for (const auto& d : all)
+                if (d.id != id && d.enable && !d.host.empty()) furnaces.push_back(d);
+        }
+    }
+
     PartDialog dlg(this, repo, materials, modes, cooling, defaults,
-                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions);
+                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions, &devices_, furnaces);
     if (dlg.ShowModal() != wxID_OK) return;
+
+    // Если оператор выбрал другую печь — грузим в неё
+    const int targetDevice = dlg.selectedDeviceId() > 0 ? dlg.selectedDeviceId() : id;
 
     DeviceCommand cmd;
     cmd.type  = CommandType::LoadProgram;
@@ -515,17 +561,17 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
     cmd.steps = dlg.selectedPart().steps;
 
     // Сохраняем «последний выбранный рецепт для этой печи»
-    if (haveDev) {
+    if (haveDev && targetDevice == id) {
         dev.last_part_id = dlg.selectedPart().id;
         dr.update(dev);
     }
 
     Logger::info(wxString::Format(
         "Отправка LoadProgram в печь %d: рецепт '%s', слот %d, шагов %d",
-        id, wxString::FromUTF8(dlg.selectedPart().name),
+        targetDevice, wxString::FromUTF8(dlg.selectedPart().name),
         cmd.slot, static_cast<int>(cmd.steps.size())));
 
-    devices_.sendCommand(id, cmd);
+    devices_.sendCommand(targetDevice, cmd);
 }
 
 void MainFrame::onTileStart(wxCommandEvent& event) {

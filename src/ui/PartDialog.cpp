@@ -765,7 +765,9 @@ PartDialog::PartDialog(wxWindow* parent,
                        double presetThickness,
                        int  presetHardness,
                        CurveRepository*     curves,
-                       ExclusionRepository* exclusions)
+                       ExclusionRepository* exclusions,
+                       DeviceManager*       devices,
+                       const std::vector<Device>& furnaces)
     : wxDialog(parent, wxID_ANY,
                allowLoad ? "Загрузка рецепта в печь" : "Выбор рецепта",
                wxDefaultPosition, wxSize(1000, 600),
@@ -783,6 +785,8 @@ PartDialog::PartDialog(wxWindow* parent,
     , presetHardness_(presetHardness)
     , curves_(curves)
     , exclusions_(exclusions)
+    , devices_(devices)
+    , furnaces_(furnaces)
 {
     materials.listVisible(visibleMaterials_);
     modes.listVisible(visibleModes_);
@@ -850,8 +854,22 @@ void PartDialog::createControls() {
 
     v->Add(list_, 1, wxEXPAND | wxLEFT | wxRIGHT, 8);
 
-    // --- Нижняя часть: слот + кнопки ---
+    // --- Нижняя часть: печь + слот + кнопки ---
     wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
+
+    if (allowLoad_) {
+        h->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+               0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+        furnaceChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& d : furnaces_)
+            furnaceChoice_->Append(wxString::FromUTF8(d.name));
+        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        furnaceChoice_->SetToolTip("В какую печь загрузить рецепт. В списке только включённые печи.");
+        h->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
+    } else {
+        furnaceChoice_ = nullptr;
+    }
 
     if (allowLoad_ && presetSlot_ == 0) {
         h->Add(new wxStaticText(this, wxID_ANY, "Программа ТРМ251:"),
@@ -886,8 +904,7 @@ void PartDialog::createControls() {
         btnLoad_ = new wxButton(this, wxID_OK, "Загрузить в печь");
         h->Add(btnLoad_, 0, wxRIGHT, 6);
     } else {
-        // Список рецептов без выбора: кнопка просто закрывает окно
-        btnLoad_ = new wxButton(this, wxID_OK, "Готово");
+        btnLoad_ = new wxButton(this, wxID_OK, "Выбрать");
         h->Add(btnLoad_, 0, wxRIGHT, 6);
     }
 
@@ -1031,12 +1048,6 @@ void PartDialog::onItemActivated(wxListEvent&) {
 }
 
 void PartDialog::onLoadClicked(wxCommandEvent&) {
-    // В режиме справочника кнопка означает «готово»: ничего не выбираем и не грузим
-    if (!allowLoad_) {
-        EndModal(wxID_OK);
-        return;
-    }
-
     Part* p = selectedPartPtr();
     if (!p) {
         wxMessageBox("Выберите рецепт.", "Выбор рецепта", wxOK | wxICON_WARNING, this);
@@ -1048,6 +1059,20 @@ void PartDialog::onLoadClicked(wxCommandEvent&) {
     }
     selectedPart_ = *p;
     if (slotChoice_) selectedSlot_ = slotChoice_->GetSelection() + 1;
+
+    selectedDeviceId_ = 0;
+    if (furnaceChoice_) {
+        const int sel = furnaceChoice_->GetSelection();
+        if (sel != wxNOT_FOUND && sel < static_cast<int>(furnaces_.size()))
+            selectedDeviceId_ = furnaces_[sel].id;
+    }
+
+    if (allowLoad_ && selectedDeviceId_ == 0) {
+        wxMessageBox("Не выбрана печь. Включите печь в настройках устройств.",
+                     "Загрузка рецепта", wxOK | wxICON_WARNING, this);
+        return;
+    }
+
     EndModal(wxID_OK);
 }
 
