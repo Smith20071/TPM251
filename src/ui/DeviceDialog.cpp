@@ -4,59 +4,71 @@
 #include <algorithm>
 
 // ============================================================
-//  Вспомогательный диалог: редактирование одной печи
+//  Вспомогательный диалог: редактирование одной печи.
+//  Подключение теперь задаётся каналом связи (интерфейсом)
+//  и Modbus-адресом прибора на этом канале.
 // ============================================================
 namespace {
 
 class EditDeviceDialog : public wxDialog {
 public:
-    EditDeviceDialog(wxWindow* parent, Device& d)
+    EditDeviceDialog(wxWindow* parent, Device& d,
+                     const std::vector<Connection>& connections)
         : wxDialog(parent, wxID_ANY,
                    wxString::Format("Редактирование: %s", wxString::FromUTF8(d.name)),
-                   wxDefaultPosition, wxSize(460, 380))
+                   wxDefaultPosition, wxSize(560, 440))
         , d_(d)
+        , connections_(connections)
     {
+        createControls();
+        fillFromDevice(d_);
+        updateControlsState();
+        nameCtrl_->SetFocus();
+        CentreOnParent();
+    }
+
+private:
+    void createControls() {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
-        wxFlexGridSizer* grid = new wxFlexGridSizer(5, 2, 8, 8);
+
+        wxFlexGridSizer* grid = new wxFlexGridSizer(4, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
 
         // --- Имя ---
         grid->Add(new wxStaticText(this, wxID_ANY, "Имя:"),
                   0, wxALIGN_CENTER_VERTICAL);
-        nameCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(d_.name));
-        nameCtrl_->SetToolTip("Понятное имя печи, отображается на плитке (например, «Малая печь», «Печь №1»).");
+        nameCtrl_ = new wxTextCtrl(this, wxID_ANY);
+        nameCtrl_->SetToolTip("Понятное имя печи, отображается на плитке "
+                              "(например, «Малая печь», «Печь №1»).");
         grid->Add(nameCtrl_, 1, wxEXPAND);
 
-        // --- IP ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "IP-адрес шлюза:"),
+        // --- Канал связи ---
+        grid->Add(new wxStaticText(this, wxID_ANY, "Интерфейс:"),
                   0, wxALIGN_CENTER_VERTICAL);
-        hostCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(d_.host));
-        hostCtrl_->SetToolTip("IP-адрес Wi-Fi шлюза в сети (например, 192.168.1.100). "
-                              "Если поле пустое, печь не подключается.");
-        grid->Add(hostCtrl_, 1, wxEXPAND);
-
-        // --- Порт ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "TCP-порт:"),
-                  0, wxALIGN_CENTER_VERTICAL);
-        portCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
-                                   wxDefaultPosition, wxDefaultSize,
-                                   wxSP_ARROW_KEYS, 1, 65535, d_.port);
-        portCtrl_->SetToolTip("Порт Modbus TCP на шлюзе. Обычно 502 (стандарт) или 1502 (если шлюз перенастроен).");
-        grid->Add(portCtrl_, 0);
+        channelChoice_ = new wxChoice(this, wxID_ANY);
+        channelChoice_->Append("(не назначен)");
+        for (const auto& c : connections_)
+            channelChoice_->Append(wxString::FromUTF8(c.name));
+        channelChoice_->SetToolTip(
+            "Через какой интерфейс подключена печь. Список задаётся в "
+            "«Настройки -> Интерфейсы связи». На одном интерфейсе может быть "
+            "несколько печей - их различают по адресу.");
+        grid->Add(channelChoice_, 1, wxEXPAND);
 
         // --- Адрес прибора ---
         grid->Add(new wxStaticText(this, wxID_ANY, "Адрес прибора (Addr):"),
                   0, wxALIGN_CENTER_VERTICAL);
         addrCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
                                    wxDefaultPosition, wxDefaultSize,
-                                   wxSP_ARROW_KEYS, 0, 248, d_.addr);
-        addrCtrl_->SetToolTip("Modbus-адрес ТРМ251 на шине RS-485. Обычно 16 (заводской).");
+                                   wxSP_ARROW_KEYS, 1, 247, 16);
+        addrCtrl_->SetToolTip("Modbus-адрес ТРМ251 на линии. Обычно 16 (заводской), "
+                              "но на одной линии адреса не должны повторяться.");
         grid->Add(addrCtrl_, 0);
 
         // --- Примечание ---
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(d_.notes),
+        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
                                     wxDefaultPosition, wxSize(-1, 80),
                                     wxTE_MULTILINE);
         notesCtrl_->SetToolTip("Свободный текст: модель печи, её расположение, особенности.");
@@ -68,13 +80,12 @@ public:
         enableCheck_ = new wxCheckBox(this, wxID_ANY, "Устройство включено (подключаться)");
         enableCheck_->SetToolTip("Включённая печь опрашивается и отображается на плитке. "
                                  "Выключенная - не подключается, плитка не показывается.");
-        enableCheck_->SetValue(d_.enable);
         v->Add(enableCheck_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         // --- Предупреждение ---
         wxStaticText* warn = new wxStaticText(this, wxID_ANY,
-            "Внимание: параметры подключения (IP, порт, адрес) нельзя менять, "
-            "пока устройство включено. Сначала снимите галочку «Включено».");
+            "Внимание: интерфейс и адрес нельзя менять, пока устройство включено. "
+            "Сначала снимите галочку «Включено».");
         wxFont f = warn->GetFont();
         f.SetStyle(wxFONTSTYLE_ITALIC);
         warn->SetFont(f);
@@ -87,17 +98,25 @@ public:
 
         Bind(wxEVT_BUTTON, &EditDeviceDialog::onOk, this, wxID_OK);
         Bind(wxEVT_CHECKBOX, &EditDeviceDialog::onEnableToggle, this);
-        
-        updateControlsState();
-        nameCtrl_->SetFocus();
-        CentreOnParent();
     }
 
-private:
+    void fillFromDevice(const Device& d) {
+        nameCtrl_->SetValue(wxString::FromUTF8(d.name));
+        notesCtrl_->SetValue(wxString::FromUTF8(d.notes));
+        addrCtrl_->SetValue(d.addr > 0 ? d.addr : 16);
+        enableCheck_->SetValue(d.enable);
+
+        channelChoice_->SetSelection(0);
+        for (size_t i = 0; i < connections_.size(); ++i)
+            if (connections_[i].id == d.connection_id) {
+                channelChoice_->SetSelection(static_cast<int>(i) + 1);
+                break;
+            }
+    }
+
     void updateControlsState() {
-        bool enable = enableCheck_->GetValue();
-        hostCtrl_->Enable(!enable);
-        portCtrl_->Enable(!enable);
+        const bool enable = enableCheck_->GetValue();
+        channelChoice_->Enable(!enable);
         addrCtrl_->Enable(!enable);
     }
 
@@ -114,33 +133,38 @@ private:
             return;
         }
 
-        bool enable = enableCheck_->GetValue();
-        wxString host = hostCtrl_->GetValue().Trim().Trim(false);
+        const bool enable = enableCheck_->GetValue();
+        const int sel = channelChoice_->GetSelection();
+        int connectionId = 0;
+        if (sel > 0 && sel - 1 < static_cast<int>(connections_.size()))
+            connectionId = connections_[sel - 1].id;
 
-        if (enable && host.IsEmpty()) {
-            wxMessageBox("Нельзя включить устройство с пустым IP-адресом.",
-                         "Ошибка", wxOK | wxICON_WARNING, this);
-            hostCtrl_->SetFocus();
+        if (enable && connectionId == 0) {
+            wxMessageBox("Нельзя включить печь без интерфейса связи.\n"
+                         "Выберите интерфейс или добавьте его в "
+                         "«Настройки -> Интерфейсы связи».", "Ошибка",
+                         wxOK | wxICON_WARNING, this);
+            channelChoice_->SetFocus();
             return;
         }
 
-        d_.name   = name.utf8_string();
-        d_.host   = host.utf8_string();
-        d_.port   = portCtrl_->GetValue();
-        d_.addr   = addrCtrl_->GetValue();
-        d_.enable = enable;
-        d_.notes  = notesCtrl_->GetValue().utf8_string();
+        d_.name          = name.utf8_string();
+        d_.connection_id = connectionId;
+        d_.addr          = addrCtrl_->GetValue();
+        d_.enable        = enable;
+        d_.notes         = notesCtrl_->GetValue().utf8_string();
 
         EndModal(wxID_OK);
     }
 
-    Device&     d_;
-    wxTextCtrl* nameCtrl_;
-    wxTextCtrl* hostCtrl_;
-    wxSpinCtrl* portCtrl_;
-    wxSpinCtrl* addrCtrl_;
-    wxTextCtrl* notesCtrl_;
-    wxCheckBox* enableCheck_;
+    Device&                        d_;
+    const std::vector<Connection>& connections_;
+
+    wxTextCtrl* nameCtrl_ = nullptr;
+    wxChoice*   channelChoice_ = nullptr;
+    wxSpinCtrl* addrCtrl_ = nullptr;
+    wxTextCtrl* notesCtrl_ = nullptr;
+    wxCheckBox* enableCheck_ = nullptr;
 };
 
 } // namespace
@@ -148,11 +172,14 @@ private:
 // ============================================================
 //  DeviceDialog
 // ============================================================
-DeviceDialog::DeviceDialog(wxWindow* parent, DeviceRepository& repo)
+DeviceDialog::DeviceDialog(wxWindow* parent,
+                           DeviceRepository& repo,
+                           ConnectionRepository& connections)
     : wxDialog(parent, wxID_ANY, "Устройства (печи)",
                wxDefaultPosition, wxSize(900, 500),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
+    , connectionsRepo_(connections)
 {
     createControls();
     reloadList();
@@ -163,10 +190,10 @@ void DeviceDialog::createControls() {
 
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
+    list_->SetToolTip("Печи и их подключение. Двойной клик - редактирование.");
     list_->AppendColumn("№",          wxLIST_FORMAT_CENTER, 40);
     list_->AppendColumn("Имя",        wxLIST_FORMAT_LEFT, 160);
-    list_->AppendColumn("Host",       wxLIST_FORMAT_LEFT, 150);
-    list_->AppendColumn("Порт",       wxLIST_FORMAT_RIGHT, 70);
+    list_->AppendColumn("Интерфейс",  wxLIST_FORMAT_LEFT, 220);
     list_->AppendColumn("Адрес",      wxLIST_FORMAT_RIGHT, 70);
     list_->AppendColumn("Вкл",        wxLIST_FORMAT_CENTER, 60);
     list_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 280);
@@ -175,7 +202,8 @@ void DeviceDialog::createControls() {
 
     wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
     btnEdit_  = new wxButton(this, wxID_ANY, "Изменить");
-    btnEdit_->SetToolTip("Открыть форму редактирования выбранной печи. Можно дважды кликнуть по строке.");
+    btnEdit_->SetToolTip("Открыть форму редактирования выбранной печи. "
+                         "Можно дважды кликнуть по строке.");
     btnClose_ = new wxButton(this, wxID_CANCEL, "Закрыть");
 
     h->Add(btnEdit_,   0, wxRIGHT, 6);
@@ -187,7 +215,7 @@ void DeviceDialog::createControls() {
 
     Bind(wxEVT_BUTTON, &DeviceDialog::onEdit, this, btnEdit_->GetId());
     Bind(wxEVT_BUTTON, &DeviceDialog::onClose, this, wxID_CANCEL);
-    
+
     Bind(wxEVT_LIST_ITEM_SELECTED,   &DeviceDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_DESELECTED, &DeviceDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &DeviceDialog::onItemActivated,    this, list_->GetId());
@@ -196,17 +224,30 @@ void DeviceDialog::createControls() {
     updateButtons();
 }
 
+wxString DeviceDialog::connectionName(int connectionId) const {
+    for (const auto& c : connections_)
+        if (c.id == connectionId) return wxString::FromUTF8(c.name);
+    return wxString("(не назначен)");
+}
+
+wxString DeviceDialog::connectionState(int connectionId) const {
+    for (const auto& c : connections_)
+        if (c.id == connectionId)
+            return c.enable ? wxString() : wxString(" (интерфейс выключен)");
+    return wxString();
+}
+
 void DeviceDialog::applySort() {
     std::sort(items_.begin(), items_.end(), [this](const Device& a, const Device& b) {
         int cmp = 0;
         switch (sortColumn_) {
         case 0: cmp = (a.id < b.id) ? -1 : (a.id > b.id ? 1 : 0); break;
         case 1: cmp = a.name.compare(b.name); break;
-        case 2: cmp = a.host.compare(b.host); break;
-        case 3: cmp = (a.port < b.port) ? -1 : (a.port > b.port ? 1 : 0); break;
-        case 4: cmp = (a.addr < b.addr) ? -1 : (a.addr > b.addr ? 1 : 0); break;
-        case 5: cmp = (a.enable < b.enable) ? -1 : (a.enable > b.enable ? 1 : 0); break;
-        case 6: cmp = a.notes.compare(b.notes); break;
+        case 2: cmp = connectionName(a.connection_id).compare(
+                      connectionName(b.connection_id)); break;
+        case 3: cmp = (a.addr < b.addr) ? -1 : (a.addr > b.addr ? 1 : 0); break;
+        case 4: cmp = (a.enable < b.enable) ? -1 : (a.enable > b.enable ? 1 : 0); break;
+        case 5: cmp = a.notes.compare(b.notes); break;
         default: cmp = 0; break;
         }
         return sortAsc_ ? (cmp < 0) : (cmp > 0);
@@ -216,8 +257,8 @@ void DeviceDialog::applySort() {
 void DeviceDialog::fillList() {
     list_->DeleteAllItems();
 
-    wxString cols[] = { "№", "Имя", "Host", "Порт", "Адрес", "Вкл", "Примечание" };
-    for (int i = 0; i < 7; ++i) {
+    wxString cols[] = { "№", "Имя", "Интерфейс", "Адрес", "Вкл", "Примечание" };
+    for (int i = 0; i < 6; ++i) {
         wxString title = cols[i];
         if (i == sortColumn_) {
             title += " ";
@@ -234,22 +275,26 @@ void DeviceDialog::fillList() {
     for (const auto& d : items_) {
         long id = list_->InsertItem(row, wxString::Format("%d", d.id));
         list_->SetItem(id, 1, wxString::FromUTF8(d.name));
-        list_->SetItem(id, 2, wxString::FromUTF8(d.host));
-        list_->SetItem(id, 3, wxString::Format("%d", d.port));
-        list_->SetItem(id, 4, wxString::Format("%d", d.addr));
-        list_->SetItem(id, 5, d.enable ? "да" : "");
-        list_->SetItem(id, 6, wxString::FromUTF8(d.notes));
-        
-        if (!d.enable) {
-            list_->SetItemTextColour(id, wxColour(150, 150, 150));
-        }
+        list_->SetItem(id, 2, connectionName(d.connection_id) +
+                              connectionState(d.connection_id));
+        list_->SetItem(id, 3, wxString::Format("%d", d.addr));
+        list_->SetItem(id, 4, d.enable ? "да" : "");
+        list_->SetItem(id, 5, wxString::FromUTF8(d.notes));
+
+        if (!d.enable) list_->SetItemTextColour(id, wxColour(150, 150, 150));
         ++row;
     }
 }
 
 void DeviceDialog::reloadList() {
+    connections_.clear();
+    if (!connectionsRepo_.listAll(connections_)) {
+        connections_.clear();
+    }
+
     if (!repo_.listAll(items_)) {
-        wxMessageBox("Не удалось загрузить устройства:\n" + wxString::FromUTF8(repo_.lastError()),
+        wxMessageBox("Не удалось загрузить устройства:\n" +
+                     wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         items_.clear();
     }
@@ -272,23 +317,33 @@ Device* DeviceDialog::selectedDevice() {
 void DeviceDialog::onEdit(wxCommandEvent&) {
     Device* d = selectedDevice();
     if (!d) return;
-    
+
+    if (connections_.empty()) {
+        wxMessageBox("Сначала добавьте интерфейс связи:\n"
+                     "Настройки -> Интерфейсы связи.", "Нет интерфейсов",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
     Device copy = *d;
-    EditDeviceDialog dlg(this, copy);
-    
+    EditDeviceDialog dlg(this, copy, connections_);
+
     if (dlg.ShowModal() != wxID_OK) return;
-    
+
     if (!repo_.update(copy)) {
-        wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
+        wxMessageBox("Не удалось сохранить изменения:\n" +
+                     wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
 
     wxString ch;
-    EventLog::diff("Имя",   d->name,   copy.name,   ch);
-    EventLog::diff("Host",  d->host,   copy.host,   ch);
-    EventLog::diff("Порт",  d->port,   copy.port,   ch);
-    EventLog::diff("Адрес", d->addr,   copy.addr,   ch);
+    EventLog::diff("Имя",  d->name, copy.name, ch);
+    if (d->connection_id != copy.connection_id)
+        ch += wxString::Format("Интерфейс: '%s' -> '%s'; ",
+                               connectionName(d->connection_id),
+                               connectionName(copy.connection_id));
+    EventLog::diff("Адрес", d->addr, copy.addr, ch);
     EventLog::diff("Вкл",   d->enable, copy.enable, ch);
     if (!ch.IsEmpty())
         EventLog::write(EventType::DeviceUpdated,

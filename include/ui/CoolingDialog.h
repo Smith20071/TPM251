@@ -6,7 +6,8 @@
 
 class CoolingDialog : public wxDialog {
 public:
-    CoolingDialog(wxWindow* parent, CoolingRepository& repo);
+    // canEdit = false — только просмотр (оператор): кнопки правки отключены
+    CoolingDialog(wxWindow* parent, CoolingRepository& repo, bool canEdit = true);
 
 private:
     void createControls();
@@ -27,6 +28,7 @@ private:
 
     CoolingRepository& repo_;
     std::vector<Cooling> items_;
+    bool canEdit_ = true;
 
     wxListCtrl* list_;
     wxButton*   btnAdd_;

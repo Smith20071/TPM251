@@ -60,6 +60,14 @@ enum class EventType : int {
     SettingsUpdated     = 50,
     ImportDone          = 51,
 
+    // Редакторы справочников (52–54)
+    DefaultRouteChanged = 52,   // справочные карты (default_routes)
+    CurveChanged        = 53,   // точки отпуска (curves)
+    ExclusionChanged    = 54,   // запрещённые зоны (exclusions)
+
+    // Связь (55)
+    ConnectionUpdated   = 55,   // интерфейсы связи (connections)
+
     // Резерв (60–64)
     Other1              = 60,
     Other2              = 61,

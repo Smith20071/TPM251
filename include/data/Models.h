@@ -220,14 +220,42 @@ struct Route {
 struct Device {
     int         id = 0;              // 1..8
     std::string name;                // «Печь 1» ...
-    std::string host;                // IP Wi-Fi шлюза
-    int         port = 502;          // TCP-порт шлюза
+    std::string host;                // устарело: переехало в Connection.host
+    int         port = 502;          // устарело: переехало в Connection.port
     int         addr = 16;           // Modbus-адрес ТРМ251
+    int         connection_id = 0;   // канал связи (0 = не настроен)
     bool        enable = false;      // подключена ли печь
     int         sort_order = 0;
     std::string notes;
     int         last_part_id = 0;    // последний выбранный рецепт (0 = нет)
     std::string updated_at;
+};
+
+// ============================================================
+//  Канал связи. Один COM-порт (RTU) или один TCP-шлюз.
+//  На одном канале может быть несколько приборов (у каждого свой адрес).
+//  kind: 0 = TCP, 1 = RTU. parity: 0 = нет, 1 = чётность, 2 = нечётность.
+// ============================================================
+struct Connection {
+    int         id = 0;
+    std::string name;                // «Шлюз цеха», «Линия RS485-1»
+    int         kind = 0;            // 0 = TCP, 1 = RTU
+
+    // TCP
+    std::string host;
+    int         port = 502;
+
+    // RTU
+    std::string com_port = "COM1";
+    int         baud = 9600;
+    int         data_bits = 8;
+    int         parity = 0;
+    int         stop_bits = 1;
+    int         timeout_ms = 1000;
+
+    bool        enable = true;       // опрашивать канал
+    int         sort_order = 0;
+    std::string notes;
 };
 
 // ============================================================

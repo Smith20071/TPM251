@@ -7,118 +7,85 @@ DeviceManager::~DeviceManager() {
 }
 
 // ============================================================
-//  Запуск / остановка потоков
+//  Перенастройка каналов
 // ============================================================
-void DeviceManager::startDevice(const Device& dev, int pollIntervalSec) {
-    if (dev.id < 1 || dev.id > 8) return;
+void DeviceManager::configure(const std::vector<Connection>& connections,
+                              const std::vector<Device>& devices,
+                              int pollIntervalSec) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    // 1. Остановить всё, что было
+    for (auto& ch : channels_) {
+        if (ch && ch->IsAlive()) {
+            ch->requestStop();
+            ch->Wait();
+        }
+    }
+    channels_.clear();
+
     if (!sink_) return;   // без sink события уходят в никуда
 
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto& slot = threads_[dev.id - 1];
+    // 2. Запустить поток на каждый включённый канал, у которого есть печи
+    for (const auto& c : connections) {
+        if (!c.enable) continue;
 
-    // Если поток уже запущен — перезапускаем (новые настройки)
-    if (slot && slot->IsAlive()) {
-        slot->requestStop();
-        slot->Wait();
-        slot.reset();
+        std::vector<Device> own;
+        for (const auto& d : devices) {
+            if (d.enable && d.connection_id == c.id)
+                own.push_back(d);
+        }
+        if (own.empty()) continue;
+
+        auto channel = std::make_unique<ChannelThread>(c, own, pollIntervalSec, sink_);
+        channel->Run();
+        channels_.push_back(std::move(channel));
     }
-
-    slot = std::make_unique<DeviceThread>(dev, pollIntervalSec, sink_);
-    slot->Run();
-}
-
-void DeviceManager::stopDevice(int deviceId) {
-    if (deviceId < 1 || deviceId > 8) return;
-
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto& slot = threads_[deviceId - 1];
-    if (!slot) return;
-
-    if (slot->IsAlive()) {
-        slot->requestStop();
-        slot->Wait();
-    }
-    slot.reset();
-}
-
-void DeviceManager::restartDevice(const Device& dev, int pollIntervalSec) {
-    if (dev.id < 1 || dev.id > 8) return;
-
-    // startDevice сам обработает случай «поток уже был» —
-    // остановит старый и запустит новый с актуальным Device.
-    startDevice(dev, pollIntervalSec);
 }
 
 void DeviceManager::stopAll() {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    // Сначала всем — сигнал stop (быстро, без блокировки)
-    for (auto& t : threads_) {
-        if (t && t->IsAlive()) {
-            t->requestStop();
-        }
+    for (auto& ch : channels_) {
+        if (ch && ch->IsAlive()) ch->requestStop();
     }
-
-    // Затем ждём каждого. Это уже последовательно, но поток
-    // проверяет stopFlag каждые 100 мс, так что все завершатся
-    // примерно одновременно.
-    for (auto& t : threads_) {
-        if (t && t->IsAlive()) {
-            t->Wait();
-        }
-        t.reset();
+    for (auto& ch : channels_) {
+        if (ch && ch->IsAlive()) ch->Wait();
     }
+    channels_.clear();
 }
 
 // ============================================================
 //  Команды и состояния
 // ============================================================
-void DeviceManager::sendCommand(int deviceId, const DeviceCommand& cmd) {
-    if (deviceId < 1 || deviceId > 8) return;
+ChannelThread* DeviceManager::findChannelForDevice(int deviceId) const {
+    for (const auto& ch : channels_)
+        if (ch && ch->hasDevice(deviceId)) return ch.get();
+    return nullptr;
+}
 
-    // Копируем указатель под мьютексом — защита от stopDevice в этот момент
-    DeviceThread* t = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto& slot = threads_[deviceId - 1];
-        if (slot && slot->IsAlive()) {
-            t = slot.get();
-        }
-    }
-    if (t) {
-        // postCommand потокобезопасен, мьютекс менеджера уже не нужен
-        t->postCommand(cmd);
-    }
+void DeviceManager::sendCommand(int deviceId, const DeviceCommand& cmd) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (ChannelThread* ch = findChannelForDevice(deviceId))
+        ch->postCommand(deviceId, cmd);
 }
 
 DeviceState DeviceManager::getState(int deviceId) const {
-    if (deviceId < 1 || deviceId > 8) {
-        DeviceState empty;
-        empty.error = "неверный id";
-        return empty;
-    }
-
     std::lock_guard<std::mutex> lock(mutex_);
-    auto& slot = threads_[deviceId - 1];
-    if (slot && slot->IsAlive()) {
-        return slot->getState();
-    }
+    if (ChannelThread* ch = findChannelForDevice(deviceId))
+        return ch->getState(deviceId);
 
-    // Поток не запущен — возвращаем «нейтральный» снимок
+    // Печь не опрашивается: не включена, без канала или канал выключен
     DeviceState s;
     s.id      = deviceId;
     s.enabled = false;
-    s.error   = "не запущено";
+    s.error   = "не опрашивается";
     return s;
 }
 
 int DeviceManager::connectedCount() const {
-    int n = 0;
     std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& t : threads_) {
-        if (t && t->IsAlive()) {
-            if (t->getState().connected) ++n;
-        }
-    }
+    int n = 0;
+    for (const auto& ch : channels_)
+        if (ch) n += ch->connectedDevices();
     return n;
 }

@@ -93,11 +93,12 @@ private:
 // ============================================================
 //  MaterialDialog
 // ============================================================
-MaterialDialog::MaterialDialog(wxWindow* parent, MaterialRepository& repo)
+MaterialDialog::MaterialDialog(wxWindow* parent, MaterialRepository& repo, bool canEdit)
     : wxDialog(parent, wxID_ANY, "Справочник материалов",
                wxDefaultPosition, wxSize(700, 500),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
+    , canEdit_(canEdit)
 {
     createControls();
     reloadList();
@@ -149,6 +150,16 @@ void MaterialDialog::createControls() {
     Bind(wxEVT_LIST_COL_CLICK,       &MaterialDialog::onColumnClick,      this, list_->GetId());
 
     updateButtons();
+
+    // Оператору справочник доступен только для просмотра
+    if (!canEdit_) {
+        const wxString tip = "Только администратор может менять справочники.";
+        btnAdd_->SetToolTip(tip);
+        btnEdit_->SetToolTip(tip);
+        btnHide_->SetToolTip(tip);
+        btnRestore_->SetToolTip(tip);
+        list_->SetToolTip("Справочник доступен только для просмотра.");
+    }
 }
 
 void MaterialDialog::applySort() {
@@ -208,9 +219,10 @@ void MaterialDialog::reloadList() {
 
 void MaterialDialog::updateButtons() {
     Material* m = selectedMaterial();
-    btnEdit_->Enable(m != nullptr);
-    btnHide_->Enable(m != nullptr && !m->hidden);
-    btnRestore_->Enable(m != nullptr && m->hidden);
+    btnAdd_->Enable(canEdit_);
+    btnEdit_->Enable(canEdit_ && m != nullptr);
+    btnHide_->Enable(canEdit_ && m != nullptr && !m->hidden);
+    btnRestore_->Enable(canEdit_ && m != nullptr && m->hidden);
 }
 
 Material* MaterialDialog::selectedMaterial() {
@@ -220,6 +232,7 @@ Material* MaterialDialog::selectedMaterial() {
 }
 
 void MaterialDialog::onAdd(wxCommandEvent&) {
+    if (!canEdit_) return;
     Material m;
     m.sort_order = 0;
     EditMaterialDialog dlg(this, m, true);
@@ -236,7 +249,7 @@ void MaterialDialog::onAdd(wxCommandEvent&) {
 
 void MaterialDialog::onEdit(wxCommandEvent&) {
     Material* m = selectedMaterial();
-    if (!m) return;
+    if (!canEdit_ || !m) return;
     Material copy = *m;
     EditMaterialDialog dlg(this, copy, false);
     if (dlg.ShowModal() != wxID_OK) return;
@@ -258,7 +271,7 @@ void MaterialDialog::onEdit(wxCommandEvent&) {
 
 void MaterialDialog::onHide(wxCommandEvent&) {
     Material* m = selectedMaterial();
-    if (!m) return;
+    if (!canEdit_ || !m) return;
     if (!repo_.hide(m->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -271,7 +284,7 @@ void MaterialDialog::onHide(wxCommandEvent&) {
 
 void MaterialDialog::onRestore(wxCommandEvent&) {
     Material* m = selectedMaterial();
-    if (!m) return;
+    if (!canEdit_ || !m) return;
     Material copy = *m;
     copy.hidden = false;
     if (!repo_.update(copy)) {
@@ -306,6 +319,7 @@ void MaterialDialog::onColumnClick(wxListEvent& event) {
 }
 
 void MaterialDialog::onItemActivated(wxListEvent&) {
+    if (!canEdit_) return;
     wxCommandEvent dummy;
     onEdit(dummy);
 }

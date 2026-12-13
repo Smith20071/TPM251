@@ -27,11 +27,17 @@ void fillDevice(sqlite3_stmt* stmt, Device& d) {
     
     const unsigned char* u = sqlite3_column_text(stmt, 9);
     d.updated_at = u ? reinterpret_cast<const char*>(u) : "";
+
+    // connection_id: NULL -> 0 (канал не настроен)
+    if (sqlite3_column_type(stmt, 10) == SQLITE_NULL)
+        d.connection_id = 0;
+    else
+        d.connection_id = sqlite3_column_int(stmt, 10);
 }
 
 const char* kSelectCols =
     "SELECT id, name, host, port, addr, enable, sort_order, notes, "
-    "       last_part_id, updated_at "
+    "       last_part_id, updated_at, connection_id "
     "FROM devices ";
 
 } // namespace
@@ -77,7 +83,7 @@ bool DeviceRepository::update(const Device& d) {
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
         "UPDATE devices SET "
-        "  name = ?, host = ?, port = ?, addr = ?, "
+        "  name = ?, host = ?, port = ?, addr = ?, connection_id = ?, "
         "  enable = ?, sort_order = ?, notes = ?, "
         "  last_part_id = ?, "
         "  updated_at = datetime('now','localtime') "
@@ -92,17 +98,23 @@ bool DeviceRepository::update(const Device& d) {
     sqlite3_bind_text(stmt, 2, d.host.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int (stmt, 3, d.port);
     sqlite3_bind_int (stmt, 4, d.addr);
-    sqlite3_bind_int (stmt, 5, d.enable ? 1 : 0);
-    sqlite3_bind_int (stmt, 6, d.sort_order);
-    sqlite3_bind_text(stmt, 7, d.notes.c_str(), -1, SQLITE_TRANSIENT);
+
+    if (d.connection_id > 0)
+        sqlite3_bind_int(stmt, 5, d.connection_id);
+    else
+        sqlite3_bind_null(stmt, 5);
+
+    sqlite3_bind_int (stmt, 6, d.enable ? 1 : 0);
+    sqlite3_bind_int (stmt, 7, d.sort_order);
+    sqlite3_bind_text(stmt, 8, d.notes.c_str(), -1, SQLITE_TRANSIENT);
 
     // last_part_id: 0 -> NULL
     if (d.last_part_id > 0)
-        sqlite3_bind_int(stmt, 8, d.last_part_id);
+        sqlite3_bind_int(stmt, 9, d.last_part_id);
     else
-        sqlite3_bind_null(stmt, 8);
+        sqlite3_bind_null(stmt, 9);
 
-    sqlite3_bind_int (stmt, 9, d.id);
+    sqlite3_bind_int (stmt, 10, d.id);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

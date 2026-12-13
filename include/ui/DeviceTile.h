@@ -6,10 +6,14 @@
 #include "modbus/DeviceState.h"
 
 wxDECLARE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
-wxDECLARE_EVENT(EVT_TILE_LOAD_CLICKED,      wxCommandEvent);
-wxDECLARE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);
+wxDECLARE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);   // extraLong = номер программы
 wxDECLARE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 
+// ============================================================
+//  Плитка печи. Показывает температуру, состояние и то, что
+//  реально загружено в прибор (3 программы), и позволяет
+//  запустить нужную программу: «Старт 1/2/3».
+// ============================================================
 class DeviceTile : public wxPanel {
 public:
     DeviceTile(wxWindow* parent, int deviceId);
@@ -22,14 +26,15 @@ public:
 private:
     void onPaint(wxPaintEvent&);
     void onLeftDown(wxMouseEvent&);
-    void onLoadBtn(wxCommandEvent&);
-    void onStartBtn(wxCommandEvent&);
     void onStopBtn(wxCommandEvent&);
     void onSize(wxSizeEvent&);
 
+    void postStart(int slot);
     void layoutButtons();
     void drawStatusBadge(wxDC& dc, int x, int y, int r);
-    void drawStepDots(wxDC& dc, int x, int y, int w);
+    // Таблица программ: лампа, ПРГ N, шаг/шагов, уставки с подсветкой
+    // текущего шага. Возвращает высоту, которую заняла.
+    int  drawPrograms(wxDC& dc, int x, int y, int w);
     void drawSparkline(wxDC& dc, const wxRect& rect);
 
     int                   deviceId_;
@@ -39,11 +44,11 @@ private:
     // История: (время, температура). Окно — 1 час.
     std::deque<std::pair<wxDateTime, double>> history_;
 
-    wxButton* btnLoad_  = nullptr;
-    wxButton* btnStart_ = nullptr;
-    wxButton* btnStop_  = nullptr;
+    wxButton* btnStart_[3] = { nullptr, nullptr, nullptr };
+    wxButton* btnStop_ = nullptr;
 
     wxRect graphRect_;
 
     static constexpr int kHistoryMinutes = 60;   // окно 1 час
+    static constexpr int kRowH = 23;             // высота строки программы
 };

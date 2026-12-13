@@ -7,6 +7,7 @@
 #include "ui/UserDialog.h"
 #include "ui/SettingsDialog.h"
 #include "ui/DeviceDialog.h"
+#include "ui/ConnectionDialog.h"
 #include "ui/LogDialog.h"
 #include "ui/DashboardPanel.h"
 #include "ui/PartDialog.h"
@@ -20,9 +21,9 @@
 #include "data/UserRepository.h"
 #include "data/SettingsRepository.h"
 #include "data/DeviceRepository.h"
+#include "data/ConnectionRepository.h"
 #include "data/TelemetryRepository.h"
 #include "modbus/DeviceManager.h"
-#include "modbus/DeviceThread.h"
 #include "services/EventLog.h"
 #include "services/ReferenceImporter.h"
 #include "utils/Logger.h"
@@ -30,6 +31,10 @@
 #include "app/App.h"
 #include "ui/AppIcon.xpm"
 #include <wx/notifmsg.h>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <vector>
 #include <wx/display.h>
 #include <wx/stdpaths.h>
 #include <wx/filename.h>
@@ -37,7 +42,11 @@
 #include <wx/menu.h>
 #include <wx/utils.h>   // для wxBell
 #include "ui/RouteDialog.h"
+#include "ui/DefaultRouteDialog.h"
+#include "ui/CurveDialog.h"
+#include "ui/ExclusionDialog.h"
 #include "data/RouteRepository.h"
+#include "data/DefaultRouteRepository.h"
 #include "data/DefaultRouteRepository.h"
 
 MainFrame::MainFrame(const User& user, DeviceManager& devices)
@@ -80,6 +89,11 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
         stopAlarm();
     }, alarmTimer_->GetId());
 
+    // Раз в 2 секунды смотрим, не пропала ли связь с кем-то дольше порога
+    linkTimer_ = new wxTimer(this);
+    Bind(wxEVT_TIMER, &MainFrame::onLinkTick, this, linkTimer_->GetId());
+    linkTimer_->Start(2000);
+
     Bind(wxEVT_BUTTON, &MainFrame::onStopAlarm, this, ID_StopAlarm);
     Bind(EVT_DEVICE_ERROR, &MainFrame::onDeviceError, this);
 
@@ -93,7 +107,6 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(wxEVT_CLOSE_WINDOW,        &MainFrame::onClose,                this);
 
     Bind(EVT_TILE_TELEMETRY_CLICKED, &MainFrame::onTileTelemetry, this);
-    Bind(EVT_TILE_LOAD_CLICKED,      &MainFrame::onTileLoad,      this);
     Bind(EVT_TILE_START_CLICKED,     &MainFrame::onTileStart,     this);
     Bind(EVT_TILE_STOP_CLICKED,      &MainFrame::onTileStop,      this);
 
@@ -168,12 +181,16 @@ void MainFrame::createMenuBar() {
     dictMenu->Append(ID_Modes,     "Режимы");
     dictMenu->Append(ID_Cooling,   "Среды охлаждения");
     dictMenu->Append(ID_Defaults,  "Значения по умолчанию");
+    dictMenu->AppendSeparator();
+    dictMenu->Append(ID_DefaultRoutes, "Справочные карты");
+    dictMenu->Append(ID_Curves,        "Точки отпуска");
+    dictMenu->Append(ID_Exclusions,    "Запрещённые зоны");
     mb->Append(dictMenu, "&Справочники");
 
     wxMenu* partsMenu = new wxMenu();
-    partsMenu->Append(ID_Parts,  "Список рецептов");
-    partsMenu->Append(ID_Routes, "Карты маршрутов");
-    mb->Append(partsMenu, "&Рецепты");
+    partsMenu->Append(ID_Parts,  "Рецепты");
+    partsMenu->Append(ID_Routes, "Технологические карты");
+    mb->Append(partsMenu, "&Программы");
 
     wxMenu* logMenu = new wxMenu();
     logMenu->Append(ID_Log,       "События");
@@ -184,6 +201,7 @@ void MainFrame::createMenuBar() {
     mb->Append(usersMenu, "П&ользователи");
 
     wxMenu* settingsMenu = new wxMenu();
+    settingsMenu->Append(ID_Connections,    "Интерфейсы связи");
     settingsMenu->Append(ID_Devices,        "Устройства");
     settingsMenu->Append(ID_Settings,       "Общие параметры");
     settingsMenu->AppendSeparator();
@@ -204,10 +222,14 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onModes,     this, ID_Modes);
     Bind(wxEVT_MENU, &MainFrame::onCooling,   this, ID_Cooling);
     Bind(wxEVT_MENU, &MainFrame::onDefaults,  this, ID_Defaults);
+    Bind(wxEVT_MENU, &MainFrame::onDefaultRoutes, this, ID_DefaultRoutes);
+    Bind(wxEVT_MENU, &MainFrame::onCurves,    this, ID_Curves);
+    Bind(wxEVT_MENU, &MainFrame::onExclusions, this, ID_Exclusions);
     Bind(wxEVT_MENU, &MainFrame::onParts,     this, ID_Parts);
     Bind(wxEVT_MENU, &MainFrame::onUsers,     this, ID_Users);
     Bind(wxEVT_MENU, &MainFrame::onSettings,  this, ID_Settings);
     Bind(wxEVT_MENU, &MainFrame::onDevices,   this, ID_Devices);
+    Bind(wxEVT_MENU, &MainFrame::onConnections, this, ID_Connections);
     Bind(wxEVT_MENU, &MainFrame::onImportDefaults, this, ID_ImportDefaults);
     Bind(wxEVT_MENU, &MainFrame::onHelpContents, this, ID_HelpContents);
     Bind(wxEVT_MENU, &MainFrame::onLog,       this, ID_Log);
@@ -240,12 +262,12 @@ void MainFrame::applyPermissions() {
     wxMenuBar* mb = GetMenuBar();
     if (!mb) return;
 
-    mb->Enable(ID_Materials, false);
-    mb->Enable(ID_Modes,     false);
-    mb->Enable(ID_Cooling,   false);
-    mb->Enable(ID_Defaults,  false);
+    // Справочники оператор только смотрит (редакторы открываются
+    // в режиме просмотра), а правка и импорт — админские.
+    mb->Enable(ID_ImportDefaults, false);
     mb->Enable(ID_Users,     false);
     mb->Enable(ID_Settings,  false);
+    mb->Enable(ID_Connections, false);
     mb->Enable(ID_Devices,   false);
 }
 
@@ -271,11 +293,16 @@ void MainFrame::refreshDashboard() {
     std::vector<int> enabledIds;
     for (const auto& d : devs) {
         dashboard_->setDeviceName(d.id, wxString::FromUTF8(d.name));
-        if (d.enable && !d.host.empty()) {
+        // Плитка — на каждую включённую печь. Подключение теперь через
+        // интерфейс связи, поэтому host здесь уже не критерий.
+        if (d.enable) {
             enabledIds.push_back(d.id);
         }
     }
     dashboard_->refresh(enabledIds);
+
+    // Кого опрашиваем — по этим печам имеет смысл сигналить о потере связи
+    enabledDeviceIds_ = enabledIds;
 }
 
 // ============================================================
@@ -353,7 +380,7 @@ void MainFrame::onMaterials(wxCommandEvent&) {
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
     MaterialRepository repo(app->db());
-    MaterialDialog dlg(this, repo);
+    MaterialDialog dlg(this, repo, user_.is_admin);
     dlg.ShowModal();
 }
 
@@ -361,7 +388,7 @@ void MainFrame::onModes(wxCommandEvent&) {
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
     ModeRepository repo(app->db());
-    ModeDialog dlg(this, repo);
+    ModeDialog dlg(this, repo, user_.is_admin);
     dlg.ShowModal();
 }
 
@@ -369,7 +396,7 @@ void MainFrame::onCooling(wxCommandEvent&) {
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
     CoolingRepository repo(app->db());
-    CoolingDialog dlg(this, repo);
+    CoolingDialog dlg(this, repo, user_.is_admin);
     dlg.ShowModal();
 }
 
@@ -380,7 +407,43 @@ void MainFrame::onDefaults(wxCommandEvent&) {
     MaterialRepository materials(app->db());
     ModeRepository     modes(app->db());
     CoolingRepository  cooling(app->db());
-    DefaultDialog dlg(this, repo, materials, modes, cooling);
+    DefaultDialog dlg(this, repo, materials, modes, cooling, user_.is_admin);
+    dlg.ShowModal();
+}
+
+void MainFrame::onDefaultRoutes(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+    DefaultRouteRepository repo(app->db());
+    DefaultRepository      defaults(app->db());
+    MaterialRepository     materials(app->db());
+
+    // Оператор может смотреть, менять — только админ
+    DefaultRouteDialog dlg(this, repo, defaults, materials, user_.is_admin);
+    dlg.ShowModal();
+}
+
+void MainFrame::onCurves(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+    CurveRepository    repo(app->db());
+    MaterialRepository materials(app->db());
+    ModeRepository     modes(app->db());
+
+    // Оператор может смотреть, менять — только админ
+    CurveDialog dlg(this, repo, materials, modes, user_.is_admin);
+    dlg.ShowModal();
+}
+
+void MainFrame::onExclusions(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+    ExclusionRepository repo(app->db());
+    MaterialRepository  materials(app->db());
+    ModeRepository      modes(app->db());
+
+    // Оператор может смотреть, менять — только админ
+    ExclusionDialog dlg(this, repo, materials, modes, user_.is_admin);
     dlg.ShowModal();
 }
 
@@ -446,42 +509,60 @@ void MainFrame::onSettings(wxCommandEvent&) {
     SettingsDialog dlg(this, repo);
     dlg.ShowModal();
 
-    AppSettings cfg;
-    if (repo.load(cfg)) {
-        DeviceRepository dr(app->db());
-        std::vector<Device> devs;
-        if (dr.listAll(devs)) {
-            for (const auto& d : devs) {
-                if (d.enable && !d.host.empty())
-                    devices_.restartDevice(d, cfg.poll_interval_sec);
-            }
-        }
-    }
+    restartDevices();
 }
 
 void MainFrame::onDevices(wxCommandEvent&) {
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
 
-    DeviceRepository repo(app->db());
-    DeviceDialog dlg(this, repo);
+    DeviceRepository     repo(app->db());
+    ConnectionRepository connections(app->db());
+    DeviceDialog dlg(this, repo, connections);
     dlg.ShowModal();
 
-    // Перечитать настройки и устройства
+    restartDevices();
+}
+
+void MainFrame::onConnections(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    ConnectionRepository repo(app->db());
+    ConnectionDialog dlg(this, repo);
+    dlg.ShowModal();
+
+    // Параметры каналов могли измениться — перезапускаем опрос
+    restartDevices();
+}
+
+// Перезапустить опрос всех печей по текущим настройкам и устройствам
+void MainFrame::restartDevices() {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
     SettingsRepository settingsRepo(app->db());
     AppSettings cfg;
     settingsRepo.load(cfg);
 
-    std::vector<Device> devs;
-    if (!repo.listAll(devs)) return;
+    ConnectionRepository connRepo(app->db());
+    DeviceRepository     deviceRepo(app->db());
 
-    for (const auto& d : devs) {
-        if (d.enable && !d.host.empty()) {
-            devices_.restartDevice(d, cfg.poll_interval_sec);
-        } else {
-            devices_.stopDevice(d.id);
-        }
-    }
+    std::vector<Connection> conns;
+    std::vector<Device>     devs;
+    if (!connRepo.listAll(conns))   conns.clear();
+    if (!deviceRepo.listAll(devs))  devs.clear();
+
+    // Поток — на канал связи; печи на канале различаются адресом
+    devices_.configure(conns, devs, cfg.poll_interval_sec);
+
+    int enabledDevices = 0;
+    for (const auto& d : devs)
+        if (d.enable) ++enabledDevices;
+
+    Logger::info(wxString::Format(
+        "Опрос перезапущен: каналов %d, включённых печей %d",
+        static_cast<int>(conns.size()), enabledDevices));
 
     // Обновить состав плиток (могли включить/выключить печь)
     refreshDashboard();
@@ -515,67 +596,16 @@ void MainFrame::onTileTelemetry(wxCommandEvent& event) {
     dlg.ShowModal();
 }
 
-void MainFrame::onTileLoad(wxCommandEvent& event) {
-    int id = event.GetInt();
-    App* app = dynamic_cast<App*>(wxTheApp);
-    if (!app) return;
-
-    DeviceState st = devices_.getState(id);
-
-    // Читаем Device — чтобы получить last_part_id
-    DeviceRepository dr(app->db());
-    Device dev;
-    bool haveDev = dr.getById(id, dev);
-
-    PartRepository     repo(app->db());
-    MaterialRepository materials(app->db());
-    ModeRepository     modes(app->db());
-    CoolingRepository  cooling(app->db());
-    DefaultRepository  defaults(app->db());
-    CurveRepository    curves(app->db());
-    ExclusionRepository exclusions(app->db());
-
-    // Печи для выбора; печь, с плитки которой открыли, ставим первой
-    std::vector<Device> furnaces;
-    {
-        std::vector<Device> all;
-        if (dr.listAll(all)) {
-            for (const auto& d : all)
-                if (d.id == id) { furnaces.push_back(d); break; }
-            for (const auto& d : all)
-                if (d.id != id && d.enable && !d.host.empty()) furnaces.push_back(d);
-        }
-    }
-
-    PartDialog dlg(this, repo, materials, modes, cooling, defaults,
-                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions, &devices_, furnaces);
-    if (dlg.ShowModal() != wxID_OK) return;
-
-    // Если оператор выбрал другую печь — грузим в неё
-    const int targetDevice = dlg.selectedDeviceId() > 0 ? dlg.selectedDeviceId() : id;
-
-    DeviceCommand cmd;
-    cmd.type  = CommandType::LoadProgram;
-    cmd.slot  = dlg.selectedSlot();
-    cmd.t_scl = 0;
-    cmd.steps = dlg.selectedPart().steps;
-
-    // Сохраняем «последний выбранный рецепт для этой печи»
-    if (haveDev && targetDevice == id) {
-        dev.last_part_id = dlg.selectedPart().id;
-        dr.update(dev);
-    }
-
-    Logger::info(wxString::Format(
-        "Отправка LoadProgram в печь %d: рецепт '%s', слот %d, шагов %d",
-        targetDevice, wxString::FromUTF8(dlg.selectedPart().name),
-        cmd.slot, static_cast<int>(cmd.steps.size())));
-
-    devices_.sendCommand(targetDevice, cmd);
-}
-
 void MainFrame::onTileStart(wxCommandEvent& event) {
     int id = event.GetInt();
+
+    // Номер программы передаёт кнопка «Старт N» на плитке
+    const int slot = static_cast<int>(event.GetExtraLong());
+    if (slot < 1 || slot > 3) {
+        wxMessageBox("Не удалось определить номер программы.", "Запуск программы",
+                     wxOK | wxICON_WARNING, this);
+        return;
+    }
 
     // Простое подтверждение (confirm_start в настройках)
     App* app = dynamic_cast<App*>(wxTheApp);
@@ -588,7 +618,7 @@ void MainFrame::onTileStart(wxCommandEvent& event) {
 
     if (needConfirm) {
         int r = wxMessageBox(
-            wxString::Format("Запустить программу на печи %d?", id),
+            wxString::Format("Запустить программу %d на печи %d?", slot, id),
             "Подтверждение", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
         if (r != wxYES) return;
     }
@@ -599,12 +629,14 @@ void MainFrame::onTileStart(wxCommandEvent& event) {
 
     DeviceCommand cmd;
     cmd.type = CommandType::Start;
+    cmd.slot = slot;
     devices_.sendCommand(id, cmd);
 
     EventLog::write(EventType::ProgramStarted,
-        wxString::Format("Печь %d", id), id);
+        wxString::Format("Печь %d, программа %d", id, slot), id);
 
-    Logger::info(wxString::Format("Отправлена команда Start в печь %d", id));
+    Logger::info(wxString::Format(
+        "Отправлена команда Start в печь %d: программа %d", id, slot));
 }
 
 void MainFrame::onTileStop(wxCommandEvent& event) {
@@ -631,7 +663,59 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
     if (dashboard_) {
         dashboard_->setDeviceState(st);
     }
+
+    // ---- Слежение за связью и снятие сигнала, когда причина ушла ----
+    if (st.connected) {
+        offlineSince_.erase(st.id);
+
+        if (alarmPlaying_ && alarmIsError_ && alarmDeviceId_ == st.id) {
+            if (alarmKind_ == AlarmKind::LinkLoss) {
+                // Связь вернулась — глушим сирену, писать в журнал не нужно:
+                // восстановление связи уже отмечает поток канала.
+                stopAlarm();
+            } else if (alarmKind_ == AlarmKind::FurnaceAlarm && st.mode != 2) {
+                // Прибор вышел из аварии
+                stopAlarm();
+            }
+        }
+
+        // Связь есть — «заглушка» оператора больше не нужна
+        linkAlarmMuted_.erase(st.id);
+    } else {
+        if (offlineSince_.find(st.id) == offlineSince_.end())
+            offlineSince_[st.id] = wxDateTime::Now();
+    }
+
     updateStatusBar();
+}
+
+// Раз в 2 секунды: если печь пропала надолго — поднять сигнал.
+// Короткие провалы WiFi (меньше порога) сирену не включают.
+void MainFrame::onLinkTick(wxTimerEvent&) {
+    const int kLinkAlarmSec = 15;
+
+    const wxDateTime now = wxDateTime::Now();
+    std::vector<int> gone;
+
+    for (const auto& it : offlineSince_) {
+        const int id = it.first;
+
+        // Сигналим только по печам, которые действительно опрашиваются
+        if (std::find(enabledDeviceIds_.begin(), enabledDeviceIds_.end(), id) ==
+            enabledDeviceIds_.end()) {
+            gone.push_back(id);
+            continue;
+        }
+
+        if ((now - it.second).GetSeconds() < kLinkAlarmSec) continue;
+        if (linkAlarmMuted_.count(id)) continue;   // оператор уже снял сигнал
+        if (alarmPlaying_) continue;               // не перебиваем текущий сигнал
+
+        startAlarm(AlarmKind::LinkLoss, id);
+        break;
+    }
+
+    for (int id : gone) offlineSince_.erase(id);
 }
 
 void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
@@ -765,7 +849,7 @@ void MainFrame::onDeviceProgramFinished(wxThreadEvent& event) {
 
     SetStatusText(wxString::Format("Печь %d: программа завершена", deviceId), 2);
 
-    startAlarm(false, deviceId);   // false = завершение (не ошибка)
+    startAlarm(AlarmKind::Finished, deviceId);
 }
 
 // ============================================================
@@ -781,10 +865,19 @@ void MainFrame::onDeviceError(wxThreadEvent& event) {
 
     SetStatusText(wxString::Format("Печь %d: %s", deviceId, reason), 2);
 
-    startAlarm(true, deviceId);   // true = ошибка
+    // Потеря связи — не повод сразу поднимать сирену: WiFi может моргнуть.
+    // Сигнал включится, если связи не будет дольше порога (см. onLinkTick),
+    // и снимется сам, когда связь вернётся (см. onDeviceState).
+    if (reason == "Потеря связи с печью") return;
+
+    startAlarm(AlarmKind::FurnaceAlarm, deviceId);
 }
 
-void MainFrame::startAlarm(bool isError, int deviceId) {
+void MainFrame::startAlarm(AlarmKind kind, int deviceId) {
+    if (kind == AlarmKind::None) return;
+
+    const bool isError = (kind != AlarmKind::Finished);
+
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
 
@@ -799,13 +892,19 @@ void MainFrame::startAlarm(bool isError, int deviceId) {
     // переключаемся на ошибку.
     if (isError || !alarmPlaying_) {
         alarmIsError_ = isError;
+        alarmKind_    = kind;
+        alarmDeviceId_ = deviceId;
     }
 
-    // Обновляем текст плашки (имя печи — из текущего состояния)
-    alarmText_->SetLabel(
-        wxString::Format("%s: Печь %d",
-            alarmIsError_ ? "Ошибка" : "Программа завершена",
-            deviceId));
+    // Текст плашки
+    wxString title;
+    switch (alarmKind_) {
+    case AlarmKind::LinkLoss:     title = "Нет связи";            break;
+    case AlarmKind::FurnaceAlarm: title = "Ошибка";               break;
+    case AlarmKind::Finished:     title = "Программа завершена";  break;
+    default:                      title = "Сообщение";            break;
+    }
+    alarmText_->SetLabel(wxString::Format("%s: Печь %d", title, alarmDeviceId_));
     alarmPanel_->Show();
     Layout();
 
@@ -842,6 +941,11 @@ void MainFrame::startAlarm(bool isError, int deviceId) {
 }
 
 void MainFrame::stopAlarm() {
+    // Если оператор сам снял сигнал о потере связи — не поднимаем его снова,
+    // пока печь не вернётся на связь (иначе при «мигающем» WiFi будет сирена).
+    if (alarmKind_ == AlarmKind::LinkLoss && alarmDeviceId_ > 0)
+        linkAlarmMuted_.insert(alarmDeviceId_);
+
     if (alarmPlaying_) {
         wxSound::Stop();
         alarmPlaying_ = false;
@@ -855,6 +959,8 @@ void MainFrame::stopAlarm() {
     Layout();
     alarmDevices_.Clear();
     alarmIsError_ = false;
+    alarmKind_     = AlarmKind::None;
+    alarmDeviceId_ = 0;
 }
 
 void MainFrame::updateAlarmPanel() {
@@ -892,7 +998,7 @@ void MainFrame::onRoutes(wxCommandEvent&) {
     CurveRepository        curves(app->db());
     ExclusionRepository    exclusions(app->db());
 
-    // Включённые печи — для кнопки «Отправить в печь» внутри карты
+    // Включённые печи — для кнопок «Загрузить карту» (список и карточка карты)
     std::vector<Device> furnaces;
     {
         DeviceRepository dr(app->db());

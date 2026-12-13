@@ -3,6 +3,7 @@
 #include "ui/LoginDialog.h"
 #include "data/SettingsRepository.h"
 #include "data/DeviceRepository.h"
+#include "data/ConnectionRepository.h"
 #include "services/EventLog.h"
 #include "services/TelemetryLog.h"
 #include "utils/Logger.h"
@@ -99,27 +100,35 @@ bool App::OnInit() {
     devices_->setSink(frame);
     Logger::info("Sink установлен");
 
-    // Запуск потоков для включённых печей
+    // Запуск потоков: один поток на канал связи (COM-порт или TCP-шлюз)
     {
-        DeviceRepository deviceRepo(*db_);
-        std::vector<Device> devs;
-        if (deviceRepo.listAll(devs)) {
-            int started = 0;
-            for (const auto& d : devs) {
-                if (d.enable && !d.host.empty()) {
-                    Logger::info(wxString::Format("Запуск потока печи %d (%s @ %s:%d)",
-                        d.id,
-                        wxString::FromUTF8(d.name),
-                        wxString::FromUTF8(d.host),
-                        d.port));
-                    devices_->startDevice(d, cfg.poll_interval_sec);
-                    ++started;
-                }
-            }
-            Logger::info("Запущено потоков: " + std::to_string(started));
-        } else {
-            Logger::error("Не удалось прочитать список устройств: " + deviceRepo.lastError());
+        ConnectionRepository connRepo(*db_);
+        DeviceRepository     deviceRepo(*db_);
+
+        std::vector<Connection> conns;
+        std::vector<Device>     devs;
+
+        if (!connRepo.listAll(conns))
+            Logger::error("Не удалось прочитать интерфейсы: " + connRepo.lastError());
+        if (!deviceRepo.listAll(devs))
+            Logger::error("Не удалось прочитать устройства: " + deviceRepo.lastError());
+
+        devices_->configure(conns, devs, cfg.poll_interval_sec);
+
+        int enabledChannels = 0;
+        for (const auto& c : conns) {
+            if (!c.enable) continue;
+            int own = 0;
+            for (const auto& d : devs)
+                if (d.enable && d.connection_id == c.id) ++own;
+            if (own == 0) continue;
+            ++enabledChannels;
+            Logger::info(wxString::Format(
+                "Канал %d '%s' (%s): печей %d",
+                c.id, wxString::FromUTF8(c.name),
+                c.kind == 1 ? "RTU" : "TCP", own));
         }
+        Logger::info("Запущено потоков-каналов: " + std::to_string(enabledChannels));
     }
 
     Logger::info("Показ MainFrame...");

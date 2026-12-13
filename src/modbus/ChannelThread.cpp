@@ -1,0 +1,599 @@
+#include "modbus/ChannelThread.h"
+#include "services/TelemetryLog.h"
+#include "modbus/ModbusRtuClient.h"
+#include "modbus/ModbusTcpClient.h"
+#include <wx/event.h>
+#include <cmath>
+#include <cstring>
+
+// Определения событий (объявлены в DeviceEvents.h)
+wxDEFINE_EVENT(EVT_DEVICE_STATE,            wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_COMMAND_RESULT,   wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_PROGRAM_FINISHED, wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_ERROR,            wxThreadEvent);
+
+namespace {
+
+// Коды исключительных ситуаций ТРМ251 (регистр 0x0003)
+std::string decodeStatus(uint16_t code) {
+    switch (code) {
+    case 0x0000: return "";
+    case 0xF006: return "данные не готовы";
+    case 0xF007: return "датчик отключён";
+    case 0xF008: return "высокая температура свободных концов ТП";
+    case 0xF009: return "низкая температура свободных концов ТП";
+    case 0xF00A: return "измеренное значение слишком велико";
+    case 0xF00B: return "измеренное значение слишком мало";
+    case 0xF00C: return "короткое замыкание датчика";
+    case 0xF00D: return "обрыв датчика";
+    case 0xF00E: return "нет связи с АЦП";
+    case 0xF00F: return "некорректный калибровочный коэффициент";
+    default:
+        return "неизвестная ошибка 0x" + std::to_string(static_cast<int>(code));
+    }
+}
+
+std::string nowString() {
+    wxDateTime t = wxDateTime::Now();
+    return t.Format("%Y-%m-%d %H:%M:%S").ToStdString();
+}
+
+uint16_t slotBase(int slot) {
+    return (slot == 1) ? 0x0101 : (slot == 2) ? 0x0115 : 0x0129;
+}
+
+} // namespace
+
+// ============================================================
+//  Конструктор / деструктор
+// ============================================================
+ChannelThread::ChannelThread(const Connection& connection,
+                             const std::vector<Device>& devices,
+                             int pollIntervalSec,
+                             wxEvtHandler* sink)
+    : wxThread(wxTHREAD_JOINABLE)
+    , connection_(connection)
+    , pollIntervalSec_(pollIntervalSec > 0 ? pollIntervalSec : 5)
+    , sink_(sink)
+    , stopFlag_(false)
+{
+    for (const auto& d : devices) {
+        auto w = std::make_unique<Worker>();
+        w->device = d;
+        w->state.id      = d.id;
+        w->state.enabled = d.enable;
+        workers_.push_back(std::move(w));
+    }
+}
+
+ChannelThread::~ChannelThread() {
+    requestStop();
+    if (IsAlive()) Wait();
+}
+
+// ============================================================
+//  Публичный API (из UI-потока)
+// ============================================================
+bool ChannelThread::hasDevice(int deviceId) const {
+    for (const auto& w : workers_)
+        if (w->device.id == deviceId) return true;
+    return false;
+}
+
+void ChannelThread::postCommand(int deviceId, const DeviceCommand& cmd) {
+    for (auto& w : workers_) {
+        if (w->device.id != deviceId) continue;
+        std::lock_guard<std::mutex> lock(w->cmdMutex);
+        w->commands.push(cmd);
+        return;
+    }
+}
+
+DeviceState ChannelThread::getState(int deviceId) const {
+    for (const auto& w : workers_) {
+        if (w->device.id != deviceId) continue;
+        std::lock_guard<std::mutex> lock(w->stateMutex);
+        return w->state;
+    }
+    return DeviceState();
+}
+
+int ChannelThread::connectedDevices() const {
+    int n = 0;
+    for (const auto& w : workers_) {
+        std::lock_guard<std::mutex> lock(w->stateMutex);
+        if (w->state.connected) ++n;
+    }
+    return n;
+}
+
+// ============================================================
+//  Внутренние помощники
+// ============================================================
+std::unique_ptr<IModbusClient> ChannelThread::makeClient() const {
+    const int unit = workers_.empty() ? 16 : workers_.front()->device.addr;
+    const int timeout = connection_.timeout_ms > 0 ? connection_.timeout_ms : 1000;
+
+    if (connection_.kind == 1) {
+        ModbusRtuClient::Parity parity = ModbusRtuClient::Parity::None;
+        if (connection_.parity == 1) parity = ModbusRtuClient::Parity::Even;
+        else if (connection_.parity == 2) parity = ModbusRtuClient::Parity::Odd;
+
+        return std::make_unique<ModbusRtuClient>(
+            connection_.com_port,
+            connection_.baud > 0 ? connection_.baud : 9600,
+            unit, timeout, parity);
+    }
+
+    return std::make_unique<ModbusTcpClient>(
+        connection_.host,
+        connection_.port > 0 ? connection_.port : 502,
+        unit, timeout);
+}
+
+bool ChannelThread::ensureConnected() {
+    if (!client_) client_ = makeClient();
+    if (!client_) return false;
+    if (client_->isConnected()) return true;
+    return client_->connect();
+}
+
+void ChannelThread::updateState(Worker& w,
+                                const std::function<void(DeviceState&)>& fn) {
+    std::lock_guard<std::mutex> lock(w.stateMutex);
+    fn(w.state);
+}
+
+void ChannelThread::publishState(const Worker& w) {
+    if (!sink_) return;
+    DeviceState snapshot;
+    {
+        std::lock_guard<std::mutex> lock(w.stateMutex);
+        snapshot = w.state;
+    }
+    auto* evt = new wxThreadEvent(EVT_DEVICE_STATE);
+    evt->SetPayload(snapshot);
+    wxQueueEvent(sink_, evt);
+}
+
+void ChannelThread::publishResult(int deviceId, CommandType type, bool ok,
+                                  const std::string& msg) {
+    if (!sink_) return;
+    CommandResult res;
+    res.deviceId = deviceId;
+    res.type     = type;
+    res.success  = ok;
+    res.message  = msg;
+    auto* evt = new wxThreadEvent(EVT_DEVICE_COMMAND_RESULT);
+    evt->SetPayload(res);
+    wxQueueEvent(sink_, evt);
+}
+
+void ChannelThread::publishError(int deviceId, const wxString& text) {
+    if (!sink_) return;
+    auto* evt = new wxThreadEvent(EVT_DEVICE_ERROR);
+    evt->SetInt(deviceId);
+    evt->SetString(text);
+    wxQueueEvent(sink_, evt);
+}
+
+void ChannelThread::markAllDisconnected(const std::string& error) {
+    for (auto& w : workers_) {
+        updateState(*w, [&error](DeviceState& s) {
+            s.connected = false;
+            s.error = error;
+        });
+        publishState(*w);
+    }
+}
+
+void ChannelThread::waitInterval() {
+    const int totalMs = pollIntervalSec_ * 1000;
+    const int stepMs  = 100;
+    for (int waited = 0; waited < totalMs; waited += stepMs) {
+        if (stopFlag_ || TestDestroy()) return;
+
+        // Прервать ожидание, если у любого прибора появилась команда
+        for (auto& w : workers_) {
+            std::lock_guard<std::mutex> lock(w->cmdMutex);
+            if (!w->commands.empty()) return;
+        }
+        wxMilliSleep(stepMs);
+    }
+}
+
+// ============================================================
+//  Опрос одного прибора
+// ============================================================
+bool ChannelThread::readSlot(int slot, std::vector<Step>& out) {
+    out.clear();
+    std::vector<uint16_t> regs;
+    if (!client_->readHoldingRegisters(slotBase(slot), 20, regs) || regs.size() < 20)
+        return false;
+
+    // Возвращаем все 5 шагов: неиспользуемые — с temp = 0. Так плитка может
+    // показать «5 клеток», сразу видно, сколько шагов реально задано.
+    for (int i = 0; i < 5; ++i) {
+        const int idx = i * 4;
+        Step s;
+        s.number   = i + 1;
+        s.temp     = regs[idx];
+        s.rate_min = regs[idx + 2];
+        s.hold_min = regs[idx + 3];
+        out.push_back(s);
+    }
+    return true;
+}
+
+void ChannelThread::pollWorker(Worker& w) {
+    client_->setUnitId(w.device.addr);
+
+    std::vector<uint16_t> regs;
+    if (!client_->readHoldingRegisters(0x0003, 15, regs) || regs.size() < 15) {
+        const std::string err = client_->lastError();
+
+        bool wasConnected = false;
+        {
+            std::lock_guard<std::mutex> lock(w.stateMutex);
+            wasConnected = w.state.connected;
+        }
+
+        client_->disconnect();
+        updateState(w, [&err](DeviceState& s) {
+            s.connected = false;
+            s.error = "ошибка опроса: " + err;
+        });
+        publishState(w);
+
+        if (wasConnected) publishError(w.device.id, "Потеря связи с печью");
+        return;
+    }
+
+    const uint16_t status   = regs[0];
+    const uint16_t floatHi  = regs[1];
+    const uint16_t floatLo  = regs[2];
+    const uint16_t output   = regs[9];
+    const uint16_t setpoint = regs[10];
+    const uint16_t program  = regs[12];
+    const uint16_t step     = regs[13];
+    const uint16_t mode     = regs[14];
+
+    const uint32_t bits = (static_cast<uint32_t>(floatHi) << 16)
+                        |  static_cast<uint32_t>(floatLo);
+    float temp = 0.0f;
+    std::memcpy(&temp, &bits, sizeof(temp));
+
+    // ---- Что загружено в прибор ----
+    // В «Стоп» и «Программа завершена» читаем все три программы (оператор
+    // должен видеть, что готово к запуску), в «Работе» — только активную,
+    // чтобы не грузить линию.
+    const bool idle = (mode == 0 || mode == 3);
+    std::vector<Step> slots[3];
+    bool slotsRead[3] = { false, false, false };
+    std::string slotErr;
+
+    if (idle) {
+        for (int k = 0; k < 3; ++k)
+            slotsRead[k] = readSlot(k + 1, slots[k]);
+    } else if (program >= 1 && program <= 3) {
+        slotsRead[program - 1] = readSlot(program, slots[program - 1]);
+    }
+    for (int k = 0; k < 3; ++k) {
+        if (!slotsRead[k] && (idle || static_cast<int>(program) == k + 1)) {
+            slotErr = "шаги программы " + std::to_string(k + 1) +
+                      " не прочитаны: " + client_->lastError();
+            break;
+        }
+    }
+
+    std::string errText = decodeStatus(status);
+    if (!slotErr.empty()) {
+        if (!errText.empty()) errText += "; ";
+        errText += slotErr;
+    }
+
+    const std::string nowStr = nowString();
+    // Завершение программы — это только переход в режим 3 («программа
+    // технолога завершена»), который прибор выставляет сам.
+    // Переход «Работа -> Стоп» (0) — это остановка: кнопкой на панели прибора
+    // или нашей командой Stop. Тревогу по нему не поднимаем, иначе оператор
+    // получает ложное «программа завершена» каждый раз, когда жмёт Стоп.
+    const bool justFinished = (w.prevMode == 1 && mode == 3);
+    const bool justAlarmed  = (w.prevMode != 2 && mode == 2);
+    w.prevMode = mode;
+
+    updateState(w, [&](DeviceState& s) {
+        s.connected   = true;
+        s.temperature = temp;
+        s.setpoint    = static_cast<double>(setpoint);
+        s.output      = output;
+        s.program     = program;
+        s.step        = step;
+        s.mode        = mode;
+        s.error       = errText;
+        s.lastUpdate  = nowStr;
+
+        for (int k = 0; k < 3; ++k)
+            if (slotsRead[k]) s.slotSteps[k] = slots[k];
+
+        if (program >= 1 && program <= 3)
+            s.activeSteps = s.slotSteps[program - 1];
+        else
+            s.activeSteps.clear();
+    });
+    publishState(w);
+
+    TelemetryLog::write(getState(w.device.id));
+
+    if (w.firstPoll) {
+        w.firstPoll = false;
+        std::lock_guard<std::mutex> lock(w.stateMutex);
+        w.prevMode = w.state.mode;
+    }
+
+    if (justFinished) {
+        if (sink_) {
+            auto* evt = new wxThreadEvent(EVT_DEVICE_PROGRAM_FINISHED);
+            evt->SetInt(w.device.id);
+            wxQueueEvent(sink_, evt);
+        }
+    }
+    if (justAlarmed) publishError(w.device.id, "Авария печи");
+}
+
+// ============================================================
+//  Одна команда прибора
+// ============================================================
+bool ChannelThread::processCommands(Worker& w) {
+    DeviceCommand cmd;
+    {
+        std::lock_guard<std::mutex> lock(w.cmdMutex);
+        if (w.commands.empty()) return false;
+        cmd = w.commands.front();
+        w.commands.pop();
+    }
+
+    client_->setUnitId(w.device.addr);
+
+    bool ok = false;
+    std::string msg;
+
+    if (!ensureConnected()) {
+        publishResult(w.device.id, cmd.type, false,
+                      "нет связи: " + client_->lastError());
+        return true;
+    }
+
+    switch (cmd.type) {
+
+    // -------- Записать программу в слот --------
+    case CommandType::LoadProgram: {
+        do {
+            // 1. Прибор должен быть в «Стоп» или в «Завершено»
+            std::vector<uint16_t> m;
+            if (!client_->readHoldingRegisters(0x0011, 1, m)) {
+                msg = "не удалось прочитать режим: " + client_->lastError();
+                break;
+            }
+            if (m[0] == 3) {
+                // Программа завершена: снимаем состояние, иначе прибор не даст
+                // записать новую программу.
+                if (!client_->writeSingleCoil(0x0050, false)) {
+                    msg = "не удалось сбросить завершённую программу: " +
+                          client_->lastError();
+                    break;
+                }
+                wxMilliSleep(300);
+            } else if (m[0] != 0) {
+                msg = "прибор не в режиме Стоп, загрузка невозможна";
+                break;
+            }
+
+            // 2. Проверка номера программы
+            if (cmd.slot < 1 || cmd.slot > 3) {
+                msg = "неверный номер программы (должен быть 1..3)";
+                break;
+            }
+
+            // 3. Валидация шагов
+            bool bad = false;
+            for (const auto& s : cmd.steps) {
+                if (s.temp < 0 || s.temp > 1260) {
+                    msg = "температура вне диапазона (0..1260)"; bad = true; break;
+                }
+                if (s.rate_min < 0 || s.rate_min > 1092) {
+                    msg = "время роста вне диапазона (0..1092)"; bad = true; break;
+                }
+                if (s.hold_min < 0 || s.hold_min > 1092) {
+                    msg = "время выдержки вне диапазона (0..1092)"; bad = true; break;
+                }
+            }
+            if (bad) break;
+
+            // 4. 20 регистров: 5 шагов × (уставка, dot, время роста, выдержка)
+            std::vector<uint16_t> stepRegs;
+            stepRegs.reserve(20);
+            for (int i = 0; i < 5; ++i) {
+                uint16_t t = 0, r = 0, h = 0;
+                if (i < static_cast<int>(cmd.steps.size())) {
+                    t = static_cast<uint16_t>(cmd.steps[i].temp);
+                    r = static_cast<uint16_t>(cmd.steps[i].rate_min);
+                    h = static_cast<uint16_t>(cmd.steps[i].hold_min);
+                }
+                stepRegs.push_back(t);
+                stepRegs.push_back(0);   // dot = 0 (целые градусы)
+                stepRegs.push_back(r);
+                stepRegs.push_back(h);
+            }
+
+            // 5. Масштаб времени
+            if (!client_->writeHoldingRegisters(0x0100,
+                    { static_cast<uint16_t>(cmd.t_scl) })) {
+                msg = "ошибка записи t.SCL: " + client_->lastError();
+                break;
+            }
+
+            // 6. Шаги в нужный слот
+            if (!client_->writeHoldingRegisters(slotBase(cmd.slot), stepRegs)) {
+                msg = "ошибка записи шагов: " + client_->lastError();
+                break;
+            }
+
+            // 7. Выбрать программу
+            if (!client_->writeHoldingRegisters(0x000F,
+                    { static_cast<uint16_t>(cmd.slot) })) {
+                msg = "ошибка записи номера программы: " + client_->lastError();
+                break;
+            }
+
+            updateState(w, [&](DeviceState& s) {
+                s.program = cmd.slot;
+
+                // Храним все 5 шагов: пустые — с temp = 0 (как в приборе)
+                std::vector<Step> five(5);
+                for (int i = 0; i < 5; ++i) {
+                    five[i].number = i + 1;
+                    if (i < static_cast<int>(cmd.steps.size())) {
+                        five[i] = cmd.steps[i];
+                        five[i].number = i + 1;
+                    }
+                }
+                s.slotSteps[cmd.slot - 1] = five;
+                s.activeSteps = cmd.steps;
+            });
+            ok  = true;
+            msg = "программа загружена в слот " + std::to_string(cmd.slot);
+        } while (false);
+        break;
+    }
+
+    // -------- Старт выбранной программы --------
+    case CommandType::Start: {
+        do {
+            if (cmd.slot < 1 || cmd.slot > 3) {
+                msg = "не указан номер программы для запуска";
+                break;
+            }
+
+            std::vector<uint16_t> m;
+            if (!client_->readHoldingRegisters(0x0011, 1, m)) {
+                msg = "не удалось прочитать режим: " + client_->lastError();
+                break;
+            }
+
+            // 0 — Стоп, 3 — «программа технолога завершена»: из него тоже
+            // можно запускать, но сначала нужно снять прибор со «Стоп»-состояния
+            // завершения. Остальные режимы (работа, настройка, авария) не трогаем.
+            if (m[0] == 3) {
+                if (!client_->writeSingleCoil(0x0050, false)) {
+                    msg = "не удалось сбросить завершённую программу: " +
+                          client_->lastError();
+                    break;
+                }
+                wxMilliSleep(300);
+            } else if (m[0] != 0) {
+                msg = "прибор не в режиме Стоп, запуск невозможен";
+                break;
+            }
+
+            // Выбрать программу и запустить её
+            if (!client_->writeHoldingRegisters(0x000F,
+                    { static_cast<uint16_t>(cmd.slot) })) {
+                msg = "ошибка выбора программы: " + client_->lastError();
+                break;
+            }
+            if (!client_->writeSingleCoil(0x0050, true)) {
+                msg = "ошибка запуска: " + client_->lastError();
+                break;
+            }
+
+            updateState(w, [&](DeviceState& s) {
+                s.program = cmd.slot;
+                s.mode    = 1;
+            });
+            ok  = true;
+            msg = "программа " + std::to_string(cmd.slot) + " запущена";
+        } while (false);
+        break;
+    }
+
+    // -------- Стоп --------
+    case CommandType::Stop: {
+        if (!client_->writeSingleCoil(0x0050, false)) {
+            msg = "ошибка останова: " + client_->lastError();
+            break;
+        }
+        updateState(w, [](DeviceState& s) { s.mode = 0; });
+        ok  = true;
+        msg = "программа остановлена";
+        break;
+    }
+
+    // -------- Прочитать программы из прибора --------
+    case CommandType::ReadConfig: {
+        bool any = false;
+        for (int k = 0; k < 3; ++k) {
+            client_->setUnitId(w.device.addr);
+            std::vector<Step> steps;
+            if (!readSlot(k + 1, steps)) continue;
+            any = true;
+            updateState(w, [&](DeviceState& s) { s.slotSteps[k] = steps; });
+        }
+        if (!any) {
+            msg = "не удалось прочитать программы: " + client_->lastError();
+            break;
+        }
+        ok  = true;
+        msg = "программы прочитаны из прибора";
+        break;
+    }
+
+    } // switch
+
+    publishResult(w.device.id, cmd.type, ok, msg);
+    publishState(w);
+    return true;
+}
+
+// ============================================================
+//  Главный цикл канала
+// ============================================================
+wxThread::ExitCode ChannelThread::Entry() {
+    client_ = makeClient();
+
+    while (!stopFlag_ && !TestDestroy()) {
+        // 1. Команды всех приборов канала
+        for (auto& w : workers_) {
+            if (stopFlag_ || TestDestroy()) break;
+            while (true) {
+                bool hasCommand = false;
+                {
+                    // Только проверить очередь: processCommands сам её заберёт
+                    // и заблокирует мьютекс на время работы с прибором.
+                    std::lock_guard<std::mutex> lock(w->cmdMutex);
+                    hasCommand = !w->commands.empty();
+                }
+                if (!hasCommand) break;
+                if (!processCommands(*w)) break;
+            }
+        }
+
+        // 2. Связь
+        if (!ensureConnected()) {
+            markAllDisconnected("нет связи: " + client_->lastError());
+            waitInterval();
+            continue;
+        }
+
+        // 3. Опрос приборов по кругу
+        for (auto& w : workers_) {
+            if (stopFlag_ || TestDestroy()) break;
+            pollWorker(*w);
+        }
+
+        waitInterval();
+    }
+
+    if (client_) client_->disconnect();
+    return static_cast<ExitCode>(0);
+}

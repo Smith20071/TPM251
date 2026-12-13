@@ -2,6 +2,8 @@
 #include <wx/wx.h>
 #include <wx/taskbar.h>
 #include <wx/sound.h>
+#include <map>
+#include <set>
 #include "data/Models.h"
 #include "modbus/DeviceState.h"
 
@@ -21,12 +23,16 @@ private:
         ID_Modes,
         ID_Cooling,
         ID_Defaults,
+        ID_DefaultRoutes,
+        ID_Curves,
+        ID_Exclusions,
         ID_Parts,
         ID_Routes,      // новый
         ID_Log,
         ID_Users,
         ID_Settings,
         ID_Devices,
+        ID_Connections,
         ID_ImportDefaults,
         ID_HelpContents,        // <-- должен быть здесь
         ID_TrayOpen,      // новый
@@ -53,16 +59,20 @@ private:
     void onModes(wxCommandEvent& event);
     void onCooling(wxCommandEvent& event);
     void onDefaults(wxCommandEvent& event);
+    void onDefaultRoutes(wxCommandEvent& event);
+    void onCurves(wxCommandEvent& event);
+    void onExclusions(wxCommandEvent& event);
     void onParts(wxCommandEvent& event);
     void onUsers(wxCommandEvent& event);
     void onSettings(wxCommandEvent& event);
     void onDevices(wxCommandEvent& event);
+    void onConnections(wxCommandEvent& event);
+    void restartDevices();
     void onDeviceProgramFinished(wxThreadEvent& event);
     void onLog(wxCommandEvent& event);
     void onImportDefaults(wxCommandEvent& event);   // новый обработчик
 
     void onTileTelemetry(wxCommandEvent& event);
-    void onTileLoad(wxCommandEvent& event);
     void onTileStart(wxCommandEvent& event);
     void onTileStop(wxCommandEvent& event);
 
@@ -76,7 +86,13 @@ private:
 
     void onDeviceError(wxThreadEvent& event);
     void onStopAlarm(wxCommandEvent& event);
-    void startAlarm(bool isError, int deviceId);
+    void onLinkTick(wxTimerEvent& event);
+
+    // Из-за чего сигналим. Нужно, чтобы снимать сигнал, когда причина ушла:
+    // связь вернулась или прибор вышел из аварии.
+    enum class AlarmKind { None, Finished, FurnaceAlarm, LinkLoss };
+
+    void startAlarm(AlarmKind kind, int deviceId);
     void stopAlarm();
     void updateAlarmPanel();
 
@@ -91,7 +107,17 @@ private:
     wxStaticText* alarmText_       = nullptr;
     wxButton*     btnStopAlarm_    = nullptr;
     wxTimer*      alarmTimer_      = nullptr;
+    wxTimer*      linkTimer_       = nullptr;   // проверка «давно нет связи»
     wxString      alarmDevices_;     // список печей для текста
     bool          alarmPlaying_    = false;
     bool          alarmIsError_    = false;
+    AlarmKind     alarmKind_       = AlarmKind::None;
+    int           alarmDeviceId_   = 0;
+
+    // Когда какая печь пропала (для задержки перед сигналом о потере связи)
+    std::map<int, wxDateTime> offlineSince_;
+    // Оператор снял сигнал по связи — не поднимать его снова до восстановления
+    std::set<int> linkAlarmMuted_;
+    // Кого вообще опрашиваем (включённые печи) — чтобы не сигналить по выключенным
+    std::vector<int> enabledDeviceIds_;
 };

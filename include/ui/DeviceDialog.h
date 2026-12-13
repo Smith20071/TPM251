@@ -4,10 +4,13 @@
 #include <vector>
 #include "data/Models.h"
 #include "data/DeviceRepository.h"
+#include "data/ConnectionRepository.h"
 
 class DeviceDialog : public wxDialog {
 public:
-    DeviceDialog(wxWindow* parent, DeviceRepository& repo);
+    DeviceDialog(wxWindow* parent,
+                 DeviceRepository&     repo,
+                 ConnectionRepository& connections);
 
 private:
     void createControls();
@@ -23,8 +26,14 @@ private:
     void onColumnClick(wxListEvent&);
     void onItemActivated(wxListEvent&);
 
-    DeviceRepository& repo_;
-    std::vector<Device> items_;
+    wxString connectionName(int connectionId) const;
+    wxString connectionState(int connectionId) const;
+
+    DeviceRepository&     repo_;
+    ConnectionRepository& connectionsRepo_;
+
+    std::vector<Device>     items_;
+    std::vector<Connection> connections_;
 
     wxListCtrl* list_;
     wxButton*   btnEdit_;

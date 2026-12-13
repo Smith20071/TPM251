@@ -9,11 +9,13 @@
 
 class DefaultDialog : public wxDialog {
 public:
+    // canEdit = false — только просмотр (оператор): кнопки правки отключены
     DefaultDialog(wxWindow* parent,
                   DefaultRepository&  repo,
                   MaterialRepository& materials,
                   ModeRepository&     modes,
-                  CoolingRepository&  cooling);
+                  CoolingRepository&  cooling,
+                  bool canEdit = true);
 
 private:
     void createControls();
@@ -33,6 +35,7 @@ private:
     MaterialRepository& materials_;
     ModeRepository&     modes_;
     CoolingRepository&  cooling_;
+    bool                canEdit_ = true;
 
     std::vector<Default> items_;
 

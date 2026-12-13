@@ -304,7 +304,8 @@ DefaultDialog::DefaultDialog(wxWindow* parent,
                              DefaultRepository&  repo,
                              MaterialRepository& materials,
                              ModeRepository&     modes,
-                             CoolingRepository&  cooling)
+                             CoolingRepository&  cooling,
+                             bool canEdit)
     : wxDialog(parent, wxID_ANY, "Справочник шаблонов (режимы по умолчанию)",
                wxDefaultPosition, wxSize(1000, 600),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
@@ -312,6 +313,7 @@ DefaultDialog::DefaultDialog(wxWindow* parent,
     , materials_(materials)
     , modes_(modes)
     , cooling_(cooling)
+    , canEdit_(canEdit)
 {
     createControls();
     reloadList();
@@ -357,6 +359,16 @@ void DefaultDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &DefaultDialog::onItemActivated,    this, list_->GetId());
 
     updateButtons();
+
+    // Оператору справочник доступен только для просмотра
+    if (!canEdit_) {
+        const wxString tip = "Только администратор может менять справочники.";
+        btnAdd_->SetToolTip(tip);
+        btnEdit_->SetToolTip(tip);
+        btnHide_->SetToolTip(tip);
+        btnRestore_->SetToolTip(tip);
+        list_->SetToolTip("Шаблоны доступны только для просмотра.");
+    }
 }
 
 void DefaultDialog::reloadList() {
@@ -381,9 +393,10 @@ void DefaultDialog::reloadList() {
 
 void DefaultDialog::updateButtons() {
     Default* d = selectedDefault();
-    btnEdit_->Enable(d != nullptr);
-    btnHide_->Enable(d != nullptr && !d->hidden);
-    btnRestore_->Enable(d != nullptr && d->hidden);
+    btnAdd_->Enable(canEdit_);
+    btnEdit_->Enable(canEdit_ && d != nullptr);
+    btnHide_->Enable(canEdit_ && d != nullptr && !d->hidden);
+    btnRestore_->Enable(canEdit_ && d != nullptr && d->hidden);
 }
 
 Default* DefaultDialog::selectedDefault() {
@@ -393,6 +406,7 @@ Default* DefaultDialog::selectedDefault() {
 }
 
 void DefaultDialog::onAdd(wxCommandEvent&) {
+    if (!canEdit_) return;
     Default d;
     EditDefaultDialog dlg(this, d, true, materials_, modes_, cooling_);
     if (dlg.ShowModal() != wxID_OK) return;
@@ -409,7 +423,7 @@ void DefaultDialog::onAdd(wxCommandEvent&) {
 
 void DefaultDialog::onEdit(wxCommandEvent&) {
     Default* d = selectedDefault();
-    if (!d) return;
+    if (!canEdit_ || !d) return;
     Default copy = *d;
     EditDefaultDialog dlg(this, copy, false, materials_, modes_, cooling_);
     if (dlg.ShowModal() != wxID_OK) return;
@@ -431,7 +445,7 @@ void DefaultDialog::onEdit(wxCommandEvent&) {
 
 void DefaultDialog::onHide(wxCommandEvent&) {
     Default* d = selectedDefault();
-    if (!d) return;
+    if (!canEdit_ || !d) return;
     if (!repo_.hide(d->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -444,7 +458,7 @@ void DefaultDialog::onHide(wxCommandEvent&) {
 
 void DefaultDialog::onRestore(wxCommandEvent&) {
     Default* d = selectedDefault();
-    if (!d) return;
+    if (!canEdit_ || !d) return;
     Default copy = *d;
     copy.hidden = false;
     if (!repo_.update(copy)) {
@@ -466,6 +480,7 @@ void DefaultDialog::onSelectionChanged(wxListEvent&) {
 }
 
 void DefaultDialog::onItemActivated(wxListEvent&) {
+    if (!canEdit_) return;
     wxCommandEvent dummy;
     onEdit(dummy);
 }

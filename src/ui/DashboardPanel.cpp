@@ -22,7 +22,6 @@ DashboardPanel::DashboardPanel(wxWindow* parent)
 
     // Пробрасываем события плиток наверх в MainFrame
     Bind(EVT_TILE_TELEMETRY_CLICKED, &DashboardPanel::forwardTileEvent, this);
-    Bind(EVT_TILE_LOAD_CLICKED,      &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_START_CLICKED,     &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_STOP_CLICKED,      &DashboardPanel::forwardTileEvent, this);
 
@@ -120,6 +119,9 @@ void DashboardPanel::forwardTileEvent(wxCommandEvent& event) {
     wxEventType type = event.GetEventType();
     wxCommandEvent out(type);
     out.SetInt(event.GetInt());
+    // Номер программы («Старт 1/2/3») едет в extraLong — его тоже переносим,
+    // иначе MainFrame не знает, какую программу запускать
+    out.SetExtraLong(event.GetExtraLong());
     out.SetEventObject(event.GetEventObject());
     wxPostEvent(GetParent(), out);
 }

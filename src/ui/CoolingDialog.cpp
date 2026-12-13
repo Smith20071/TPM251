@@ -74,11 +74,12 @@ private:
 // ============================================================
 //  CoolingDialog
 // ============================================================
-CoolingDialog::CoolingDialog(wxWindow* parent, CoolingRepository& repo)
+CoolingDialog::CoolingDialog(wxWindow* parent, CoolingRepository& repo, bool canEdit)
     : wxDialog(parent, wxID_ANY, "Справочник сред охлаждения",
                wxDefaultPosition, wxSize(700, 500),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
+    , canEdit_(canEdit)
 {
     createControls();
     reloadList();
@@ -124,6 +125,16 @@ void CoolingDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_ACTIVATED, &CoolingDialog::onItemActivated, this, list_->GetId());
 
     updateButtons();
+
+    // Оператору справочник доступен только для просмотра
+    if (!canEdit_) {
+        const wxString tip = "Только администратор может менять справочники.";
+        btnAdd_->SetToolTip(tip);
+        btnEdit_->SetToolTip(tip);
+        btnHide_->SetToolTip(tip);
+        btnRestore_->SetToolTip(tip);
+        list_->SetToolTip("Справочник доступен только для просмотра.");
+    }
 }
 
 void CoolingDialog::applySort() {
@@ -191,9 +202,10 @@ void CoolingDialog::reloadList() {
 
 void CoolingDialog::updateButtons() {
     Cooling* c = selectedCooling();
-    btnEdit_->Enable(c != nullptr);
-    btnHide_->Enable(c != nullptr && !c->hidden);
-    btnRestore_->Enable(c != nullptr && c->hidden);
+    btnAdd_->Enable(canEdit_);
+    btnEdit_->Enable(canEdit_ && c != nullptr);
+    btnHide_->Enable(canEdit_ && c != nullptr && !c->hidden);
+    btnRestore_->Enable(canEdit_ && c != nullptr && c->hidden);
 }
 
 Cooling* CoolingDialog::selectedCooling() {
@@ -203,6 +215,7 @@ Cooling* CoolingDialog::selectedCooling() {
 }
 
 void CoolingDialog::onAdd(wxCommandEvent&) {
+    if (!canEdit_) return;
     Cooling c;
     c.sort_order = 0;
     EditCoolingDialog dlg(this, c, true);
@@ -219,7 +232,7 @@ void CoolingDialog::onAdd(wxCommandEvent&) {
 
 void CoolingDialog::onEdit(wxCommandEvent&) {
     Cooling* c = selectedCooling();
-    if (!c) return;
+    if (!canEdit_ || !c) return;
     Cooling copy = *c;
     EditCoolingDialog dlg(this, copy, false);
     if (dlg.ShowModal() != wxID_OK) return;
@@ -242,7 +255,7 @@ void CoolingDialog::onEdit(wxCommandEvent&) {
 
 void CoolingDialog::onHide(wxCommandEvent&) {
     Cooling* c = selectedCooling();
-    if (!c) return;
+    if (!canEdit_ || !c) return;
     if (!repo_.hide(c->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -255,7 +268,7 @@ void CoolingDialog::onHide(wxCommandEvent&) {
 
 void CoolingDialog::onRestore(wxCommandEvent&) {
     Cooling* c = selectedCooling();
-    if (!c) return;
+    if (!canEdit_ || !c) return;
     Cooling copy = *c;
     copy.hidden = false;
     if (!repo_.update(copy)) {
@@ -290,6 +303,7 @@ void CoolingDialog::onColumnClick(wxListEvent& event) {
 }
 
 void CoolingDialog::onItemActivated(wxListEvent&) {
+    if (!canEdit_) return;
     wxCommandEvent dummy;
     onEdit(dummy);
 }

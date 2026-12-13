@@ -99,11 +99,12 @@ private:
 // ============================================================
 //  ModeDialog
 // ============================================================
-ModeDialog::ModeDialog(wxWindow* parent, ModeRepository& repo)
+ModeDialog::ModeDialog(wxWindow* parent, ModeRepository& repo, bool canEdit)
     : wxDialog(parent, wxID_ANY, "Справочник режимов",
                wxDefaultPosition, wxSize(700, 500),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
+    , canEdit_(canEdit)
 {
     createControls();
     reloadList();
@@ -150,6 +151,16 @@ void ModeDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_ACTIVATED, &ModeDialog::onItemActivated, this, list_->GetId());
 
     updateButtons();
+
+    // Оператору справочник доступен только для просмотра
+    if (!canEdit_) {
+        const wxString tip = "Только администратор может менять справочники.";
+        btnAdd_->SetToolTip(tip);
+        btnEdit_->SetToolTip(tip);
+        btnHide_->SetToolTip(tip);
+        btnRestore_->SetToolTip(tip);
+        list_->SetToolTip("Справочник доступен только для просмотра.");
+    }
 }
 
 void ModeDialog::applySort() {
@@ -221,9 +232,10 @@ void ModeDialog::reloadList() {
 
 void ModeDialog::updateButtons() {
     Mode* m = selectedMode();
-    btnEdit_->Enable(m != nullptr);
-    btnHide_->Enable(m != nullptr && !m->hidden);
-    btnRestore_->Enable(m != nullptr && m->hidden);
+    btnAdd_->Enable(canEdit_);
+    btnEdit_->Enable(canEdit_ && m != nullptr);
+    btnHide_->Enable(canEdit_ && m != nullptr && !m->hidden);
+    btnRestore_->Enable(canEdit_ && m != nullptr && m->hidden);
 }
 
 Mode* ModeDialog::selectedMode() {
@@ -233,6 +245,7 @@ Mode* ModeDialog::selectedMode() {
 }
 
 void ModeDialog::onAdd(wxCommandEvent&) {
+    if (!canEdit_) return;
     Mode m;
     m.sort_order = 0;
     EditModeDialog dlg(this, m, true);
@@ -249,7 +262,7 @@ void ModeDialog::onAdd(wxCommandEvent&) {
 
 void ModeDialog::onEdit(wxCommandEvent&) {
     Mode* m = selectedMode();
-    if (!m) return;
+    if (!canEdit_ || !m) return;
     Mode copy = *m;
     EditModeDialog dlg(this, copy, false);
     if (dlg.ShowModal() != wxID_OK) return;
@@ -269,7 +282,7 @@ void ModeDialog::onEdit(wxCommandEvent&) {
 
 void ModeDialog::onHide(wxCommandEvent&) {
     Mode* m = selectedMode();
-    if (!m) return;
+    if (!canEdit_ || !m) return;
     if (!repo_.hide(m->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -282,7 +295,7 @@ void ModeDialog::onHide(wxCommandEvent&) {
 
 void ModeDialog::onRestore(wxCommandEvent&) {
     Mode* m = selectedMode();
-    if (!m) return;
+    if (!canEdit_ || !m) return;
     Mode copy = *m;
     copy.hidden = false;
     if (!repo_.update(copy)) {
@@ -317,6 +330,7 @@ void ModeDialog::onColumnClick(wxListEvent& event) {
 }
 
 void ModeDialog::onItemActivated(wxListEvent&) {
+    if (!canEdit_) return;
     wxCommandEvent dummy;
     onEdit(dummy);
 }

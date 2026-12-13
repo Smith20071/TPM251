@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include "modbus/IModbusClient.h"
 
 // ============================================================
 //  Минимальный Modbus TCP клиент (Winsock, без внешних зависимостей).
@@ -12,7 +13,7 @@
 //    0x10 — Write Multiple Holding Registers
 //  Ошибки — через коды возврата + lastError().
 // ============================================================
-class ModbusTcpClient {
+class ModbusTcpClient : public IModbusClient {
 public:
     enum class WordOrder {
         BigEndian,     // ТРМ251: high word в младшем адресе (по умолчанию)
@@ -29,30 +30,33 @@ public:
     ModbusTcpClient& operator=(const ModbusTcpClient&) = delete;
 
     // Соединение
-    bool connect();
-    void disconnect();
-    bool isConnected() const { return sock_ != static_cast<uintptr_t>(-1); }
+    bool connect() override;
+    void disconnect() override;
+    bool isConnected() const override { return sock_ != static_cast<uintptr_t>(-1); }
+
+    // Unit id в MBAP: на одном шлюзе может быть несколько приборов
+    void setUnitId(int id) override { unitId_ = id; }
 
     // Функция 0x03
     bool readHoldingRegisters(uint16_t startAddr, uint16_t count,
-                              std::vector<uint16_t>& out);
+                              std::vector<uint16_t>& out) override;
 
     // Функция 0x10
     bool writeHoldingRegisters(uint16_t startAddr,
-                               const std::vector<uint16_t>& values);
+                               const std::vector<uint16_t>& values) override;
 
     // Функция 0x05
-    bool writeSingleCoil(uint16_t addr, bool value);
+    bool writeSingleCoil(uint16_t addr, bool value) override;
 
     // Функция 0x01
     bool readCoils(uint16_t startAddr, uint16_t count,
-                   std::vector<bool>& out);
+                   std::vector<bool>& out) override;
 
     // Удобная обёртка: читает 2 регистра, склеивает в float32
     // с учётом wordOrder, заданного в конструкторе
-    bool readFloat32(uint16_t addr, float& out);
+    bool readFloat32(uint16_t addr, float& out) override;
 
-    const std::string& lastError() const { return lastError_; }
+    const std::string& lastError() const override { return lastError_; }
 
 private:
     // Внутренняя транзакция: отправить PDU (без MBAP), получить ответ PDU

@@ -25,6 +25,21 @@ struct DeviceState {
     // Пустой вектор = программа не выбрана или не прочитана.
     std::vector<Step> activeSteps;
 
+    // Что загружено в прибор: шаги каждой из трёх программ.
+    // Читается из прибора, а не из нашей памяти, поэтому верно и тогда,
+    // когда программы заливали прямо с ТРМ251.
+    // Вектор может содержать все 5 шагов, у неиспользуемых temp == 0.
+    std::vector<Step> slotSteps[3];
+
+    // Есть ли шаги в слоте (1..3) — для кнопок «Старт N».
+    // Пустые шаги приходят с уставкой 0.
+    bool slotLoaded(int slot) const {
+        if (slot < 1 || slot > 3) return false;
+        for (const auto& s : slotSteps[slot - 1])
+            if (s.temp > 0) return true;
+        return false;
+    }
+
     // Проверка «идёт ли процесс» (режим 1 = Работа)
     bool isRunning() const { return mode == 1; }
 };

@@ -183,6 +183,25 @@ CREATE TABLE routes (
 
 CREATE INDEX idx_routes_material ON routes(material_id);
 
+-- Каналы связи: один COM-порт (RTU) или один TCP-шлюз.
+-- На одном канале может быть несколько приборов (devices.addr).
+CREATE TABLE connections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL DEFAULT '',
+    kind        INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1)),
+    host        TEXT    NOT NULL DEFAULT '',
+    port        INTEGER NOT NULL DEFAULT 502,
+    com_port    TEXT    NOT NULL DEFAULT 'COM1',
+    baud        INTEGER NOT NULL DEFAULT 9600,
+    data_bits   INTEGER NOT NULL DEFAULT 8,
+    parity      INTEGER NOT NULL DEFAULT 0,
+    stop_bits   INTEGER NOT NULL DEFAULT 1,
+    timeout_ms  INTEGER NOT NULL DEFAULT 1000,
+    enable      INTEGER NOT NULL DEFAULT 1 CHECK(enable IN (0,1)),
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    notes       TEXT
+);
+
 -- Devices
 CREATE TABLE devices (
     id           INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 8),
@@ -190,6 +209,7 @@ CREATE TABLE devices (
     host         TEXT    NOT NULL DEFAULT '',
     port         INTEGER NOT NULL DEFAULT 502,
     addr         INTEGER NOT NULL DEFAULT 16,
+    connection_id INTEGER REFERENCES connections(id),
     enable       INTEGER NOT NULL DEFAULT 0 CHECK(enable IN (0,1)),
     sort_order   INTEGER NOT NULL DEFAULT 0,
     notes        TEXT,
@@ -382,6 +402,66 @@ bool rebuildExclusionsIfNeeded(sqlite3* db) {
     if (err) sqlite3_free(err);
     return rc == SQLITE_OK;
 }
+
+// Каналы связи (RTU/TCP): в базах прежних версий их нет, а у печей были
+// свои host/port. Создаём таблицу, добавляем devices.connection_id и один раз
+// переносим найденные TCP-адреса в каналы, чтобы рабочая база не поехала.
+bool ensureConnections(sqlite3* db) {
+    const bool hadTable  = tableExists(db, "connections");
+    const bool hadColumn = columnExists(db, "devices", "connection_id");
+
+    const char* ddl =
+        "CREATE TABLE IF NOT EXISTS connections ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  name TEXT NOT NULL DEFAULT '',"
+        "  kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1)),"
+        "  host TEXT NOT NULL DEFAULT '',"
+        "  port INTEGER NOT NULL DEFAULT 502,"
+        "  com_port TEXT NOT NULL DEFAULT 'COM1',"
+        "  baud INTEGER NOT NULL DEFAULT 9600,"
+        "  data_bits INTEGER NOT NULL DEFAULT 8,"
+        "  parity INTEGER NOT NULL DEFAULT 0,"
+        "  stop_bits INTEGER NOT NULL DEFAULT 1,"
+        "  timeout_ms INTEGER NOT NULL DEFAULT 1000,"
+        "  enable INTEGER NOT NULL DEFAULT 1 CHECK(enable IN (0,1)),"
+        "  sort_order INTEGER NOT NULL DEFAULT 0,"
+        "  notes TEXT"
+        ");";
+
+    char* err = nullptr;
+    if (sqlite3_exec(db, ddl, nullptr, nullptr, &err) != SQLITE_OK) {
+        if (err) sqlite3_free(err);
+        return false;
+    }
+
+    if (!ensureColumn(db, "devices", "connection_id",
+                      "connection_id INTEGER REFERENCES connections(id)"))
+        return false;
+
+    // Переносим адреса только при первом появлении каналов
+    if (hadTable && hadColumn) return true;
+    if (!tableExists(db, "devices")) return true;
+
+    const char* backfill =
+        "BEGIN;"
+        "INSERT INTO connections (name, kind, host, port, sort_order)"
+        "  SELECT 'TCP ' || host || ':' || port, 0, host, port, 0"
+        "  FROM devices WHERE host <> '' AND connection_id IS NULL"
+        "  GROUP BY host, port;"
+        "UPDATE devices SET connection_id = ("
+        "  SELECT c.id FROM connections c"
+        "  WHERE c.kind = 0 AND c.host = devices.host AND c.port = devices.port)"
+        " WHERE host <> '' AND connection_id IS NULL;"
+        "COMMIT;";
+
+    err = nullptr;
+    if (sqlite3_exec(db, backfill, nullptr, nullptr, &err) != SQLITE_OK) {
+        if (err) sqlite3_free(err);
+        return false;
+    }
+    return true;
+}
+
 bool rebuildDefaultRoutesIfNeeded(sqlite3* db) {
     sqlite3_stmt* stmt = nullptr;
     const char* q =
@@ -480,6 +560,9 @@ bool Database::initSchema() {
     // 2e. Предупреждения могут быть без привязки к режиму
     if (!rebuildExclusionsIfNeeded(db_)) return false;
 
+    // 2f. Каналы связи (RTU/TCP) + перенос старых host/port в каналы
+    if (!ensureConnections(db_)) return false;
+
     // 3. Заполнение event_types, если пусто
     {
         sqlite3_stmt* check = nullptr;
@@ -530,6 +613,10 @@ bool Database::initSchema() {
                 { 47, "Авария печи" },
                 { 50, "Изменены общие настройки" },
                 { 51, "Импорт справочников" },
+                { 52, "Справочная карта" },
+                { 53, "Точка отпуска" },
+                { 54, "Запрещённая зона" },
+                { 55, "Интерфейс связи" },
                 { 60, "Прочее событие 1" },
                 { 61, "Прочее событие 2" },
                 { 62, "Прочее событие 3" },
@@ -558,6 +645,10 @@ bool Database::initSchema() {
         struct { int id; const char* name; } extra[] = {
             { 34, "Скрыт рецепт" },
             { 35, "Восстановлен рецепт" },
+            { 52, "Справочная карта" },
+            { 53, "Точка отпуска" },
+            { 54, "Запрещённая зона" },
+            { 55, "Интерфейс связи" },
         };
         sqlite3_stmt* ins = nullptr;
         if (sqlite3_prepare_v2(db_,

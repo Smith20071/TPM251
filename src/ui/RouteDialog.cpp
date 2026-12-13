@@ -8,6 +8,7 @@
 #include <wx/grid.h>
 #include <wx/combobox.h>
 #include <wx/textctrl.h>
+#include <algorithm>
 
 // ============================================================
 //  Вспомогательный диалог: просмотр полного текста примечания
@@ -33,6 +34,104 @@ public:
 };
 
 // ============================================================
+//  Загрузка карты в прибор: операция 1 -> программа 1,
+//  операция 2 -> программа 2, операция 3 -> программа 3.
+//  Незаполненные операции обнуляют соответствующую программу.
+//  Одна функция и для карточки карты, и для списка карт.
+// ============================================================
+bool sendRouteToFurnace(wxWindow* parent,
+                        DeviceManager* devices,
+                        const Device& dev,
+                        PartRepository& parts,
+                        const int partIds[3],
+                        const wxString& routeName,
+                        const wxString& caption,
+                        int& sent, int& cleared)
+{
+    sent = 0;
+    cleared = 0;
+    if (!devices) return false;
+
+    // Сколько операций реально готово к отправке
+    int ready = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (partIds[i] <= 0) continue;
+        Part p;
+        if (parts.getById(partIds[i], p) && !p.steps.empty()) ++ready;
+    }
+    if (ready == 0) {
+        wxMessageBox("Ни одна операция не содержит рецепта с шагами.\n"
+                     "Отправлять нечего.", caption, wxOK | wxICON_WARNING, parent);
+        return false;
+    }
+
+    const DeviceState st = devices->getState(dev.id);
+    if (!st.connected) {
+        wxMessageBox(wxString::Format("Нет связи с печью \"%s\".\n%s",
+                         wxString::FromUTF8(dev.name),
+                         wxString::FromUTF8(st.error)),
+                     caption, wxOK | wxICON_ERROR, parent);
+        return false;
+    }
+    // Загружать можно в «Стоп» (0) и в «Завершено» (3): во втором случае
+    // прибор сам снимется с завершения перед записью.
+    if (st.mode != 0 && st.mode != 3) {
+        wxMessageBox(wxString::Format("Прибор не в режиме «Стоп» (режим %d).\n"
+                                      "Остановите программу и повторите загрузку.", st.mode),
+                     caption, wxOK | wxICON_WARNING, parent);
+        return false;
+    }
+
+    const int answer = wxMessageBox(
+        wxString::Format("Загрузить карту \"%s\" в печь \"%s\"?\n\n"
+                         "Готовых рецептов: %d из 3.\n"
+                         "Операция 1 -> программа 1 и так далее. "
+                         "Незаполненные программы будут обнулены.",
+                         routeName, wxString::FromUTF8(dev.name), ready),
+        caption, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, parent);
+    if (answer != wxYES) return false;
+
+    for (int i = 0; i < 3; ++i) {
+        Part part;
+        const bool hasPart = partIds[i] > 0
+                             && parts.getById(partIds[i], part)
+                             && !part.steps.empty();
+
+        DeviceCommand cmd;
+        cmd.type  = CommandType::LoadProgram;
+        cmd.slot  = i + 1;
+        cmd.t_scl = 0;
+        if (hasPart) cmd.steps = part.steps;
+
+        devices->sendCommand(dev.id, cmd);
+
+        if (hasPart) {
+            ++sent;
+            EventLog::write(EventType::ProgramLoaded,
+                wxString::Format("Печь %d, программа %d: '%s'",
+                    dev.id, i + 1, wxString::FromUTF8(part.name)), dev.id);
+        } else {
+            ++cleared;
+            EventLog::write(EventType::ProgramLoaded,
+                wxString::Format("Печь %d, программа %d: обнуление",
+                    dev.id, i + 1), dev.id);
+        }
+    }
+
+    Logger::info(wxString::Format(
+        "Отправка карты '%s' в печь %d: рецептов %d, обнулено программ %d",
+        routeName, dev.id, sent, cleared));
+
+    wxMessageBox(wxString::Format(
+                     "Команды поставлены в очередь для печи \"%s\":\n"
+                     "рецептов %d, обнулено программ %d.\n\n"
+                     "Результат записи появится в сообщениях по мере выполнения.",
+                     wxString::FromUTF8(dev.name), sent, cleared),
+                 caption, wxOK | wxICON_INFORMATION, parent);
+    return true;
+}
+
+// ============================================================
 //  Вспомогательный диалог: редактирование одной карты
 // ============================================================
 class EditRouteDialog : public wxDialog {
@@ -50,7 +149,8 @@ public:
                     CurveRepository* curves,
                     ExclusionRepository* exclusions)
         : wxDialog(parent, wxID_ANY,
-                   isNew ? "Новая карта" : "Редактирование карты",
+                   isNew ? "Новая технологическая карта"
+                         : "Редактирование технологической карты",
                    wxDefaultPosition, wxSize(940, 700),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
         , r_(r)
@@ -176,7 +276,7 @@ private:
         if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
         sendRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 
-        btnSend_ = new wxButton(this, wxID_ANY, "Отправить в печь");
+        btnSend_ = new wxButton(this, wxID_ANY, "Загрузить карту");
         btnSend_->SetToolTip(
             "Записать рецепты карты в прибор: операция 1 -> программа 1, "
             "операция 2 -> программа 2, операция 3 -> программа 3. "
@@ -480,87 +580,17 @@ private:
 
         const int sel = furnaceChoice_->GetSelection();
         if (sel == wxNOT_FOUND || sel >= static_cast<int>(furnaces_.size())) {
-            wxMessageBox("Выберите печь.", "Отправка карты", wxOK | wxICON_INFORMATION, this);
-            return;
-        }
-        const Device& dev = furnaces_[sel];
-
-        // Сколько операций реально готово к отправке
-        int ready = 0;
-        for (int i = 0; i < 3; ++i) {
-            const int pid = (i < static_cast<int>(partIds_.size())) ? partIds_[i] : 0;
-            if (pid <= 0) continue;
-            Part p;
-            if (parts_.getById(pid, p) && !p.steps.empty()) ++ready;
-        }
-        if (ready == 0) {
-            wxMessageBox("Ни одна операция не содержит рецепта с шагами.\n"
-                         "Отправлять нечего.", "Отправка карты",
-                         wxOK | wxICON_WARNING, this);
+            wxMessageBox("Выберите печь.", "Загрузка карты", wxOK | wxICON_INFORMATION, this);
             return;
         }
 
-        const DeviceState st = devices_->getState(dev.id);
-        if (!st.connected) {
-            wxMessageBox(wxString::Format("Нет связи с печью \"%s\".\n%s",
-                             wxString::FromUTF8(dev.name),
-                             wxString::FromUTF8(st.error)),
-                         "Отправка карты", wxOK | wxICON_ERROR, this);
-            return;
-        }
-        if (st.mode != 0) {
-            wxMessageBox(wxString::Format("Прибор не в режиме «Стоп» (режим %d).\n"
-                                          "Остановите программу и повторите отправку.", st.mode),
-                         "Отправка карты", wxOK | wxICON_WARNING, this);
-            return;
-        }
-
-        const int answer = wxMessageBox(
-            wxString::Format("Отправить карту в печь \"%s\"?\n\n"
-                             "Готовых рецептов: %d из 3.\n"
-                             "Операция 1 -> программа 1 и так далее. "
-                             "Незаполненные программы будут обнулены.",
-                             wxString::FromUTF8(dev.name), ready),
-            "Отправка карты", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
-        if (answer != wxYES) return;
+        int partIds[3] = {0, 0, 0};
+        for (int i = 0; i < 3 && i < static_cast<int>(partIds_.size()); ++i)
+            partIds[i] = partIds_[i];
 
         int sent = 0, cleared = 0;
-        for (int i = 0; i < 3; ++i) {
-            Part part;
-            const int pid = (i < static_cast<int>(partIds_.size())) ? partIds_[i] : 0;
-            const bool hasPart = pid > 0 && parts_.getById(pid, part) && !part.steps.empty();
-
-            DeviceCommand cmd;
-            cmd.type  = CommandType::LoadProgram;
-            cmd.slot  = i + 1;
-            cmd.t_scl = 0;
-            if (hasPart) cmd.steps = part.steps;
-
-            devices_->sendCommand(dev.id, cmd);
-
-            if (hasPart) {
-                ++sent;
-                EventLog::write(EventType::ProgramLoaded,
-                    wxString::Format("Печь %d, программа %d: '%s'",
-                        dev.id, i + 1, wxString::FromUTF8(part.name)), dev.id);
-            } else {
-                ++cleared;
-                EventLog::write(EventType::ProgramLoaded,
-                    wxString::Format("Печь %d, программа %d: обнуление",
-                        dev.id, i + 1), dev.id);
-            }
-        }
-
-        Logger::info(wxString::Format(
-            "Отправка карты '%s' в печь %d: рецептов %d, обнулено программ %d",
-            nameCtrl_->GetValue(), dev.id, sent, cleared));
-
-        wxMessageBox(wxString::Format(
-                         "Команды поставлены в очередь для печи \"%s\":\n"
-                         "рецептов %d, обнулено программ %d.\n\n"
-                         "Результат записи появится в сообщениях по мере выполнения.",
-                         wxString::FromUTF8(dev.name), sent, cleared),
-                     "Отправка карты", wxOK | wxICON_INFORMATION, this);
+        sendRouteToFurnace(this, devices_, furnaces_[sel], parts_, partIds,
+                           nameCtrl_->GetValue(), "Загрузка карты", sent, cleared);
     }
 
     bool collectToRoute() {
@@ -678,7 +708,7 @@ RouteDialog::RouteDialog(wxWindow* parent,
                          const std::vector<Device>& furnaces,
                          CurveRepository*        curves,
                          ExclusionRepository*    exclusions)
-    : wxDialog(parent, wxID_ANY, "Карты маршрутов (фактические)",
+    : wxDialog(parent, wxID_ANY, "Технологические карты",
                wxDefaultPosition, wxSize(1000, 600),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
@@ -693,12 +723,51 @@ RouteDialog::RouteDialog(wxWindow* parent,
     , curves_(curves)
     , exclusions_(exclusions)
 {
+    materials.listVisible(visibleMaterials_);
+
     createControls();
     reloadList();
 }
 
 void RouteDialog::createControls() {
     wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+
+    // --- Поиск ---
+    wxBoxSizer* filterRow = new wxBoxSizer(wxHORIZONTAL);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Название:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    nameFilter_ = new wxTextCtrl(this, wxID_ANY);
+    nameFilter_->SetToolTip("Поиск по вхождению подстроки в название карты.");
+    filterRow->Add(nameFilter_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Материал:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    materialFilter_ = new wxChoice(this, wxID_ANY);
+    materialFilter_->Append("Все");
+    for (const auto& m : visibleMaterials_)
+        materialFilter_->Append(wxString::FromUTF8(m.name));
+    materialFilter_->SetSelection(0);
+    filterRow->Add(materialFilter_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Твёрдость, HRC:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    hardFrom_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                               wxDefaultPosition, wxSize(70, -1),
+                               wxSP_ARROW_KEYS, 0, 70, 0);
+    hardFrom_->SetToolTip("Нижняя граница целевой твёрдости. 0 = без ограничения.");
+    filterRow->Add(hardFrom_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "-"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+
+    hardTo_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                             wxDefaultPosition, wxSize(70, -1),
+                             wxSP_ARROW_KEYS, 0, 70, 0);
+    hardTo_->SetToolTip("Верхняя граница целевой твёрдости. 0 = без ограничения.");
+    filterRow->Add(hardTo_, 0, wxALIGN_CENTER_VERTICAL);
+
+    v->Add(filterRow, 0, wxEXPAND | wxALL, 8);
 
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
@@ -715,6 +784,7 @@ void RouteDialog::createControls() {
     btnEdit_   = new wxButton(this, wxID_ANY, "Изменить");
     btnCopy_   = new wxButton(this, wxID_ANY, "Копировать");
     btnRemove_ = new wxButton(this, wxID_ANY, "Удалить");
+    btnLoad_   = new wxButton(this, wxID_ANY, "Загрузить карту");
     btnClose_  = new wxButton(this, wxID_CANCEL, "Закрыть");
 
     btnCopy_->SetToolTip("Создать копию выбранной карты: удобно для похожих деталей. "
@@ -725,6 +795,17 @@ void RouteDialog::createControls() {
     h->Add(btnCopy_,   0, wxRIGHT, 6);
     h->Add(btnRemove_, 0, wxRIGHT, 6);
     h->AddStretchSpacer();
+
+    // Загрузка карты целиком: операция 1 -> программа 1 и так далее
+    h->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+           0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    furnaceChoice_ = new wxChoice(this, wxID_ANY);
+    for (const auto& d : furnaces_)
+        furnaceChoice_->Append(wxString::FromUTF8(d.name));
+    if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+    h->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+    h->Add(btnLoad_,   0, wxRIGHT, 20);
     h->Add(btnClose_,  0);
 
     v->Add(h, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
@@ -734,23 +815,91 @@ void RouteDialog::createControls() {
     Bind(wxEVT_BUTTON, &RouteDialog::onEdit,    this, btnEdit_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onCopy,    this, btnCopy_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onRemove,  this, btnRemove_->GetId());
+    Bind(wxEVT_BUTTON, &RouteDialog::onLoadRoute, this, btnLoad_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onClose,   this, wxID_CANCEL);
     Bind(wxEVT_LIST_ITEM_SELECTED,   &RouteDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_DESELECTED, &RouteDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &RouteDialog::onItemActivated,    this, list_->GetId());
+    Bind(wxEVT_LIST_COL_CLICK,       &RouteDialog::onColumnClick,      this, list_->GetId());
+    Bind(wxEVT_TEXT,   &RouteDialog::onFilterText,    this, nameFilter_->GetId());
+    Bind(wxEVT_CHOICE, &RouteDialog::onFilterChanged, this, materialFilter_->GetId());
+    Bind(wxEVT_SPINCTRL, &RouteDialog::onFilterChanged, this, hardFrom_->GetId());
+    Bind(wxEVT_SPINCTRL, &RouteDialog::onFilterChanged, this, hardTo_->GetId());
 
     updateButtons();
 }
 
 void RouteDialog::reloadList() {
     if (!repo_.listAll(items_)) {
-        wxMessageBox("Не удалось загрузить карты:\n" + wxString::FromUTF8(repo_.lastError()),
+        wxMessageBox("Не удалось загрузить технологические карты:\n" +
+                     wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         items_.clear();
     }
-    list_->DeleteAllItems();
-    long i = 0;
+    applyFilters();
+    applySort();
+    fillList();
+    updateButtons();
+}
+
+void RouteDialog::applyFilters() {
+    filtered_.clear();
+
+    const wxString namePattern = nameFilter_->GetValue().Trim().Trim(false).Lower();
+
+    const int matSel = materialFilter_->GetSelection();
+    const int matId = (matSel > 0 && matSel <= static_cast<int>(visibleMaterials_.size()))
+                      ? visibleMaterials_[matSel - 1].id : 0;
+
+    const int hardFrom = hardFrom_->GetValue();
+    const int hardTo   = hardTo_->GetValue();
+
     for (const auto& r : items_) {
+        if (matId > 0 && r.material_id != matId) continue;
+
+        if (!namePattern.IsEmpty()) {
+            const wxString rn = wxString::FromUTF8(r.name).Lower();
+            if (rn.Find(namePattern) == wxNOT_FOUND) continue;
+        }
+
+        // Границы твёрдости: 0 = без ограничения.
+        // Карты без целевой твёрдости (0) при заданном диапазоне не показываем -
+        // они заведомо не попадают в диапазон.
+        if (hardFrom > 0 || hardTo > 0) {
+            if (r.hard_target <= 0) continue;
+            if (hardFrom > 0 && r.hard_target < hardFrom) continue;
+            if (hardTo   > 0 && r.hard_target > hardTo)   continue;
+        }
+
+        filtered_.push_back(r);
+    }
+}
+
+void RouteDialog::applySort() {
+    std::sort(filtered_.begin(), filtered_.end(), [this](const Route& a, const Route& b) {
+        int cmp = 0;
+        switch (sortColumn_) {
+        case 0: cmp = a.name.compare(b.name); break;
+        case 1: cmp = a.material_name.compare(b.material_name); break;
+        case 2: cmp = (a.hard_target < b.hard_target) ? -1
+                      : (a.hard_target > b.hard_target ? 1 : 0); break;
+        case 3: cmp = (a.thickness < b.thickness) ? -1
+                      : (a.thickness > b.thickness ? 1 : 0); break;
+        case 4: cmp = a.mode1_name.compare(b.mode1_name);
+                if (cmp == 0) cmp = a.mode2_name.compare(b.mode2_name);
+                if (cmp == 0) cmp = a.mode3_name.compare(b.mode3_name);
+                break;
+        default: cmp = 0; break;
+        }
+        return sortAsc_ ? (cmp < 0) : (cmp > 0);
+    });
+}
+
+void RouteDialog::fillList() {
+    list_->DeleteAllItems();
+
+    long i = 0;
+    for (const auto& r : filtered_) {
         long row = list_->InsertItem(i, wxString::FromUTF8(r.name));
         list_->SetItem(row, 1, wxString::FromUTF8(r.material_name));
         list_->SetItem(row, 2, wxString::Format("%d", r.hard_target));
@@ -779,7 +928,6 @@ void RouteDialog::reloadList() {
 
         ++i;
     }
-    updateButtons();
 }
 
 void RouteDialog::updateButtons() {
@@ -787,12 +935,25 @@ void RouteDialog::updateButtons() {
     btnEdit_->Enable(r != nullptr);
     btnCopy_->Enable(r != nullptr);
     btnRemove_->Enable(r != nullptr);
+
+    // Загрузка карты: нужна выбранная карта и хотя бы одна включённая печь
+    const bool canLoad = r != nullptr && devices_ != nullptr && !furnaces_.empty();
+    btnLoad_->Enable(canLoad);
+    if (devices_ == nullptr || furnaces_.empty()) {
+        btnLoad_->SetToolTip(
+            "Нет включённых печей. Включите печь в меню Настройки -> Устройства.");
+    } else {
+        btnLoad_->SetToolTip(
+            "Записать все операции карты в прибор: операция 1 -> программа 1, "
+            "операция 2 -> программа 2, операция 3 -> программа 3. "
+            "Если операций меньше трёх, лишние программы прибора обнуляются.");
+    }
 }
 
 Route* RouteDialog::selectedRoute() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return nullptr;
-    return &items_[sel];
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return nullptr;
+    return &filtered_[sel];
 }
 
 void RouteDialog::onAdd(wxCommandEvent&) {
@@ -864,11 +1025,59 @@ void RouteDialog::onRemove(wxCommandEvent&) {
     reloadList();
 }
 
+void RouteDialog::onLoadRoute(wxCommandEvent&) {
+    Route* r = selectedRoute();
+    if (!r) {
+        wxMessageBox("Выберите карту.", "Загрузка карты",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    if (!devices_ || furnaces_.empty()) return;
+
+    const int sel = furnaceChoice_->GetSelection();
+    if (sel == wxNOT_FOUND || sel >= static_cast<int>(furnaces_.size())) {
+        wxMessageBox("Выберите печь.", "Загрузка карты",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    // Операция i -> программа i+1; пустая операция обнуляет программу
+    const int partIds[3] = { r->part1_id, r->part2_id, r->part3_id };
+
+    int sent = 0, cleared = 0;
+    sendRouteToFurnace(this, devices_, furnaces_[sel], parts_, partIds,
+                       wxString::FromUTF8(r->name), "Загрузка карты", sent, cleared);
+}
+
 void RouteDialog::onClose(wxCommandEvent&) {
     EndModal(wxID_OK);
 }
 
 void RouteDialog::onSelectionChanged(wxListEvent&) {
+    updateButtons();
+}
+
+void RouteDialog::onFilterText(wxCommandEvent&) {
+    applyFilters();
+    applySort();
+    fillList();
+    updateButtons();
+}
+
+void RouteDialog::onFilterChanged(wxCommandEvent&) {
+    applyFilters();
+    applySort();
+    fillList();
+    updateButtons();
+}
+
+void RouteDialog::onColumnClick(wxListEvent& event) {
+    const int col = event.GetColumn();
+    if (col == sortColumn_) sortAsc_ = !sortAsc_;
+    else { sortColumn_ = col; sortAsc_ = true; }
+
+    applySort();
+    fillList();
     updateButtons();
 }
 

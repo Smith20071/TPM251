@@ -1,9 +1,9 @@
 #include "ui/DeviceTile.h"
 #include <wx/dcbuffer.h>
 #include <wx/datetime.h>
+#include <algorithm>
 
 wxDEFINE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
-wxDEFINE_EVENT(EVT_TILE_LOAD_CLICKED,      wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 
@@ -38,6 +38,43 @@ wxColour modeColor(int mode) {
     }
 }
 
+// Цвет по температуре: холодная — синяя, 50 °C — зелёная,
+// 300 °C — оранжевая, 800 °C и выше — красная.
+wxColour tempColour(double t) {
+    struct Stop { double t; int r, g, b; };
+    static const Stop stops[] = {
+        {  30.0,  60, 110, 220 },
+        {  50.0,  30, 150,  60 },
+        { 300.0, 235, 150,   0 },
+        { 800.0, 200,  20,  20 },
+    };
+    const int n = sizeof(stops) / sizeof(stops[0]);
+
+    if (t <= stops[0].t)
+        return wxColour(stops[0].r, stops[0].g, stops[0].b);
+    if (t >= stops[n - 1].t)
+        return wxColour(stops[n - 1].r, stops[n - 1].g, stops[n - 1].b);
+
+    for (int i = 1; i < n; ++i) {
+        if (t > stops[i].t) continue;
+        const Stop& a = stops[i - 1];
+        const Stop& b = stops[i];
+        const double k = (t - a.t) / (b.t - a.t);
+        return wxColour(
+            static_cast<unsigned char>(a.r + (b.r - a.r) * k),
+            static_cast<unsigned char>(a.g + (b.g - a.g) * k),
+            static_cast<unsigned char>(a.b + (b.b - a.b) * k));
+    }
+    return wxColour(200, 20, 20);
+}
+
+constexpr int kBtnH     = 22;
+constexpr int kBtnGap   = 4;
+constexpr int kBtnPad   = 6;
+
+// Высота нижней панели: два ряда кнопок
+constexpr int kButtonsH = kBtnH * 2 + kBtnGap + kBtnPad * 2;
+
 } // namespace
 
 // ============================================================
@@ -49,28 +86,34 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
     , deviceId_(deviceId)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
-    SetMinSize(wxSize(200, 280));
+    SetMinSize(wxSize(250, 380));
 
-    btnLoad_  = new wxButton(this, wxID_ANY, "Загрузить");
-    btnStart_ = new wxButton(this, wxID_ANY, "Старт");
-    btnStop_  = new wxButton(this, wxID_ANY, "Стоп");
-
-    wxFont f = btnLoad_->GetFont();
+    wxFont f = GetFont();
     f.SetPointSize(8);
-    btnLoad_->SetFont(f);
-    btnStart_->SetFont(f);
+
+    for (int k = 0; k < 3; ++k) {
+        btnStart_[k] = new wxButton(this, wxID_ANY,
+                                    wxString::Format("Старт %d", k + 1));
+        btnStart_[k]->SetFont(f);
+        btnStart_[k]->Enable(false);
+        btnStart_[k]->SetToolTip(
+            wxString::Format("Запустить программу %d, загруженную в прибор. "
+                             "Кнопка активна, только если в этом слоте есть шаги.", k + 1));
+        const int slot = k + 1;
+        btnStart_[k]->Bind(wxEVT_BUTTON, [this, slot](wxCommandEvent&) {
+            postStart(slot);
+        });
+    }
+
+    btnStop_ = new wxButton(this, wxID_ANY, "Стоп");
     btnStop_->SetFont(f);
-
-    btnLoad_->Enable(false);
-    btnStart_->Enable(false);
     btnStop_->Enable(false);
+    btnStop_->SetToolTip("Остановить выполнение программы.");
 
-    Bind(wxEVT_PAINT,         &DeviceTile::onPaint,     this);
-    Bind(wxEVT_LEFT_DOWN,     &DeviceTile::onLeftDown,  this);
-    Bind(wxEVT_SIZE,          &DeviceTile::onSize,      this);
-    btnLoad_->Bind (wxEVT_BUTTON, &DeviceTile::onLoadBtn,  this);
-    btnStart_->Bind(wxEVT_BUTTON, &DeviceTile::onStartBtn, this);
-    btnStop_->Bind (wxEVT_BUTTON, &DeviceTile::onStopBtn,  this);
+    Bind(wxEVT_PAINT,     &DeviceTile::onPaint, this);
+    Bind(wxEVT_LEFT_DOWN, &DeviceTile::onLeftDown, this);
+    Bind(wxEVT_SIZE,      &DeviceTile::onSize, this);
+    btnStop_->Bind(wxEVT_BUTTON, &DeviceTile::onStopBtn, this);
 
     layoutButtons();
 }
@@ -84,39 +127,31 @@ void DeviceTile::setState(const DeviceState& state) {
     // Добавляем точку в историю, если есть время и связь
     if (state.connected && !state.lastUpdate.empty()) {
         wxDateTime t;
-        t.ParseFormat(wxString::FromUTF8(state.lastUpdate),
-                      "%Y-%m-%d %H:%M:%S");
+        t.ParseFormat(wxString::FromUTF8(state.lastUpdate), "%Y-%m-%d %H:%M:%S");
         if (t.IsValid()) {
-            // Добавляем, если температура изменилась
-            // или прошло ≥ 1 секунды с последней точки
             bool add = history_.empty();
             if (!add) {
                 const auto& back = history_.back();
                 add = (back.second != state.temperature) ||
                       ((t - back.first).GetSeconds() >= 1);
             }
-            if (add) {
-                history_.push_back(std::make_pair(t, state.temperature));
-            }
+            if (add) history_.push_back(std::make_pair(t, state.temperature));
         }
     }
 
-    // Удаляем точки старше 1 часа
     if (!history_.empty()) {
         wxDateTime cutoff = wxDateTime::Now() - wxTimeSpan::Minutes(kHistoryMinutes);
-        while (!history_.empty() && history_.front().first < cutoff) {
+        while (!history_.empty() && history_.front().first < cutoff)
             history_.pop_front();
-        }
     }
 
-    // Кнопки
-    bool ok      = state_.connected;
-    bool stop    = ok && (state_.mode == 0);
-    bool running = ok && (state_.mode == 1);
-
-    btnLoad_->Enable(stop);
-    btnStart_->Enable(stop && !state_.activeSteps.empty());
-    btnStop_->Enable(running);
+    // Кнопки: запускать можно только программу, которая есть в приборе,
+    // и когда прибор стоит (0) или только что завершил программу (3).
+    const bool readyToStart = state_.connected &&
+                              (state_.mode == 0 || state_.mode == 3);
+    for (int k = 0; k < 3; ++k)
+        btnStart_[k]->Enable(readyToStart && state_.slotLoaded(k + 1));
+    btnStop_->Enable(state_.connected && state_.mode != 0);
 
     Refresh();
 }
@@ -135,19 +170,17 @@ void DeviceTile::onSize(wxSizeEvent& e) {
 }
 
 void DeviceTile::layoutButtons() {
-    wxSize sz = GetClientSize();
-    int W = sz.x, H = sz.y;
+    const wxSize sz = GetClientSize();
+    const int W = sz.x, H = sz.y;
     if (W <= 0 || H <= 0) return;
 
-    int pad       = 6;
-    int btnH      = 24;
-    int gap       = 4;
-    int btnW      = (W - pad * 2 - gap * 2) / 3;
-    int y         = H - pad - btnH;
+    const int btnW = (W - kBtnPad * 2 - kBtnGap * 2) / 3;
+    const int yStart = H - kBtnPad - kBtnH * 2 - kBtnGap;
+    const int yStop  = H - kBtnPad - kBtnH;
 
-    btnLoad_ ->SetSize(pad,                 y, btnW, btnH);
-    btnStart_->SetSize(pad + btnW + gap,    y, btnW, btnH);
-    btnStop_ ->SetSize(pad + (btnW+gap)*2,  y, btnW, btnH);
+    for (int k = 0; k < 3; ++k)
+        btnStart_[k]->SetSize(kBtnPad + k * (btnW + kBtnGap), yStart, btnW, kBtnH);
+    btnStop_->SetSize(kBtnPad, yStop, W - kBtnPad * 2, kBtnH);
 }
 
 // ============================================================
@@ -163,16 +196,10 @@ void DeviceTile::onLeftDown(wxMouseEvent& e) {
     e.Skip();
 }
 
-void DeviceTile::onLoadBtn(wxCommandEvent&) {
-    wxCommandEvent evt(EVT_TILE_LOAD_CLICKED);
-    evt.SetInt(deviceId_);
-    evt.SetEventObject(this);
-    wxPostEvent(GetParent(), evt);
-}
-
-void DeviceTile::onStartBtn(wxCommandEvent&) {
+void DeviceTile::postStart(int slot) {
     wxCommandEvent evt(EVT_TILE_START_CLICKED);
     evt.SetInt(deviceId_);
+    evt.SetExtraLong(slot);
     evt.SetEventObject(this);
     wxPostEvent(GetParent(), evt);
 }
@@ -192,8 +219,8 @@ void DeviceTile::drawStatusBadge(wxDC& dc, int x, int y, int r) {
     if (!state_.lastUpdate.empty())
         last.ParseFormat(wxString::FromUTF8(state_.lastUpdate), "%Y-%m-%d %H:%M:%S");
 
-    bool fresh = last.IsValid() &&
-                 (wxDateTime::Now() - last).GetSeconds() < 15;
+    const bool fresh = last.IsValid() &&
+                       (wxDateTime::Now() - last).GetSeconds() < 15;
 
     wxColour c;
     if (!state_.connected) c = kGray;
@@ -205,48 +232,102 @@ void DeviceTile::drawStatusBadge(wxDC& dc, int x, int y, int r) {
     dc.DrawCircle(x, y, r);
 }
 
-void DeviceTile::drawStepDots(wxDC& dc, int x, int y, int w) {
-    int n = 5;
-    int r = 6;
-    int gap = (w - r * 2 * n) / (n - 1);
-    if (gap < 4) { gap = 4; r = 5; gap = (w - r * 2 * n) / (n - 1); }
+// Программы: ● ПРГ 1 [860][840][820][--][--]
+// Пять клеток — пять шагов прибора. Пустой шаг (уставка 0) — серая клетка,
+// текущий шаг — зелёная. Лампа — есть ли в слоте хоть один шаг.
+// Рамка: зелёная — выполняется, синяя — завершена, серая — выбрана.
+int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
+    const int y0 = y;
+    const int boxH = 17;
 
-    bool active = (state_.mode == 1);   // идёт работа
+    for (int k = 0; k < 3; ++k) {
+        const int yy = y + k * kRowH;
+        const auto& steps = state_.slotSteps[k];
+        const bool loaded   = state_.connected && state_.slotLoaded(k + 1);
+        const bool selected = state_.connected && state_.program == k + 1;
+        const bool running  = selected && state_.mode == 1;
+        const bool finished = selected && state_.mode == 3;
 
-    for (int i = 0; i < n; ++i) {
-        int cx = x + r + i * (r * 2 + gap);
-        int cy = y + r;
-
-        bool hasStep = false;
-        for (const auto& s : state_.activeSteps)
-            if (s.number == i + 1) { hasStep = true; break; }
-
-        // Кружок шага
-        if (hasStep) {
-            dc.SetPen(wxPen(wxColour(60, 60, 120), 1));
-            dc.SetBrush(wxBrush(wxColour(200, 220, 255)));
-        } else {
-            dc.SetPen(wxPen(wxColour(180, 180, 180), 1));
-            dc.SetBrush(wxBrush(wxColour(240, 240, 240)));
-        }
-        dc.DrawCircle(cx, cy, r);
-
-        // Номер шага внутри
-        dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                          wxFONTWEIGHT_BOLD));
-        dc.SetTextForeground(hasStep ? wxColour(40, 40, 100)
-                                     : wxColour(150, 150, 150));
-        wxString num = wxString::Format("%d", i + 1);
-        wxSize ts = dc.GetTextExtent(num);
-        dc.DrawText(num, cx - ts.x / 2, cy - ts.y / 2);
-
-        // Светодиод под активным шагом
-        if (hasStep && active && state_.step == i + 1) {
+        // Завершённая программа — светлый синий фон по всей строке
+        if (finished) {
             dc.SetPen(*wxTRANSPARENT_PEN);
-            dc.SetBrush(wxBrush(kGreen));
-            dc.DrawCircle(cx, cy + r + 5, 3);
+            dc.SetBrush(wxBrush(wxColour(233, 239, 252)));
+            dc.DrawRoundedRectangle(x - 2, yy, w + 4, kRowH - 2, 4);
+        }
+
+        // Рамка: выполняется — зелёная, завершена — синяя, выбрана — серая
+        if (selected) {
+            const wxColour frame = running  ? kGreen
+                                  : finished ? kBlue
+                                             : wxColour(150, 150, 150);
+            dc.SetPen(wxPen(frame, (running || finished) ? 2 : 1));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawRoundedRectangle(x - 2, yy, w + 4, kRowH - 2, 4);
+        }
+
+        // Лампа: есть ли шаги в слоте
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(loaded ? kGreen : wxColour(205, 205, 205)));
+        dc.DrawCircle(x + 5, yy + kRowH / 2 - 1, 3);
+
+        // ПРГ N — крупнее, примерно половина размера температуры
+        dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(loaded ? wxColour(20, 20, 20) : wxColour(165, 165, 165));
+        const wxString prg = wxString::Format("ПРГ %d", k + 1);
+        dc.DrawText(prg, x + 13, yy + 2);
+        const int labelW = dc.GetTextExtent(prg).x;
+
+        // Пять клеток шагов
+        const int boxesX = x + 13 + labelW + 6;
+        const int boxesW = (x + w) - boxesX;
+        if (boxesW > 40) {
+            const int gap = 2;
+            const int boxW = (boxesW - gap * 4) / 5;
+            const int by = yy + (kRowH - boxH) / 2;
+
+            for (int i = 0; i < 5; ++i) {
+                const int bx = boxesX + i * (boxW + gap);
+
+                // Шаг с таким номером (у пустых шагов temp == 0)
+                int temp = 0;
+                for (const auto& s : steps)
+                    if (s.number == i + 1) { temp = s.temp; break; }
+
+                const bool cur = running && temp > 0 && state_.step == i + 1;
+
+                wxColour fill = wxColour(238, 238, 238);
+                wxColour border = wxColour(214, 214, 214);
+                wxColour text = wxColour(180, 180, 180);
+                if (temp > 0) {
+                    fill = *wxWHITE;
+                    border = wxColour(185, 185, 185);
+                    text = wxColour(45, 45, 45);
+                }
+                if (cur) {
+                    fill = kGreen;
+                    border = kGreen;
+                    text = *wxWHITE;
+                }
+
+                dc.SetPen(wxPen(border));
+                dc.SetBrush(wxBrush(fill));
+                dc.DrawRoundedRectangle(bx, by, boxW, boxH, 3);
+
+                if (temp > 0) {
+                    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                                      cur ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL));
+                    dc.SetTextForeground(text);
+                    const wxString t = wxString::Format("%d", temp);
+                    const wxSize ts = dc.GetTextExtent(t);
+                    dc.DrawText(t, bx + (boxW - ts.x) / 2, by + (boxH - ts.y) / 2);
+                }
+            }
         }
     }
+    y += 3 * kRowH;
+
+    return y - y0;
 }
 
 void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
@@ -271,7 +352,6 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
     double span  = static_cast<double>(tTo - tFrom);
     if (span <= 0) span = 1.0;
 
-    // Min/max по температуре
     double mn = history_.front().second;
     double mx = mn;
     for (const auto& p : history_) {
@@ -280,7 +360,6 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
     }
     if (mx - mn < 1.0) { mn -= 5.0; mx += 5.0; }
 
-    // Прореживание: не больше 1 точки на 2 пикселя ширины
     size_t maxPoints = static_cast<size_t>(rect.width / 2);
     if (maxPoints < 2) maxPoints = 2;
     size_t step = history_.size() / maxPoints;
@@ -310,8 +389,6 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
         have = true;
     }
 
-    // Всегда рисуем последнюю точку (правый край), даже если она попала
-    // между шагами прореживания
     if (!history_.empty()) {
         const auto& last = history_.back();
         double frac = (static_cast<double>(last.first.GetTicks() - tFrom)) / span;
@@ -326,7 +403,6 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
         if (have) dc.DrawLine(prev, wxPoint(x, y));
     }
 
-    // Подписи min/max и окна
     dc.SetFont(wxFont(6, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_NORMAL));
     dc.SetTextForeground(wxColour(150, 150, 150));
@@ -334,7 +410,6 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
     dc.DrawText(wxString::Format("%.0f", mn), rect.x + 2,
                 rect.y + rect.height - 9);
 
-    // Подпись «1 час» в правом верхнем углу
     wxString caption = wxString::Format("%d мин", kHistoryMinutes);
     wxSize cs = dc.GetTextExtent(caption);
     dc.DrawText(caption, rect.x + rect.width - cs.x - 3, rect.y + 1);
@@ -342,8 +417,8 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
 
 void DeviceTile::onPaint(wxPaintEvent&) {
     wxAutoBufferedPaintDC dc(this);
-    wxSize sz = GetClientSize();
-    int W = sz.x, H = sz.y;
+    const wxSize sz = GetClientSize();
+    const int W = sz.x, H = sz.y;
     if (W <= 0 || H <= 0) return;
 
     dc.SetBackground(wxBrush(wxColour(250, 250, 250)));
@@ -353,70 +428,103 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
     dc.DrawRectangle(0, 0, W, H);
 
-    int pad = 6;
+    const int pad = 6;
     int y = pad;
 
-    // --- Заголовок ---
-    dc.SetFont(wxFont(9, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                      wxFONTWEIGHT_BOLD));
-    dc.SetTextForeground(wxColour(30, 30, 30));
-    wxString title = wxString::Format("%d. ", deviceId_);
-    title += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
-    dc.DrawText(title, pad, y);
+    // ===== Бант 1: три независимые колонки =====
+    // слева имя, по центру температура (сверху, на своём месте),
+    // справа статус. Ширина боковых надписей на центр не влияет.
+    const int centerX = W / 2;
 
-    drawStatusBadge(dc, W - pad - 6, y + 6, 6);
-    y += 20;
-
-    // --- Температура ---
+    // Температура — мерим первой, чтобы знать, сколько места осталось бокам
     dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
-    dc.SetTextForeground(state_.connected ? wxColour(20, 20, 20) : kGray);
-    wxString tempStr = state_.connected
-                     ? wxString::Format("%.1f °C", state_.temperature)
-                     : wxString("—");
-    wxSize ts = dc.GetTextExtent(tempStr);
-    dc.DrawText(tempStr, (W - ts.x) / 2, y);
-    y += ts.y + 2;
+    const wxString tempStr = state_.connected
+        ? wxString::Format("%.1f °C", state_.temperature) : wxString("-");
+    const wxSize ts = dc.GetTextExtent(tempStr);
+    const int tempX = centerX - ts.x / 2;
 
-    // --- Уставка + режим ---
-    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                      wxFONTWEIGHT_NORMAL));
-    dc.SetTextForeground(wxColour(60, 60, 60));
-    wxString sub = wxString::Format("Уст: %.0f  ", state_.setpoint);
-    wxSize subSz = dc.GetTextExtent(sub);
-    dc.DrawText(sub, (W - subSz.x) / 2 - 30, y);
-
-    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+    // Статус справа
+    dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
-    dc.SetTextForeground(modeColor(state_.mode));
-    wxString mtext = state_.connected ? modeText(state_.mode)
-                                      : wxString("Нет связи");
-    dc.DrawText(mtext, (W - subSz.x) / 2 + subSz.x - 30 + 10, y);
-    y += 16;
+    const wxString mtext = state_.connected ? modeText(state_.mode)
+                                            : wxString("Нет связи");
+    const wxSize ms = dc.GetTextExtent(mtext);
 
-    // --- Шаги-точки ---
-    drawStepDots(dc, pad, y, W - pad * 2);
-    y += 22;
+    // Имя слева — обрезаем под свободное место до центра
+    wxString title = wxString::Format("%d. ", deviceId_);
+    title += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
+    int leftAvail = tempX - pad - 8;
+    if (leftAvail < 40) leftAvail = 40;
+    while (title.length() > 3 && dc.GetTextExtent(title).x > leftAvail)
+        title = title.Left(title.length() - 1);
 
-    // --- Программа и шаг ---
-    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                      wxFONTWEIGHT_NORMAL));
-    dc.SetTextForeground(wxColour(80, 80, 80));
-    wxString prog = state_.connected
-        ? wxString::Format("Прог: %d   Шаг: %d/5   Шагов: %d",
-                           state_.program, state_.step,
-                           static_cast<int>(state_.activeSteps.size()))
-        : wxString("");
-    ts = dc.GetTextExtent(prog);
-    dc.DrawText(prog, (W - ts.x) / 2, y);
-    y += ts.y + 4;
+    dc.SetTextForeground(wxColour(30, 30, 30));
+    dc.DrawText(title, pad, y);
+    const wxSize nameSz = dc.GetTextExtent(title);
+
+    dc.SetTextForeground(state_.connected ? modeColor(state_.mode) : kGray);
+    dc.DrawText(mtext, W - pad - ms.x, y);
+    drawStatusBadge(dc, W - pad - ms.x - 9, y + ms.y / 2, 4);
+
+    dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_BOLD));
+    dc.SetTextForeground(state_.connected ? tempColour(state_.temperature) : kGray);
+    dc.DrawText(tempStr, tempX, y);
+
+    y += std::max(ts.y, std::max(nameSz.y, ms.y)) + 2;
+
+    // --- Строка 2: шаг под именем, мощность под статусом ---
+    if (state_.connected && state_.mode == 1 &&
+        state_.program >= 1 && state_.program <= 3) {
+        const auto& steps = state_.slotSteps[state_.program - 1];
+        const Step* cur = nullptr;
+        int total = 0;
+        for (const auto& s : steps) {
+            if (s.temp > 0) ++total;
+            if (s.number == state_.step && s.temp > 0) cur = &s;
+        }
+
+        if (cur) {
+            const wxString line = wxString::Format(
+                "шаг %d/%d · нагрев %d мин · выдержка %d мин",
+                state_.step, total, cur->rate_min, cur->hold_min);
+
+            // Крупно, а если на узкой плитке не влезает — на пункт меньше
+            dc.SetFont(wxFont(9, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                              wxFONTWEIGHT_NORMAL));
+            if (dc.GetTextExtent(line).x > W - pad * 2)
+                dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                                  wxFONTWEIGHT_NORMAL));
+            if (dc.GetTextExtent(line).x > W - pad * 2)
+                dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                                  wxFONTWEIGHT_NORMAL));
+
+            dc.SetTextForeground(wxColour(90, 90, 90));
+            dc.DrawText(line, pad, y);
+        }
+    }
+
+    if (state_.connected) {
+        // Мощность (выход регулятора) — справа, под статусом, как имя
+        dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(wxColour(90, 90, 90));
+        const wxString out = wxString::Format("Мощность %.0f %%",
+                                              state_.output / 10.0);
+        const wxSize os = dc.GetTextExtent(out);
+        dc.DrawText(out, W - pad - os.x, y);
+    }
+    y += 17;
+
+    // --- Таблица программ ---
+    y += drawPrograms(dc, pad, y, W - pad * 2) + 4;
 
     // --- График ---
-    int btnAreaH = 24 + pad * 2;   // высота кнопок + отступы
-    int footerH  = 14;
-    int graphBottom = H - btnAreaH - footerH - pad;
+    const int footerH = 14;
+    const int graphBottom = H - kButtonsH - footerH - pad;
 
-    if (graphBottom > y + 20) {
+    if (graphBottom > y + 16) {
         graphRect_ = wxRect(pad, y, W - pad * 2, graphBottom - y);
         drawSparkline(dc, graphRect_);
     } else {
@@ -424,13 +532,12 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     }
 
     // --- Нижняя строка: время и ошибка ---
-    int footerY = H - btnAreaH - footerH;
+    const int footerY = H - kButtonsH - footerH;
     if (!state_.lastUpdate.empty()) {
         wxDateTime last;
-        last.ParseFormat(wxString::FromUTF8(state_.lastUpdate),
-                         "%Y-%m-%d %H:%M:%S");
-        bool fresh = last.IsValid() &&
-                     (wxDateTime::Now() - last).GetSeconds() < 15;
+        last.ParseFormat(wxString::FromUTF8(state_.lastUpdate), "%Y-%m-%d %H:%M:%S");
+        const bool fresh = last.IsValid() &&
+                           (wxDateTime::Now() - last).GetSeconds() < 15;
 
         dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_ITALIC,
                           wxFONTWEIGHT_NORMAL));

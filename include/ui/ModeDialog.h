@@ -6,7 +6,8 @@
 
 class ModeDialog : public wxDialog {
 public:
-    ModeDialog(wxWindow* parent, ModeRepository& repo);
+    // canEdit = false — только просмотр (оператор): кнопки правки отключены
+    ModeDialog(wxWindow* parent, ModeRepository& repo, bool canEdit = true);
 
 private:
     void createControls();
@@ -27,6 +28,7 @@ private:
 
     ModeRepository& repo_;
     std::vector<Mode> items_;
+    bool canEdit_ = true;
 
     wxListCtrl* list_;
     wxButton*   btnAdd_;

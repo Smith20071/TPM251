@@ -6,7 +6,8 @@
 
 class MaterialDialog : public wxDialog {
 public:
-    MaterialDialog(wxWindow* parent, MaterialRepository& repo);
+    // canEdit = false — только просмотр (оператор): кнопки правки отключены
+    MaterialDialog(wxWindow* parent, MaterialRepository& repo, bool canEdit = true);
 
 private:
     void createControls();
@@ -27,6 +28,7 @@ private:
 
     MaterialRepository& repo_;
     std::vector<Material> items_;
+    bool canEdit_ = true;
 
     wxListCtrl* list_;
     wxButton*   btnAdd_;

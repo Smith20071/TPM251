@@ -1,0 +1,78 @@
+#pragma once
+#include <wx/wx.h>
+#include <wx/thread.h>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <queue>
+#include <vector>
+#include "data/Models.h"
+#include "modbus/DeviceEvents.h"
+#include "modbus/DeviceState.h"
+#include "modbus/IModbusClient.h"
+
+// ============================================================
+//  Поток одного КАНАЛА связи.
+//  Владеет портом (RTU) или соединением (TCP) и опрашивает через
+//  него все свои приборы по кругу, переключая адрес.
+//  Один порт COM нельзя открыть дважды — поэтому владелец именно канал,
+//  а не отдельная печь.
+// ============================================================
+class ChannelThread : public wxThread {
+public:
+    ChannelThread(const Connection& connection,
+                  const std::vector<Device>& devices,
+                  int pollIntervalSec,
+                  wxEvtHandler* sink);
+    ~ChannelThread() override;
+
+    // RAII: копирование запрещено
+    ChannelThread(const ChannelThread&) = delete;
+    ChannelThread& operator=(const ChannelThread&) = delete;
+
+    int connectionId() const { return connection_.id; }
+    bool hasDevice(int deviceId) const;
+
+    void postCommand(int deviceId, const DeviceCommand& cmd);
+    DeviceState getState(int deviceId) const;
+    int connectedDevices() const;
+
+    void requestStop() { stopFlag_ = true; }
+
+protected:
+    ExitCode Entry() override;
+
+private:
+    // Всё, что относится к одной печи на канале
+    struct Worker {
+        Device      device;
+        DeviceState state;
+        mutable std::mutex stateMutex;
+        std::mutex         cmdMutex;
+        std::queue<DeviceCommand> commands;
+        int  prevMode = 0;
+        bool firstPoll = true;
+    };
+
+    std::unique_ptr<IModbusClient> makeClient() const;
+
+    bool ensureConnected();
+    void pollWorker(Worker& w);
+    bool processCommands(Worker& w);
+    bool readSlot(int slot, std::vector<Step>& out);
+
+    void updateState(Worker& w, const std::function<void(DeviceState&)>& fn);
+    void publishState(const Worker& w);
+    void publishResult(int deviceId, CommandType type, bool ok, const std::string& msg);
+    void publishError(int deviceId, const wxString& text);
+    void markAllDisconnected(const std::string& error);
+    void waitInterval();
+
+    Connection                  connection_;
+    std::vector<std::unique_ptr<Worker>> workers_;
+    int                         pollIntervalSec_;
+    wxEvtHandler*               sink_;
+    std::unique_ptr<IModbusClient> client_;
+    std::atomic<bool>           stopFlag_;
+};

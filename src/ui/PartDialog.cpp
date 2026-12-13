@@ -3,6 +3,7 @@
 #include "services/EventLog.h"
 #include "data/CurveRepository.h"
 #include "data/ExclusionRepository.h"
+#include "utils/Logger.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/notebook.h>
@@ -166,12 +167,19 @@ public:
                    double presetThickness = 0.0,
                    int  presetHardness = 0,
                    CurveRepository* curves = nullptr,
-                   ExclusionRepository* exclusions = nullptr)
+                   ExclusionRepository* exclusions = nullptr,
+                   bool allowLoad = true,
+                   DeviceManager* devices = nullptr,
+                   const std::vector<Device>& furnaces = std::vector<Device>())
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новый рецепт" : "Редактирование рецепта",
-                   wxDefaultPosition, wxSize(820, 720),
+                   wxDefaultPosition, wxSize(880, 720),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
         , p_(p)
+        , isNew_(isNew)
+        , allowLoad_(allowLoad)
+        , devices_(devices)
+        , furnaces_(furnaces)
         , defaults_(defaults)
         , presetMaterialId_(presetMaterialId)
         , presetModeId_(presetModeId)
@@ -325,11 +333,40 @@ private:
 
         v->Add(notebook_, 1, wxEXPAND | wxLEFT | wxRIGHT, 12);
 
+        // --- Загрузка в печь прямо из карточки ---
+        // Строка есть всегда, но кнопка активна только для рецепта из списка
+        // «Рецепты»: открытый из карты рецепт здесь только выбирают.
+        wxBoxSizer* sendRow = new wxBoxSizer(wxHORIZONTAL);
+
+        sendRow->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+                     0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+        furnaceChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& d : furnaces_)
+            furnaceChoice_->Append(wxString::FromUTF8(d.name));
+        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        sendRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+        sendRow->Add(new wxStaticText(this, wxID_ANY, "Программа ТРМ251:"),
+                     0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+        slotChoice_ = new wxChoice(this, wxID_ANY);
+        for (int i = 1; i <= 3; ++i)
+            slotChoice_->Append(wxString::Format("%d", i));
+        slotChoice_->SetSelection(0);
+        sendRow->Add(slotChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+        sendRow->AddStretchSpacer();
+
+        btnSend_ = new wxButton(this, wxID_ANY, "Загрузить в печь");
+        sendRow->Add(btnSend_, 0);
+
+        v->Add(sendRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0,
                wxEXPAND | wxALL, 8);
         SetSizer(v);
 
         Bind(wxEVT_BUTTON, &EditPartDialog::onOk,               this, wxID_OK);
+        Bind(wxEVT_BUTTON, &EditPartDialog::onSendToFurnace,     this, btnSend_->GetId());
         Bind(wxEVT_BUTTON, &EditPartDialog::onLoadFromDefaults, this,
              btnLoadFromDefaults_->GetId());
         Bind(wxEVT_CHOICE, &EditPartDialog::onMaterialOrModeChanged, this,
@@ -337,6 +374,8 @@ private:
         Bind(wxEVT_CHOICE, &EditPartDialog::onMaterialOrModeChanged, this,
              modeChoice_->GetId());
         nameCtrl_->SetFocus();
+
+        refreshSendState();
     }
 
     // ---------------- страница «Точки» ----------------
@@ -706,7 +745,104 @@ private:
         EndModal(wxID_OK);
     }
 
+    // Кнопка «Загрузить в печь» активна только там, где это уместно:
+    // рецепт из списка «Рецепты» уже сохранён и карточка не открыта из карты.
+    void refreshSendState() {
+        const bool canLoad = allowLoad_ && !isNew_
+                             && devices_ != nullptr && !furnaces_.empty();
+        btnSend_->Enable(canLoad);
+
+        if (!allowLoad_) {
+            btnSend_->SetToolTip(
+                "Карточка открыта из карты: в этом контексте рецепт только выбирают "
+                "для операции, поэтому загрузить его в печь отсюда нельзя.");
+        } else if (isNew_) {
+            btnSend_->SetToolTip(
+                "Сначала сохраните рецепт: загрузка в печь доступна для рецепта, "
+                "который уже есть в списке.");
+        } else if (devices_ == nullptr || furnaces_.empty()) {
+            btnSend_->SetToolTip(
+                "Нет включённых печей. Включите печь в меню Настройки -> Устройства.");
+        } else {
+            btnSend_->SetToolTip(
+                "Записать текущие шаги рецепта в выбранную программу прибора. "
+                "Остальные программы этой печи не изменяются.");
+        }
+    }
+
+    void onSendToFurnace(wxCommandEvent&) {
+        if (!allowLoad_ || isNew_ || !devices_ || furnaces_.empty()) return;
+
+        const int sel = furnaceChoice_->GetSelection();
+        if (sel == wxNOT_FOUND || sel >= static_cast<int>(furnaces_.size())) {
+            wxMessageBox("Выберите печь.", "Загрузка в печь",
+                         wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        const Device& dev = furnaces_[sel];
+        const int slot = slotChoice_->GetSelection() + 1;
+
+        // Отправляем то, что сейчас в форме: оператор может править рецепт
+        // и загрузить его, не сохраняя (сохранение — отдельное действие).
+        if (!collectToPart()) return;
+
+        const DeviceState st = devices_->getState(dev.id);
+        if (!st.connected) {
+            wxMessageBox(wxString::Format("Нет связи с печью \"%s\".\n%s",
+                             wxString::FromUTF8(dev.name),
+                             wxString::FromUTF8(st.error)),
+                         "Загрузка в печь", wxOK | wxICON_ERROR, this);
+            return;
+        }
+        // «Стоп» (0) и «Завершено» (3) — оба годятся: из завершения
+        // прибор снимается сам перед записью.
+        if (st.mode != 0 && st.mode != 3) {
+            wxMessageBox(wxString::Format("Прибор не в режиме «Стоп» (режим %d).\n"
+                                          "Остановите программу и повторите загрузку.",
+                                          st.mode),
+                         "Загрузка в печь", wxOK | wxICON_WARNING, this);
+            return;
+        }
+
+        const int answer = wxMessageBox(
+            wxString::Format("Загрузить рецепт \"%s\" в печь \"%s\", программа %d?\n\n"
+                             "Будут записаны текущие значения карточки: шагов %d.\n"
+                             "Остальные программы прибора не изменяются.",
+                             wxString::FromUTF8(p_.name), wxString::FromUTF8(dev.name),
+                             slot, static_cast<int>(p_.steps.size())),
+            "Загрузка в печь", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
+        if (answer != wxYES) return;
+
+        DeviceCommand cmd;
+        cmd.type  = CommandType::LoadProgram;
+        cmd.slot  = slot;
+        cmd.t_scl = 0;
+        cmd.steps = p_.steps;
+
+        Logger::info(wxString::Format(
+            "Отправка LoadProgram в печь %d: рецепт '%s', слот %d, шагов %d (карточка рецепта)",
+            dev.id, wxString::FromUTF8(p_.name), slot,
+            static_cast<int>(cmd.steps.size())));
+
+        EventLog::write(EventType::ProgramLoaded,
+            wxString::Format("Печь %d, программа %d: '%s'",
+                dev.id, slot, wxString::FromUTF8(p_.name)), dev.id);
+
+        devices_->sendCommand(dev.id, cmd);
+
+        wxMessageBox(wxString::Format(
+                         "Команда поставлена в очередь для печи \"%s\":\n"
+                         "рецепт \"%s\" -> программа %d.\n\n"
+                         "Результат записи появится в сообщениях по мере выполнения.",
+                         wxString::FromUTF8(dev.name), wxString::FromUTF8(p_.name), slot),
+                     "Загрузка в печь", wxOK | wxICON_INFORMATION, this);
+    }
+
     Part&                p_;
+    bool                 isNew_ = false;
+    bool                 allowLoad_ = true;
+    DeviceManager*       devices_ = nullptr;
+    std::vector<Device>  furnaces_;
     DefaultRepository&   defaults_;
     int                  presetMaterialId_;
     int                  presetModeId_;
@@ -730,6 +866,11 @@ private:
     wxSpinCtrl* holdCtrl_[kMaxSteps];
 
     wxButton* btnLoadFromDefaults_;
+
+    // Загрузка в печь из карточки
+    wxChoice* furnaceChoice_ = nullptr;
+    wxChoice* slotChoice_ = nullptr;
+    wxButton* btnSend_ = nullptr;
 
     // Закладки «Шаги» / «Точки»
     wxNotebook*   notebook_ = nullptr;
@@ -770,7 +911,7 @@ PartDialog::PartDialog(wxWindow* parent,
                        const std::vector<Device>& furnaces)
     : wxDialog(parent, wxID_ANY,
                allowLoad ? "Загрузка рецепта в печь" : "Выбор рецепта",
-               wxDefaultPosition, wxSize(1000, 600),
+               wxDefaultPosition, wxSize(1080, 620),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
     , materials_(materials)
@@ -854,37 +995,58 @@ void PartDialog::createControls() {
 
     v->Add(list_, 1, wxEXPAND | wxLEFT | wxRIGHT, 8);
 
-    // --- Нижняя часть: печь + слот + кнопки ---
-    wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
-
+    // --- Нижняя часть в две строки: сначала «куда грузить», потом кнопки ---
+    // Иначе на узком окне (и при масштабе экрана 125-150%) ряд кнопок
+    // не помещается и «Отмена» уезжает за край.
     if (allowLoad_) {
-        h->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
-               0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+        wxBoxSizer* loadRow = new wxBoxSizer(wxHORIZONTAL);
+
+        loadRow->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+                     0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
         furnaceChoice_ = new wxChoice(this, wxID_ANY);
         for (const auto& d : furnaces_)
             furnaceChoice_->Append(wxString::FromUTF8(d.name));
         if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
         furnaceChoice_->SetToolTip("В какую печь загрузить рецепт. В списке только включённые печи.");
-        h->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
+        loadRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
+
+        if (presetSlot_ == 0) {
+            loadRow->Add(new wxStaticText(this, wxID_ANY, "Программа ТРМ251:"),
+                         0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+            slotChoice_ = new wxChoice(this, wxID_ANY);
+            slotChoice_->Append("1");
+            slotChoice_->Append("2");
+            slotChoice_->Append("3");
+            slotChoice_->SetSelection(0);
+            slotChoice_->SetToolTip(
+                "В какую программу прибора записать рецепт. Остальные программы "
+                "не изменяются.");
+            loadRow->Add(slotChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
+        } else {
+            slotChoice_ = nullptr;
+            selectedSlot_ = presetSlot_ > 0 ? presetSlot_ : 1;
+        }
+
+        loadRow->AddStretchSpacer();
+
+        // Главная кнопка — в той же строке, что выбор печи и программы
+        btnLoad_ = new wxButton(this, wxID_OK, "Загрузить в печь");
+        btnLoad_->SetToolTip(
+            "Записать выбранный рецепт в выбранную программу прибора. "
+            "Остальные программы этой печи не изменяются.");
+        loadRow->Add(btnLoad_, 0, wxALIGN_CENTER_VERTICAL);
+
+        v->Add(loadRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
     } else {
         furnaceChoice_ = nullptr;
-    }
-
-    if (allowLoad_ && presetSlot_ == 0) {
-        h->Add(new wxStaticText(this, wxID_ANY, "Программа ТРМ251:"),
-               0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
-
-        slotChoice_ = new wxChoice(this, wxID_ANY);
-        slotChoice_->Append("1");
-        slotChoice_->Append("2");
-        slotChoice_->Append("3");
-        slotChoice_->SetSelection(0);
-        h->Add(slotChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
-    } else {
         slotChoice_ = nullptr;
         selectedSlot_ = presetSlot_ > 0 ? presetSlot_ : 1;
+        btnLoad_ = nullptr;
     }
+
+    wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
 
     btnAdd_    = new wxButton(this, wxID_ANY, "Добавить");
     btnCopy_   = new wxButton(this, wxID_ANY, "Копировать");
@@ -900,10 +1062,9 @@ void PartDialog::createControls() {
 
     h->AddStretchSpacer();
 
-    if (allowLoad_) {
-        btnLoad_ = new wxButton(this, wxID_OK, "Загрузить в печь");
-        h->Add(btnLoad_, 0, wxRIGHT, 6);
-    } else {
+    // В режиме выбора (рецепт для операции карты) кнопка «Выбрать» остаётся
+    // здесь: строки с выбором печи и программы в этом режиме нет.
+    if (!allowLoad_) {
         btnLoad_ = new wxButton(this, wxID_OK, "Выбрать");
         h->Add(btnLoad_, 0, wxRIGHT, 6);
     }
@@ -1085,7 +1246,8 @@ void PartDialog::onAdd(wxCommandEvent&) {
     // Материал и режим подставляем те, ради которых открыли список
     EditPartDialog dlg(this, p, true, materials_, modes_, cooling_, defaults_,
                        false, presetMaterialId_, presetModeId_, presetThickness_,
-                       presetHardness_, curves_, exclusions_);
+                       presetHardness_, curves_, exclusions_,
+                       allowLoad_, devices_, furnaces_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.insert(p)) {
         wxMessageBox("Не удалось добавить рецепт:\n" + wxString::FromUTF8(repo_.lastError()),
@@ -1122,7 +1284,7 @@ void PartDialog::onCopy(wxCommandEvent&) {
     copy.created_at.clear();
     copy.updated_at.clear();
 
-    EditPartDialog dlg(this, copy, true, materials_, modes_, cooling_, defaults_, true, 0, 0, 0.0, presetHardness_, curves_, exclusions_);
+    EditPartDialog dlg(this, copy, true, materials_, modes_, cooling_, defaults_, true, 0, 0, 0.0, presetHardness_, curves_, exclusions_, allowLoad_, devices_, furnaces_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.insert(copy)) {
         wxMessageBox("Не удалось создать копию:\n" + wxString::FromUTF8(repo_.lastError()),
@@ -1140,7 +1302,7 @@ void PartDialog::onEdit(wxCommandEvent&) {
     Part* p = selectedPartPtr();
     if (!p) return;
     Part copy = *p;
-    EditPartDialog dlg(this, copy, false, materials_, modes_, cooling_, defaults_, false, 0, 0, 0.0, presetHardness_, curves_, exclusions_);
+    EditPartDialog dlg(this, copy, false, materials_, modes_, cooling_, defaults_, false, 0, 0, 0.0, presetHardness_, curves_, exclusions_, allowLoad_, devices_, furnaces_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
