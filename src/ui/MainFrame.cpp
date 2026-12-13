@@ -469,7 +469,7 @@ void MainFrame::onParts(wxCommandEvent&) {
     }
 
     PartDialog dlg(this, repo, materials, modes, cooling, defaults,
-                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions, &devices_, furnaces);
+                   true, 0, 0, 0, 0.0, 0, 0, &curves, &exclusions, &devices_, furnaces);
     dlg.SetTitle("Список рецептов");
     if (dlg.ShowModal() != wxID_OK) return;
     if (dlg.selectedDeviceId() <= 0) return;

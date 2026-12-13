@@ -905,6 +905,7 @@ PartDialog::PartDialog(wxWindow* parent,
                        int  presetModeId,
                        double presetThickness,
                        int  presetHardness,
+                       int  presetPartId,
                        CurveRepository*     curves,
                        ExclusionRepository* exclusions,
                        DeviceManager*       devices,
@@ -924,6 +925,7 @@ PartDialog::PartDialog(wxWindow* parent,
     , presetModeId_(presetModeId)
     , presetThickness_(presetThickness)
     , presetHardness_(presetHardness)
+    , presetPartId_(presetPartId)
     , curves_(curves)
     , exclusions_(exclusions)
     , devices_(devices)
@@ -949,6 +951,33 @@ PartDialog::PartDialog(wxWindow* parent,
     }
 
     reloadList();
+
+    // Список открыли ради конкретного рецепта (клик по ячейке «Рецепт» в карте):
+    // показываем и выделяем его. Если фильтры «Материал»/«Режим» его не
+    // пропускают (у рецепта другой режим, чем у операции карты), сбрасываем
+    // их на «Все» - иначе оператор опять его не найдёт.
+    if (presetPartId_ > 0) {
+        bool inList = false;
+        for (const auto& p : filtered_)
+            if (p.id == presetPartId_) { inList = true; break; }
+
+        if (!inList) {
+            if (materialFilter_->GetCount() > 0) materialFilter_->SetSelection(0);
+            if (modeFilter_->GetCount() > 0)     modeFilter_->SetSelection(0);
+            applyFilters();
+            applySort();
+            fillList();
+        }
+        selectById(presetPartId_, true);
+
+        // В конструкторе диалог ещё не показан, а sizer не разложен: размер
+        // списка нулевой, и прокрутка к строке может не сработать. Повторяем
+        // выделение, когда окно уже на экране.
+        CallAfter([this] {
+            if (IsShown()) selectById(presetPartId_, true);
+        });
+    }
+
     CentreOnParent();
 }
 
@@ -1175,27 +1204,65 @@ Part* PartDialog::selectedPartPtr() {
     return &filtered_[sel];
 }
 
+int PartDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return 0;
+    return filtered_[sel].id;
+}
+
+// Выделить рецепт по id после перезагрузки списка и прокрутить к нему.
+// Строки в list_ идут в том же порядке, что и filtered_, поэтому номер
+// строки - это индекс в filtered_.
+void PartDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < filtered_.size(); ++i) {
+            if (filtered_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        // EnsureVisible не двигает список, если строка уже видна:
+        // откуда ушли - туда и вернулись.
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void PartDialog::onFilterText(wxCommandEvent&) {
+    const int keepId = selectedId();
     applyFilters();
     applySort();
     fillList();
-    updateButtons();
+    // Фокус оставляем в поле фильтра: оператор продолжает печатать
+    selectById(keepId, false);
 }
 
 void PartDialog::onFilterChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
     applyFilters();
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void PartDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
     int col = event.GetColumn();
     if (col == sortColumn_) sortAsc_ = !sortAsc_;
     else { sortColumn_ = col; sortAsc_ = true; }
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void PartDialog::onSelectionChanged(wxListEvent&) {
@@ -1261,17 +1328,7 @@ void PartDialog::onAdd(wxCommandEvent&) {
     reloadList();
 
     // Выделяем только что созданный рецепт, чтобы его сразу можно было выбрать
-    for (size_t i = 0; i < filtered_.size(); ++i) {
-        if (filtered_[i].id == p.id) {
-            const long idx = static_cast<long>(i);
-            list_->SetItemState(idx,
-                                wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
-                                wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
-            list_->EnsureVisible(idx);
-            break;
-        }
-    }
-    updateButtons();
+    selectById(p.id, true);
 }
 
 void PartDialog::onCopy(wxCommandEvent&) {
@@ -1296,14 +1353,21 @@ void PartDialog::onCopy(wxCommandEvent&) {
             copy.id, wxString::FromUTF8(copy.name.c_str()),
             p->id, wxString::FromUTF8(p->name.c_str())));
     reloadList();
+    // Выделяем копию: обычно её и правят следом
+    selectById(copy.id, true);
 }
 
 void PartDialog::onEdit(wxCommandEvent&) {
     Part* p = selectedPartPtr();
     if (!p) return;
+    const int keepId = p->id;   // id при правке не меняется: по нему и вернёмся
     Part copy = *p;
     EditPartDialog dlg(this, copy, false, materials_, modes_, cooling_, defaults_, false, 0, 0, 0.0, presetHardness_, curves_, exclusions_, allowLoad_, devices_, furnaces_);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -1320,11 +1384,25 @@ void PartDialog::onEdit(wxCommandEvent&) {
         EventLog::write(EventType::PartUpdated,
             wxString::Format("ID %d '%s': %s", p->id, wxString::FromUTF8(p->name.c_str()), ch));
     reloadList();
+    // Возвращаемся на ту же строку: рецепт мог переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void PartDialog::onRemove(wxCommandEvent&) {
     Part* p = selectedPartPtr();
     if (!p) return;
+
+    // Соседняя строка: её выделим после скрытия (следующую, а если скрыли
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(filtered_.size()))
+            neighborId = filtered_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = filtered_[sel - 1].id;
+    }
+
     int answer = wxMessageBox(
         wxString::Format("Скрыть рецепт \"%s\"?\n\n"
                          "Рецепт исчезнет из списков, но останется в базе, "
@@ -1340,6 +1418,7 @@ void PartDialog::onRemove(wxCommandEvent&) {
     EventLog::write(EventType::PartHidden,
         wxString::Format("ID %d '%s'", p->id, wxString::FromUTF8(p->name.c_str())));
     reloadList();
+    selectById(neighborId, true);
 }
 
 void PartDialog::onClose(wxCommandEvent&) {

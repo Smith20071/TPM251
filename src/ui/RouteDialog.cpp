@@ -487,11 +487,25 @@ private:
         PartDialog dlg(this, parts_, materials_, modes_, cooling_, defaults_,
                        false, row + 1, currentMaterialId(), modeIds_[row],
                        thicknessCtrl_->GetValue(), hardTargetCtrl_->GetValue(),
+                       partIds_[row],   // текущий рецепт операции - его и выделим
                        curves_, exclusions_);
-        if (dlg.ShowModal() != wxID_OK) return;
+        if (dlg.ShowModal() != wxID_OK) {
+            // Отмена: карта не менялась, но курсор вернём в ту же ячейку
+            if (row < opsGrid_->GetNumberRows()) {
+                opsGrid_->SetGridCursor(row, 2);
+                opsGrid_->SetFocus();
+            }
+            return;
+        }
 
         partIds_[row] = dlg.selectedPart().id;
         refreshOpsList();
+
+        // Карта тоже не должна терять место: курсор на той же ячейке «Рецепт»
+        if (row < opsGrid_->GetNumberRows()) {
+            opsGrid_->SetGridCursor(row, 2);
+            opsGrid_->SetFocus();
+        }
     }
 
     void showPartNotes(int row) {
@@ -956,6 +970,40 @@ Route* RouteDialog::selectedRoute() {
     return &filtered_[sel];
 }
 
+int RouteDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return 0;
+    return filtered_[sel].id;
+}
+
+// Выделить карту по id после перезагрузки списка и прокрутить к ней.
+// Строки в list_ идут в том же порядке, что и filtered_, поэтому номер
+// строки - это индекс в filtered_.
+void RouteDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < filtered_.size(); ++i) {
+            if (filtered_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        // EnsureVisible не двигает список, если строка уже видна:
+        // откуда ушли - туда и вернулись.
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void RouteDialog::onAdd(wxCommandEvent&) {
     Route r;
     EditRouteDialog dlg(this, r, true, parts_, materials_, modes_, cooling_, defaults_, defaultRoutes_, repo_, devices_, furnaces_, curves_, exclusions_);
@@ -966,20 +1014,29 @@ void RouteDialog::onAdd(wxCommandEvent&) {
         return;
     }
     reloadList();
+    // Выделяем только что созданную карту
+    selectById(r.id, true);
 }
 
 void RouteDialog::onEdit(wxCommandEvent&) {
     Route* r = selectedRoute();
     if (!r) return;
+    const int keepId = r->id;   // id при правке не меняется: по нему и вернёмся
     Route copy = *r;
     EditRouteDialog dlg(this, copy, false, parts_, materials_, modes_, cooling_, defaults_, defaultRoutes_, repo_, devices_, furnaces_, curves_, exclusions_);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
     reloadList();
+    // Возвращаемся на ту же строку: карта могла переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void RouteDialog::onCopy(wxCommandEvent&) {
@@ -1006,11 +1063,24 @@ void RouteDialog::onCopy(wxCommandEvent&) {
         wxString::Format("Карта '%s' (копия '%s')",
             wxString::FromUTF8(r->name), wxString::FromUTF8(copy.name)));
     reloadList();
+    // Выделяем копию: обычно её и правят следом
+    selectById(copy.id, true);
 }
 
 void RouteDialog::onRemove(wxCommandEvent&) {
     Route* r = selectedRoute();
     if (!r) return;
+
+    // Соседняя строка: её выделим после удаления (следующую, а если удалили
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(filtered_.size()))
+            neighborId = filtered_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = filtered_[sel - 1].id;
+    }
 
     int answer = wxMessageBox(
         wxString::Format("Удалить карту \"%s\"?", wxString::FromUTF8(r->name)),
@@ -1023,6 +1093,7 @@ void RouteDialog::onRemove(wxCommandEvent&) {
         return;
     }
     reloadList();
+    selectById(neighborId, true);
 }
 
 void RouteDialog::onLoadRoute(wxCommandEvent&) {
@@ -1058,27 +1129,31 @@ void RouteDialog::onSelectionChanged(wxListEvent&) {
 }
 
 void RouteDialog::onFilterText(wxCommandEvent&) {
+    const int keepId = selectedId();
     applyFilters();
     applySort();
     fillList();
-    updateButtons();
+    // Фокус оставляем в поле фильтра: оператор продолжает печатать
+    selectById(keepId, false);
 }
 
 void RouteDialog::onFilterChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
     applyFilters();
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void RouteDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
     const int col = event.GetColumn();
     if (col == sortColumn_) sortAsc_ = !sortAsc_;
     else { sortColumn_ = col; sortAsc_ = true; }
 
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void RouteDialog::onItemActivated(wxListEvent&) {

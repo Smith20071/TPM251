@@ -28,6 +28,7 @@ public:
                int  presetModeId = 0,      // 0 = все
                double presetThickness = 0.0,  // 0 = не подставлять (толщина из карты)
                int  presetHardness = 0,       // целевая твёрдость карты, 0 = нет
+               int  presetPartId = 0,         // текущий рецепт строки карты, 0 = нет
                CurveRepository*     curves = nullptr,
                ExclusionRepository* exclusions = nullptr,
                DeviceManager*       devices = nullptr,
@@ -46,6 +47,8 @@ private:
     void fillList();
     void updateButtons();
     Part* selectedPartPtr();
+    int  selectedId();                     // id выделенного рецепта или 0
+    void selectById(int id, bool focus);   // выделить, прокрутить, (опц.) фокус
 
     void onAdd(wxCommandEvent&);
     void onCopy(wxCommandEvent&);
@@ -72,6 +75,7 @@ private:
     int  presetModeId_;
     double presetThickness_;
     int  presetHardness_;
+    int  presetPartId_;
     CurveRepository*     curves_;
     ExclusionRepository* exclusions_;
     DeviceManager*       devices_;

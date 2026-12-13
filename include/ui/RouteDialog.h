@@ -38,6 +38,8 @@ private:
     void fillList();
     void updateButtons();
     Route* selectedRoute();
+    int  selectedId();                     // id выделенной карты или 0
+    void selectById(int id, bool focus);   // выделить, прокрутить, (опц.) фокус
 
     void onAdd(wxCommandEvent&);
     void onEdit(wxCommandEvent&);
