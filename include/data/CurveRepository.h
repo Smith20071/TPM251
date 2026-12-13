@@ -11,8 +11,18 @@ public:
     // Все точки для марки (сортировка по температуре)
     bool listByMaterial(int materialId, std::vector<CurvePoint>& out);
 
+    // Точки для марки и конкретного режима отпуска.
+    // modeId = 0 — все режимы марки.
+    bool listByMaterialMode(int materialId, int modeId, std::vector<CurvePoint>& out);
+
     // Все точки (для отладки / админского просмотра)
     bool listAll(std::vector<CurvePoint>& out);
+
+    // Кусочно-линейная интерполяция: температура отпуска для заданной твёрдости.
+    // points — точки одного режима, отсортированные по температуре.
+    // Возвращает false, если твёрдость вне диапазона точек.
+    static bool tempForHardness(const std::vector<CurvePoint>& points,
+                                double targetHrc, int& outTemp);
 
     // Вставить точку
     bool insert(CurvePoint& out);

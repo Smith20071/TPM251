@@ -82,6 +82,7 @@ struct Part {
     int         mode_id = 0;
     int         cooling_id = 0;
     double      thickness = 0.0;   // мм, 0 = не указана
+    bool        hidden = false;    // скрыт: не виден в списках, но остаётся в базе
     std::string notes;
     std::string created_at;
     std::string updated_at;
@@ -105,6 +106,9 @@ struct Default {
     int         material_id = 0;
     int         mode_id = 0;
     int         cooling_id = 0;
+    int         hard_min = 0;       // ожидаемая твёрдость после операции, HRC
+    int         hard_max = 0;
+    std::string hard_sign;          // «пов.», «оценка», «не нормируется» и т.п.
     bool        hidden = false;
     std::string notes;        // большой текст из справочника
     std::string created_at;
@@ -128,10 +132,17 @@ struct Default {
 struct CurvePoint {
     int         id = 0;
     int         material_id = 0;
+    int         mode_id = 0;        // режим отпуска: низкий/средний/высокий
     int         temp = 0;           // температура отпуска, °C
     double      hardness = 0.0;     // твёрдость, HRC
+    int         hard_min = 0;       // справочный диапазон твёрдости для этой точки
+    int         hard_max = 0;
+    double      hold_h = 0.0;       // выдержка отпуска, ч
+    int         section_mm = 0;     // сечение образца, мм
+    std::string quench;             // условия закалки, при которых получена точка
     int         src = 0;            // 0 = пользовательская, >0 = справочная
     std::string src_name;           // «Пользовательская», «Марочник», ...
+    std::string status;             // active / исключена
     std::string notes;
 };
 
@@ -144,7 +155,10 @@ struct Exclusion {
     int         mode_id = 0;
     int         temp_from = 0;
     int         temp_to = 0;
-    std::string warning;            // текст предупреждения
+    std::string kind;               // «Жёсткий запрет», «Условное ограничение» и т.п.
+    std::string warning;            // текст предупреждения оператору
+    std::string trust;              // достоверность источника
+    std::string source;             // источник
 };
 
 // ============================================================

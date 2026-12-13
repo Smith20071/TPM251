@@ -2,14 +2,39 @@
 #include "ui/PartDialog.h"
 #include "ui/SelectDefaultRouteDialog.h"
 #include "services/EventLog.h"
+#include "utils/Logger.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
+#include <wx/grid.h>
+#include <wx/combobox.h>
+#include <wx/textctrl.h>
+
+// ============================================================
+//  Вспомогательный диалог: просмотр полного текста примечания
+// ============================================================
+namespace {
+
+class NoteViewDialog : public wxDialog {
+public:
+    NoteViewDialog(wxWindow* parent, const wxString& title, const wxString& text)
+        : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxSize(640, 420),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
+    {
+        wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+        wxTextCtrl* textCtrl = new wxTextCtrl(this, wxID_ANY, text,
+                                              wxDefaultPosition, wxDefaultSize,
+                                              wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
+        v->Add(textCtrl, 1, wxEXPAND | wxALL, 8);
+        v->Add(CreateButtonSizer(wxOK), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
+        SetSizer(v);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); }, wxID_OK);
+        CentreOnParent();
+    }
+};
 
 // ============================================================
 //  Вспомогательный диалог: редактирование одной карты
 // ============================================================
-namespace {
-
 class EditRouteDialog : public wxDialog {
 public:
     EditRouteDialog(wxWindow* parent, Route& r, bool isNew,
@@ -19,10 +44,14 @@ public:
                     CoolingRepository& cooling,
                     DefaultRepository& defaults,
                     DefaultRouteRepository& defaultRoutes,
-                    RouteRepository& routeRepo)
+                    RouteRepository& routeRepo,
+                    DeviceManager* devices,
+                    const std::vector<Device>& furnaces,
+                    CurveRepository* curves,
+                    ExclusionRepository* exclusions)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новая карта" : "Редактирование карты",
-                   wxDefaultPosition, wxSize(900, 700),
+                   wxDefaultPosition, wxSize(940, 700),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
         , r_(r)
         , parts_(parts)
@@ -32,17 +61,25 @@ public:
         , defaults_(defaults)
         , defaultRoutes_(defaultRoutes)
         , routeRepo_(routeRepo)
+        , devices_(devices)
+        , furnaces_(furnaces)
+        , curves_(curves)
+        , exclusions_(exclusions)
     {
         materials.listVisible(materials_list_);
         modes.listVisible(modes_list_);
 
-        // Копируем скелет и рецепты из r_
-        modeIds_[0] = r.mode1_id;
-        modeIds_[1] = r.mode2_id;
-        modeIds_[2] = r.mode3_id;
-        partIds_[0] = r.part1_id;
-        partIds_[1] = r.part2_id;
-        partIds_[2] = r.part3_id;
+        // Скелет и рецепты из r_. Номер строки = номер программы,
+        // поэтому пустые строки «в середине» не выкидываем.
+        const int m[3] = { r.mode1_id, r.mode2_id, r.mode3_id };
+        const int p[3] = { r.part1_id, r.part2_id, r.part3_id };
+        int last = -1;
+        for (int i = 0; i < 3; ++i)
+            if (m[i] > 0 || p[i] > 0) last = i;
+        for (int i = 0; i <= last; ++i) {
+            modeIds_.push_back(m[i]);
+            partIds_.push_back(p[i]);
+        }
 
         createControls();
         fillFromRoute(r_);
@@ -85,25 +122,30 @@ private:
         // --- Область «Тех.карта» ---
         wxStaticBoxSizer* box = new wxStaticBoxSizer(wxVERTICAL, this, "Тех.карта");
 
-        // Таблица операций
-        opsList_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 150),
-                                  wxLC_REPORT | wxLC_SINGLE_SEL);
-        opsList_->AppendColumn("№",        wxLIST_FORMAT_RIGHT, 40);
-        opsList_->AppendColumn("Режим",    wxLIST_FORMAT_LEFT, 200);
-        opsList_->AppendColumn("Рецепт",   wxLIST_FORMAT_LEFT, 300);
-        opsList_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 250);
+        opsGrid_ = new wxGrid(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 170));
+        opsGrid_->CreateGrid(0, 4);
+        opsGrid_->SetRowLabelSize(0);
+        opsGrid_->SetColLabelValue(0, "№");
+        opsGrid_->SetColLabelValue(1, "Режим");
+        opsGrid_->SetColLabelValue(2, "Рецепт");
+        opsGrid_->SetColLabelValue(3, "Примечание");
+        opsGrid_->SetColSize(0, 40);
+        opsGrid_->SetColSize(1, 210);
+        opsGrid_->SetColSize(2, 300);
+        opsGrid_->SetColSize(3, 300);
+        opsGrid_->SetDefaultRowSize(26);
 
-        box->Add(opsList_, 1, wxEXPAND | wxALL, 6);
+        box->Add(opsGrid_, 1, wxEXPAND | wxALL, 6);
 
         // Кнопки под таблицей
         wxBoxSizer* opsButtons = new wxBoxSizer(wxHORIZONTAL);
-        btnAddOp_     = new wxButton(this, wxID_ANY, "Добавить");
-        btnDeleteOp_  = new wxButton(this, wxID_ANY, "Удалить");
-        btnFromCatalog_ = new wxButton(this, wxID_ANY, "Справочник");
+        btnAddOp_       = new wxButton(this, wxID_ANY, "Добавить");
+        btnDeleteOp_    = new wxButton(this, wxID_ANY, "Удалить");
+        btnFromCatalog_ = new wxButton(this, wxID_ANY, "Подобрать");
 
-        btnAddOp_->SetToolTip("Добавить новую операцию (с выбором режима).");
+        btnAddOp_->SetToolTip("Добавить строку операции (не более трёх — по числу программ ТРМ251).");
         btnDeleteOp_->SetToolTip("Удалить выбранную операцию.");
-        btnFromCatalog_->SetToolTip("Подобрать карту из справочника (default_routes).");
+        btnFromCatalog_->SetToolTip("Заполнить скелет карты из справочника по материалу и целевой твёрдости.");
 
         opsButtons->Add(btnAddOp_,        0, wxRIGHT, 6);
         opsButtons->Add(btnDeleteOp_,     0, wxRIGHT, 6);
@@ -112,28 +154,96 @@ private:
 
         box->Add(opsButtons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
-        v->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT, 12);
+        // proportion = 1: при растягивании окна таблица занимает всё лишнее место
+        v->Add(box, 1, wxEXPAND | wxLEFT | wxRIGHT, 12);
 
         // --- Примечание карты ---
         wxStaticBoxSizer* noteBox = new wxStaticBoxSizer(wxVERTICAL, this, "Примечание карты");
         notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 80),
+                                    wxDefaultPosition, wxSize(-1, 90),
                                     wxTE_MULTILINE | wxTE_RICH2);
         noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
-        v->Add(noteBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+        v->Add(noteBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
+        // --- Отправка карты в прибор ---
+        wxBoxSizer* sendRow = new wxBoxSizer(wxHORIZONTAL);
+        sendRow->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+                     0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+        furnaceChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& d : furnaces_)
+            furnaceChoice_->Append(wxString::FromUTF8(d.name));
+        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        sendRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+        btnSend_ = new wxButton(this, wxID_ANY, "Отправить в печь");
+        btnSend_->SetToolTip(
+            "Записать рецепты карты в прибор: операция 1 -> программа 1, "
+            "операция 2 -> программа 2, операция 3 -> программа 3. "
+            "Пустые операции обнуляют соответствующую программу прибора.");
+        sendRow->AddStretchSpacer();
+        sendRow->Add(btnSend_, 0);
+
+        v->Add(sendRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         // --- Кнопки OK / Cancel ---
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
         SetSizer(v);
 
         // --- События ---
-        Bind(wxEVT_BUTTON, &EditRouteDialog::onOk,        this, wxID_OK);
-        Bind(wxEVT_BUTTON, &EditRouteDialog::onAddOp,     this, btnAddOp_->GetId());
-        Bind(wxEVT_BUTTON, &EditRouteDialog::onDeleteOp,  this, btnDeleteOp_->GetId());
+        Bind(wxEVT_BUTTON, &EditRouteDialog::onOk,          this, wxID_OK);
+        Bind(wxEVT_BUTTON, &EditRouteDialog::onAddOp,       this, btnAddOp_->GetId());
+        Bind(wxEVT_BUTTON, &EditRouteDialog::onDeleteOp,    this, btnDeleteOp_->GetId());
         Bind(wxEVT_BUTTON, &EditRouteDialog::onFromCatalog, this, btnFromCatalog_->GetId());
-        Bind(wxEVT_LIST_ITEM_ACTIVATED, &EditRouteDialog::onOpActivated, this, opsList_->GetId());
+        Bind(wxEVT_BUTTON, &EditRouteDialog::onSend,        this, btnSend_->GetId());
+        Bind(wxEVT_GRID_CELL_LEFT_CLICK, &EditRouteDialog::onGridLeftClick,   this, opsGrid_->GetId());
+        Bind(wxEVT_GRID_CELL_CHANGED,    &EditRouteDialog::onGridCellChanged, this, opsGrid_->GetId());
+
+        // Колонки пересчитываем при изменении размера таблицы
+        opsGrid_->Bind(wxEVT_SIZE, &EditRouteDialog::onGridSize, this);
+
+        // Отправка доступна, только если карточке передали печи
+        btnSend_->Enable(devices_ != nullptr && !furnaces_.empty());
 
         nameCtrl_->SetFocus();
+        CallAfter([this] { layoutColumns(); });
+    }
+
+    // --- Имена сущностей по id ---
+    wxString modeName(int modeId) const {
+        for (const auto& m : modes_list_)
+            if (m.id == modeId) return wxString::FromUTF8(m.name);
+        return modeId > 0 ? wxString("(режим не найден)") : wxString();
+    }
+
+    wxString partName(int partId) const {
+        if (partId <= 0) return "(не заполнено)";
+        Part p;
+        if (parts_.getById(partId, p)) return wxString::FromUTF8(p.name);
+        return "(рецепт не найден)";
+    }
+
+    wxString partNotes(int partId) const {
+        if (partId <= 0) return wxString();
+        Part p;
+        if (!parts_.getById(partId, p)) return wxString();
+        return wxString::FromUTF8(p.notes);
+    }
+
+    // Текст примечания для ячейки: без переносов строк, целиком
+    // (ячейка обрезает сама по ширине колонки)
+    wxString partNotesCell(int partId) const {
+        wxString full = partNotes(partId);
+        full.Replace("\r\n", " ");
+        full.Replace("\n", " ");
+        full.Replace("\r", " ");
+        return full;
+    }
+
+    int currentMaterialId() const {
+        int sel = materialChoice_->GetSelection();
+        if (sel == wxNOT_FOUND || sel >= static_cast<int>(materials_list_.size())) return 0;
+        return materials_list_[sel].id;
     }
 
     void fillFromRoute(const Route& r) {
@@ -152,145 +262,305 @@ private:
     }
 
     void refreshOpsList() {
-        opsList_->DeleteAllItems();
+        const int rows = static_cast<int>(modeIds_.size());
+        const int old  = opsGrid_->GetNumberRows();
 
-        long row = 0;
-        for (int i = 0; i < 3; ++i) {
-            if (modeIds_[i] == 0) continue;
+        opsGrid_->BeginBatch();
+        if (old > 0) opsGrid_->DeleteRows(0, old);
+        if (rows > 0) opsGrid_->AppendRows(rows);
 
-            wxString modeName = "(режим не найден)";
-            for (const auto& m : modes_list_)
-                if (m.id == modeIds_[i]) { modeName = wxString::FromUTF8(m.name); break; }
-
-            wxString partName = "(не заполнено)";
-            if (partIds_[i] > 0) {
-                Part p;
-                if (parts_.getById(partIds_[i], p))
-                    partName = wxString::FromUTF8(p.name);
-                else
-                    partName = "(рецепт не найден)";
-            }
-
-            long id = opsList_->InsertItem(row, wxString::Format("%d", row + 1));
-            opsList_->SetItem(id, 1, modeName);
-            opsList_->SetItem(id, 2, partName);
-            opsList_->SetItem(id, 3, "");
-            ++row;
-        }
-    }
-
-    void onAddOp(wxCommandEvent&) {
-        // Найти первый свободный слот
-        int freeIdx = -1;
-        for (int i = 0; i < 3; ++i) {
-            if (modeIds_[i] == 0) { freeIdx = i; break; }
-        }
-        if (freeIdx < 0) {
-            wxMessageBox("Все 3 операции уже заполнены.", "Добавление",
-                         wxOK | wxICON_INFORMATION, this);
-            return;
-        }
-
-        // Выбор режима
+        // Список режимов для выпадающего списка
         wxArrayString modeNames;
         for (const auto& m : modes_list_)
             modeNames.Add(wxString::FromUTF8(m.name));
 
-        int sel = wxGetSingleChoiceIndex("Выберите режим для новой операции:",
-                                         "Добавление операции", modeNames, this);
-        if (sel < 0) return;
+        for (int i = 0; i < rows; ++i) {
+            opsGrid_->SetCellValue(i, 0, wxString::Format("%d", i + 1));
+            opsGrid_->SetReadOnly(i, 0, true);
 
-        modeIds_[freeIdx] = modes_list_[sel].id;
-        partIds_[freeIdx] = 0;
+            // Режим: пусто либо имя, редактируется выбором из списка
+            opsGrid_->SetCellValue(i, 1, modeName(modeIds_[i]));
+            {
+                wxGridCellAttr* attr = new wxGridCellAttr();
+                if (!modeNames.IsEmpty())
+                    attr->SetEditor(new wxGridCellChoiceEditor(modeNames, false));
+                opsGrid_->SetAttr(i, 1, attr);
+            }
+            opsGrid_->SetReadOnly(i, 1, modeNames.IsEmpty());
+
+            opsGrid_->SetCellValue(i, 2, partName(partIds_[i]));
+            opsGrid_->SetReadOnly(i, 2, true);
+
+            opsGrid_->SetCellValue(i, 3, partNotesCell(partIds_[i]));
+            opsGrid_->SetReadOnly(i, 3, true);
+        }
+        opsGrid_->EndBatch();
+        opsGrid_->Refresh();
+
+        if (rows > 0) opsGrid_->SetGridCursor(rows - 1, 1);
+        btnAddOp_->Enable(rows < 3);
+        btnDeleteOp_->Enable(rows > 0);
+    }
+
+    int selectedRow() const {
+        int row = opsGrid_->GetGridCursorRow();
+        if (row < 0 || row >= static_cast<int>(modeIds_.size())) return -1;
+        return row;
+    }
+
+    void onGridLeftClick(wxGridEvent& event) {
+        const int row = event.GetRow();
+        const int col = event.GetCol();
+        if (row < 0 || row >= static_cast<int>(modeIds_.size())) { event.Skip(); return; }
+
+        if (col == 1) {
+            // Режим: сразу открыть выпадающий список
+            opsGrid_->SetGridCursor(row, col);
+            opsGrid_->EnableCellEditControl();
+            wxGridCellEditor* ed = opsGrid_->GetCellEditor(row, col);
+            if (ed) {
+                if (wxComboBox* cb = dynamic_cast<wxComboBox*>(ed->GetControl()))
+                    cb->Popup();
+            }
+            return;
+        }
+        if (col == 2) {
+            // Рецепт: открыть список рецептов с предустановленными фильтрами
+            openPartPicker(row);
+            return;
+        }
+        if (col == 3) {
+            // Примечание: показать полный текст
+            showPartNotes(row);
+            return;
+        }
+        event.Skip();
+    }
+
+    void onGridCellChanged(wxGridEvent& event) {
+        const int row = event.GetRow();
+        const int col = event.GetCol();
+        if (col != 1 || row < 0 || row >= static_cast<int>(modeIds_.size())) {
+            event.Skip();
+            return;
+        }
+        const wxString value = opsGrid_->GetCellValue(row, col);
+        int id = 0;
+        for (const auto& m : modes_list_)
+            if (wxString::FromUTF8(m.name) == value) { id = m.id; break; }
+        modeIds_[row] = id;
+        // Рецепт не сбрасываем: оператор может держать другой рецепт осознанно.
+    }
+
+    // Пересчёт ширины колонок: «Рецепт» и «Примечание» делят свободное место,
+    // поэтому при растягивании окна примечание становится шире.
+    void layoutColumns() {
+        const int width = opsGrid_->GetClientSize().x;
+        if (width <= 0) return;
+
+        const int numW  = 40;
+        const int modeW = 210;
+        int rest = width - numW - modeW - 4;
+        if (rest < 180) rest = 180;
+
+        const int noteW = rest * 55 / 100;
+        const int partW = rest - noteW;
+
+        opsGrid_->SetColSize(0, numW);
+        opsGrid_->SetColSize(1, modeW);
+        opsGrid_->SetColSize(2, partW);
+        opsGrid_->SetColSize(3, noteW);
+    }
+
+    void onGridSize(wxSizeEvent& event) {
+        event.Skip();
+        CallAfter([this] { layoutColumns(); });
+    }
+
+    void openPartPicker(int row) {
+        if (modeIds_[row] <= 0) {
+            wxMessageBox("Сначала выберите режим для этой операции.",
+                         "Выбор рецепта", wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+
+        PartDialog dlg(this, parts_, materials_, modes_, cooling_, defaults_,
+                       false, row + 1, currentMaterialId(), modeIds_[row],
+                       thicknessCtrl_->GetValue(), hardTargetCtrl_->GetValue(),
+                       curves_, exclusions_);
+        if (dlg.ShowModal() != wxID_OK) return;
+
+        partIds_[row] = dlg.selectedPart().id;
         refreshOpsList();
     }
 
+    void showPartNotes(int row) {
+        if (partIds_[row] <= 0) return;
+        Part p;
+        if (!parts_.getById(partIds_[row], p)) return;
+
+        wxString text = wxString::FromUTF8(p.notes);
+        if (text.Trim().IsEmpty()) {
+            wxMessageBox("У этого рецепта нет примечания.", "Примечание рецепта",
+                         wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        NoteViewDialog dlg(this, "Примечание рецепта: " + wxString::FromUTF8(p.name), text);
+        dlg.ShowModal();
+    }
+
+    void onAddOp(wxCommandEvent&) {
+        if (static_cast<int>(modeIds_.size()) >= 3) {
+            wxMessageBox("Все 3 операции уже добавлены.\n"
+                         "Программ в приборе тоже три.",
+                         "Добавление", wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        modeIds_.push_back(0);
+        partIds_.push_back(0);
+        refreshOpsList();
+
+        // Сразу предложить выбрать режим в новой строке
+        const int row = static_cast<int>(modeIds_.size()) - 1;
+        opsGrid_->SetGridCursor(row, 1);
+        opsGrid_->EnableCellEditControl();
+        wxGridCellEditor* ed = opsGrid_->GetCellEditor(row, 1);
+        if (ed) {
+            if (wxComboBox* cb = dynamic_cast<wxComboBox*>(ed->GetControl()))
+                cb->Popup();
+        }
+    }
+
     void onDeleteOp(wxCommandEvent&) {
-        long sel = opsList_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-        if (sel < 0) return;
+        const int row = selectedRow();
+        if (row < 0) return;
 
-        // Найти реальный индекс в массиве (по позиции в списке)
-        int realIdx = -1;
-        int visible = 0;
-        for (int i = 0; i < 3; ++i) {
-            if (modeIds_[i] == 0) continue;
-            if (visible == sel) { realIdx = i; break; }
-            ++visible;
-        }
-        if (realIdx < 0) return;
-
-        // Сдвигаем остальные влево
-        for (int i = realIdx; i < 2; ++i) {
-            modeIds_[i] = modeIds_[i + 1];
-            partIds_[i] = partIds_[i + 1];
-        }
-        modeIds_[2] = 0;
-        partIds_[2] = 0;
-
+        modeIds_.erase(modeIds_.begin() + row);
+        partIds_.erase(partIds_.begin() + row);
         refreshOpsList();
     }
 
     void onFromCatalog(wxCommandEvent&) {
-        int matSel = materialChoice_->GetSelection();
-        if (matSel == wxNOT_FOUND) {
-            wxMessageBox("Сначала выберите материал.", "Подбор из справочника",
-                         wxOK | wxICON_INFORMATION, this);
+        if (currentMaterialId() == 0) {
+            wxMessageBox("Сначала выберите материал.",
+                         "Подбор из справочника", wxOK | wxICON_INFORMATION, this);
             return;
         }
-        int matId = materials_list_[matSel].id;
-        int target = hardTargetCtrl_->GetValue();
+        const int target = hardTargetCtrl_->GetValue();
 
-        SelectDefaultRouteDialog dlg(this, defaultRoutes_, matId, target);
+        SelectDefaultRouteDialog dlg(this, defaultRoutes_, currentMaterialId(), target);
         if (dlg.ShowModal() != wxID_OK) return;
 
         const DefaultRoute& dr = dlg.selectedRoute();
 
-        // Скелет: из default_route.op1/op2/op3 -> defaults.mode_id
-        modeIds_[0] = 0; modeIds_[1] = 0; modeIds_[2] = 0;
-        partIds_[0] = 0; partIds_[1] = 0; partIds_[2] = 0;
+        // Скелет: op1/op2/op3 справочной карты -> режимы операций
+        modeIds_.clear();
+        partIds_.clear();
 
-        int opIds[3] = { dr.op1_id, dr.op2_id, dr.op3_id };
+        const int opIds[3] = { dr.op1_id, dr.op2_id, dr.op3_id };
         for (int i = 0; i < 3; ++i) {
             if (opIds[i] <= 0) continue;
             Default d;
-            if (findDefaultById(opIds[i], d)) {
-                modeIds_[i] = d.mode_id;
+            if (defaults_.getById(opIds[i], d) && d.mode_id > 0) {
+                modeIds_.push_back(d.mode_id);
+                partIds_.push_back(0);
             }
         }
 
-        refreshOpsList();
-    }
-
-    bool findDefaultById(int id, Default& out) {
-        // Простой поиск через репозиторий defaults
-        return defaults_.getById(id, out);
-    }
-
-    void onOpActivated(wxListEvent& event) {
-        long sel = event.GetIndex();
-        if (sel < 0) return;
-
-        // Найти реальный индекс
-        int realIdx = -1;
-        int visible = 0;
-        for (int i = 0; i < 3; ++i) {
-            if (modeIds_[i] == 0) continue;
-            if (visible == sel) { realIdx = i; break; }
-            ++visible;
+        if (modeIds_.empty()) {
+            wxMessageBox("В выбранной справочной карте не удалось определить режимы операций.",
+                         "Подбор из справочника", wxOK | wxICON_WARNING, this);
+            return;
         }
-        if (realIdx < 0) return;
-
-        // Открыть PartDialog с фильтром: mode, material, hardness, thickness
-        int matSel = materialChoice_->GetSelection();
-        int matId = (matSel != wxNOT_FOUND && matSel < static_cast<int>(materials_list_.size()))
-                    ? materials_list_[matSel].id : 0;
-
-        PartDialog dlg(this, parts_, materials_, modes_, cooling_, defaults_,
-                       false, realIdx + 1, matId, modeIds_[realIdx]);
-        if (dlg.ShowModal() != wxID_OK) return;
-
-        partIds_[realIdx] = dlg.selectedPart().id;
         refreshOpsList();
+    }
+
+    void onSend(wxCommandEvent&) {
+        if (!devices_ || furnaces_.empty()) return;
+
+        const int sel = furnaceChoice_->GetSelection();
+        if (sel == wxNOT_FOUND || sel >= static_cast<int>(furnaces_.size())) {
+            wxMessageBox("Выберите печь.", "Отправка карты", wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        const Device& dev = furnaces_[sel];
+
+        // Сколько операций реально готово к отправке
+        int ready = 0;
+        for (int i = 0; i < 3; ++i) {
+            const int pid = (i < static_cast<int>(partIds_.size())) ? partIds_[i] : 0;
+            if (pid <= 0) continue;
+            Part p;
+            if (parts_.getById(pid, p) && !p.steps.empty()) ++ready;
+        }
+        if (ready == 0) {
+            wxMessageBox("Ни одна операция не содержит рецепта с шагами.\n"
+                         "Отправлять нечего.", "Отправка карты",
+                         wxOK | wxICON_WARNING, this);
+            return;
+        }
+
+        const DeviceState st = devices_->getState(dev.id);
+        if (!st.connected) {
+            wxMessageBox(wxString::Format("Нет связи с печью \"%s\".\n%s",
+                             wxString::FromUTF8(dev.name),
+                             wxString::FromUTF8(st.error)),
+                         "Отправка карты", wxOK | wxICON_ERROR, this);
+            return;
+        }
+        if (st.mode != 0) {
+            wxMessageBox(wxString::Format("Прибор не в режиме «Стоп» (режим %d).\n"
+                                          "Остановите программу и повторите отправку.", st.mode),
+                         "Отправка карты", wxOK | wxICON_WARNING, this);
+            return;
+        }
+
+        const int answer = wxMessageBox(
+            wxString::Format("Отправить карту в печь \"%s\"?\n\n"
+                             "Готовых рецептов: %d из 3.\n"
+                             "Операция 1 -> программа 1 и так далее. "
+                             "Незаполненные программы будут обнулены.",
+                             wxString::FromUTF8(dev.name), ready),
+            "Отправка карты", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
+        if (answer != wxYES) return;
+
+        int sent = 0, cleared = 0;
+        for (int i = 0; i < 3; ++i) {
+            Part part;
+            const int pid = (i < static_cast<int>(partIds_.size())) ? partIds_[i] : 0;
+            const bool hasPart = pid > 0 && parts_.getById(pid, part) && !part.steps.empty();
+
+            DeviceCommand cmd;
+            cmd.type  = CommandType::LoadProgram;
+            cmd.slot  = i + 1;
+            cmd.t_scl = 0;
+            if (hasPart) cmd.steps = part.steps;
+
+            devices_->sendCommand(dev.id, cmd);
+
+            if (hasPart) {
+                ++sent;
+                EventLog::write(EventType::ProgramLoaded,
+                    wxString::Format("Печь %d, программа %d: '%s'",
+                        dev.id, i + 1, wxString::FromUTF8(part.name)), dev.id);
+            } else {
+                ++cleared;
+                EventLog::write(EventType::ProgramLoaded,
+                    wxString::Format("Печь %d, программа %d: обнуление",
+                        dev.id, i + 1), dev.id);
+            }
+        }
+
+        Logger::info(wxString::Format(
+            "Отправка карты '%s' в печь %d: рецептов %d, обнулено программ %d",
+            nameCtrl_->GetValue(), dev.id, sent, cleared));
+
+        wxMessageBox(wxString::Format(
+                         "Команды поставлены в очередь для печи \"%s\":\n"
+                         "рецептов %d, обнулено программ %d.\n\n"
+                         "Результат записи появится в сообщениях по мере выполнения.",
+                         wxString::FromUTF8(dev.name), sent, cleared),
+                     "Отправка карты", wxOK | wxICON_INFORMATION, this);
     }
 
     bool collectToRoute() {
@@ -302,29 +572,34 @@ private:
             return false;
         }
 
-        int matSel = materialChoice_->GetSelection();
-        if (matSel == wxNOT_FOUND) {
+        if (currentMaterialId() == 0) {
             wxMessageBox("Выберите материал.", "Ошибка", wxOK | wxICON_WARNING, this);
             return false;
         }
 
-        r_.name        = name.utf8_string();
-        r_.material_id = materials_list_[matSel].id;
-        r_.hard_target = hardTargetCtrl_->GetValue();
-        r_.thickness   = thicknessCtrl_->GetValue();
-        r_.mode1_id    = modeIds_[0];
-        r_.mode2_id    = modeIds_[1];
-        r_.mode3_id    = modeIds_[2];
-        r_.part1_id    = partIds_[0];
-        r_.part2_id    = partIds_[1];
-        r_.part3_id    = partIds_[2];
-        r_.notes       = notesCtrl_->GetValue().utf8_string();
-
-        if (modeIds_[0] == 0 && modeIds_[1] == 0 && modeIds_[2] == 0) {
-            wxMessageBox("Нужна хотя бы одна операция.", "Ошибка",
+        bool anyMode = false;
+        for (int id : modeIds_) if (id > 0) { anyMode = true; break; }
+        if (!anyMode) {
+            wxMessageBox("Нужна хотя бы одна операция с выбранным режимом.", "Ошибка",
                          wxOK | wxICON_WARNING, this);
             return false;
         }
+
+        r_.name        = name.utf8_string();
+        r_.material_id = currentMaterialId();
+        r_.hard_target = hardTargetCtrl_->GetValue();
+        r_.thickness   = thicknessCtrl_->GetValue();
+        r_.notes       = notesCtrl_->GetValue().utf8_string();
+
+        // Раскладываем по позициям: номер строки = номер программы
+        int modes[3] = {0, 0, 0};
+        int parts[3] = {0, 0, 0};
+        for (int i = 0; i < static_cast<int>(modeIds_.size()) && i < 3; ++i) {
+            modes[i] = modeIds_[i];
+            parts[i] = partIds_[i];
+        }
+        r_.mode1_id = modes[0];  r_.mode2_id = modes[1];  r_.mode3_id = modes[2];
+        r_.part1_id = parts[0];  r_.part2_id = parts[1];  r_.part3_id = parts[2];
 
         return true;
     }
@@ -334,13 +609,16 @@ private:
 
         // Предупреждение, если не все операции заполнены рецептами
         bool allFilled = true;
-        for (int i = 0; i < 3; ++i) {
-            if (modeIds_[i] > 0 && partIds_[i] == 0) { allFilled = false; break; }
+        int  emptyOps  = 0;
+        for (int i = 0; i < static_cast<int>(modeIds_.size()); ++i) {
+            if (modeIds_[i] > 0 && partIds_[i] == 0) { allFilled = false; ++emptyOps; }
         }
         if (!allFilled) {
             int r = wxMessageBox(
-                "Не все операции заполнены рецептами.\n"
-                "Карта будет сохранена как черновик. Продолжить?",
+                wxString::Format("Заполнены не все рецепты (%d).\n"
+                                 "Карта будет сохранена как черновик, "
+                                 "в печь уйдут только заполненные операции.\n"
+                                 "Продолжить?", emptyOps),
                 "Незаполненные операции",
                 wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
             if (r != wxYES) return;
@@ -361,18 +639,26 @@ private:
     std::vector<Material> materials_list_;
     std::vector<Mode>     modes_list_;
 
-    int modeIds_[3] = {0, 0, 0};
-    int partIds_[3] = {0, 0, 0};
+    // Позиция в векторе = номер операции (она же номер программы в приборе)
+    std::vector<int> modeIds_;
+    std::vector<int> partIds_;
 
     wxTextCtrl*       nameCtrl_;
     wxChoice*         materialChoice_;
     wxSpinCtrl*       hardTargetCtrl_;
     wxSpinCtrlDouble* thicknessCtrl_;
-    wxListCtrl*       opsList_;
+    wxGrid*           opsGrid_;
     wxButton*         btnAddOp_;
     wxButton*         btnDeleteOp_;
     wxButton*         btnFromCatalog_;
     wxTextCtrl*       notesCtrl_;
+    wxChoice*         furnaceChoice_;
+    wxButton*         btnSend_;
+
+    DeviceManager*          devices_;
+    std::vector<Device>     furnaces_;
+    CurveRepository*        curves_;
+    ExclusionRepository*    exclusions_;
 };
 
 } // namespace
@@ -387,7 +673,11 @@ RouteDialog::RouteDialog(wxWindow* parent,
                          ModeRepository&         modes,
                          CoolingRepository&      cooling,
                          DefaultRepository&      defaults,
-                         DefaultRouteRepository& defaultRoutes)
+                         DefaultRouteRepository& defaultRoutes,
+                         DeviceManager*          devices,
+                         const std::vector<Device>& furnaces,
+                         CurveRepository*        curves,
+                         ExclusionRepository*    exclusions)
     : wxDialog(parent, wxID_ANY, "Карты маршрутов (фактические)",
                wxDefaultPosition, wxSize(1000, 600),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
@@ -398,6 +688,10 @@ RouteDialog::RouteDialog(wxWindow* parent,
     , cooling_(cooling)
     , defaults_(defaults)
     , defaultRoutes_(defaultRoutes)
+    , devices_(devices)
+    , furnaces_(furnaces)
+    , curves_(curves)
+    , exclusions_(exclusions)
 {
     createControls();
     reloadList();
@@ -419,11 +713,16 @@ void RouteDialog::createControls() {
     wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
     btnAdd_    = new wxButton(this, wxID_ANY, "Добавить");
     btnEdit_   = new wxButton(this, wxID_ANY, "Изменить");
+    btnCopy_   = new wxButton(this, wxID_ANY, "Копировать");
     btnRemove_ = new wxButton(this, wxID_ANY, "Удалить");
     btnClose_  = new wxButton(this, wxID_CANCEL, "Закрыть");
 
+    btnCopy_->SetToolTip("Создать копию выбранной карты: удобно для похожих деталей. "
+                         "Имя получит суффикс «_копия».");
+
     h->Add(btnAdd_,    0, wxRIGHT, 6);
     h->Add(btnEdit_,   0, wxRIGHT, 6);
+    h->Add(btnCopy_,   0, wxRIGHT, 6);
     h->Add(btnRemove_, 0, wxRIGHT, 6);
     h->AddStretchSpacer();
     h->Add(btnClose_,  0);
@@ -433,6 +732,7 @@ void RouteDialog::createControls() {
 
     Bind(wxEVT_BUTTON, &RouteDialog::onAdd,     this, btnAdd_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onEdit,    this, btnEdit_->GetId());
+    Bind(wxEVT_BUTTON, &RouteDialog::onCopy,    this, btnCopy_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onRemove,  this, btnRemove_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onClose,   this, wxID_CANCEL);
     Bind(wxEVT_LIST_ITEM_SELECTED,   &RouteDialog::onSelectionChanged, this, list_->GetId());
@@ -485,6 +785,7 @@ void RouteDialog::reloadList() {
 void RouteDialog::updateButtons() {
     Route* r = selectedRoute();
     btnEdit_->Enable(r != nullptr);
+    btnCopy_->Enable(r != nullptr);
     btnRemove_->Enable(r != nullptr);
 }
 
@@ -496,7 +797,7 @@ Route* RouteDialog::selectedRoute() {
 
 void RouteDialog::onAdd(wxCommandEvent&) {
     Route r;
-    EditRouteDialog dlg(this, r, true, parts_, materials_, modes_, cooling_, defaults_, defaultRoutes_, repo_);
+    EditRouteDialog dlg(this, r, true, parts_, materials_, modes_, cooling_, defaults_, defaultRoutes_, repo_, devices_, furnaces_, curves_, exclusions_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.insert(r)) {
         wxMessageBox("Не удалось добавить карту:\n" + wxString::FromUTF8(repo_.lastError()),
@@ -510,13 +811,39 @@ void RouteDialog::onEdit(wxCommandEvent&) {
     Route* r = selectedRoute();
     if (!r) return;
     Route copy = *r;
-    EditRouteDialog dlg(this, copy, false, parts_, materials_, modes_, cooling_, defaults_, defaultRoutes_, repo_);
+    EditRouteDialog dlg(this, copy, false, parts_, materials_, modes_, cooling_, defaults_, defaultRoutes_, repo_, devices_, furnaces_, curves_, exclusions_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
+    reloadList();
+}
+
+void RouteDialog::onCopy(wxCommandEvent&) {
+    Route* r = selectedRoute();
+    if (!r) return;
+
+    Route copy = *r;
+    copy.id = 0;
+    // Суффикс берём через wxString: строки в exe — CP1251, а name хранится в UTF-8
+    copy.name += wxString("_копия").utf8_string();
+    copy.created_at.clear();
+    copy.updated_at.clear();
+
+    EditRouteDialog dlg(this, copy, true, parts_, materials_, modes_, cooling_,
+                        defaults_, defaultRoutes_, repo_, devices_, furnaces_, curves_, exclusions_);
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    if (!repo_.insert(copy)) {
+        wxMessageBox("Не удалось создать копию:\n" + wxString::FromUTF8(repo_.lastError()),
+                     "Ошибка", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    EventLog::write(EventType::PartCopied,
+        wxString::Format("Карта '%s' (копия '%s')",
+            wxString::FromUTF8(r->name), wxString::FromUTF8(copy.name)));
     reloadList();
 }
 

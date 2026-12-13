@@ -11,7 +11,7 @@
 #include "ui/DashboardPanel.h"
 #include "ui/PartDialog.h"
 #include "ui/TelemetryDialog.h"
-#include "ui/ImportDefaultsDialog.h"
+#include "ui/ImportReferencesDialog.h"
 #include "data/MaterialRepository.h"
 #include "data/ModeRepository.h"
 #include "data/CoolingRepository.h"
@@ -24,7 +24,7 @@
 #include "modbus/DeviceManager.h"
 #include "modbus/DeviceThread.h"
 #include "services/EventLog.h"
-#include "services/CsvImporter.h"
+#include "services/ReferenceImporter.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
 #include "app/App.h"
@@ -392,7 +392,10 @@ void MainFrame::onParts(wxCommandEvent&) {
     ModeRepository     modes(app->db());
     CoolingRepository  cooling(app->db());
     DefaultRepository  defaults(app->db());
-    PartDialog dlg(this, repo, materials, modes, cooling, defaults);
+    CurveRepository    curves(app->db());
+    ExclusionRepository exclusions(app->db());
+    PartDialog dlg(this, repo, materials, modes, cooling, defaults,
+                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions);
     dlg.ShowModal();
 }
 
@@ -497,8 +500,11 @@ void MainFrame::onTileLoad(wxCommandEvent& event) {
     ModeRepository     modes(app->db());
     CoolingRepository  cooling(app->db());
     DefaultRepository  defaults(app->db());
+    CurveRepository    curves(app->db());
+    ExclusionRepository exclusions(app->db());
 
-    PartDialog dlg(this, repo, materials, modes, cooling, defaults, true, 0, 0, 0);
+    PartDialog dlg(this, repo, materials, modes, cooling, defaults,
+                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions);
     if (dlg.ShowModal() != wxID_OK) return;
 
     DeviceCommand cmd;
@@ -672,21 +678,18 @@ void MainFrame::onImportDefaults(wxCommandEvent&) {
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
 
-    DefaultRepository  defaults(app->db());
-    MaterialRepository materials(app->db());
-    ModeRepository     modes(app->db());
-    CoolingRepository  coolings(app->db());
+    // Импорт комплекта: восемь CSV из одной папки, одной транзакцией.
+    // Старый однa-файловый импорт шаблонов оставлен в коде, но из меню
+    // вызывается только комплект — иначе легко получить полу-загруженные
+    // справочники и битые ссылки.
+    ReferenceImporter importer(app->db());
 
-    CsvImporter importer(app->db(), defaults, materials, modes, coolings);
-
-    // Путь к стандартному CSV — рядом с БД: data/seed/standard_defaults.csv
     wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
-    wxString seedPath = exePath.GetPath() + wxFILE_SEP_PATH +
-                        "data" + wxFILE_SEP_PATH +
-                        "seed" + wxFILE_SEP_PATH +
-                        "standard_defaults.csv";
+    wxString seedFolder = exePath.GetPath() + wxFILE_SEP_PATH +
+                          "data" + wxFILE_SEP_PATH +
+                          "seed";
 
-    ImportDefaultsDialog dlg(this, importer, seedPath);
+    ImportReferencesDialog dlg(this, importer, seedFolder);
     dlg.ShowModal();
 }
 
@@ -839,7 +842,21 @@ void MainFrame::onRoutes(wxCommandEvent&) {
     CoolingRepository      cooling(app->db());
     DefaultRepository      defaults(app->db());
     DefaultRouteRepository defaultRoutes(app->db());
+    CurveRepository        curves(app->db());
+    ExclusionRepository    exclusions(app->db());
 
-    RouteDialog dlg(this, repo, parts, materials, modes, cooling, defaults, defaultRoutes);
+    // Включённые печи — для кнопки «Отправить в печь» внутри карты
+    std::vector<Device> furnaces;
+    {
+        DeviceRepository dr(app->db());
+        std::vector<Device> all;
+        if (dr.listAll(all)) {
+            for (const auto& d : all)
+                if (d.enable && !d.host.empty()) furnaces.push_back(d);
+        }
+    }
+
+    RouteDialog dlg(this, repo, parts, materials, modes, cooling, defaults, defaultRoutes,
+                    &devices_, furnaces, &curves, &exclusions);
     dlg.ShowModal();
 }

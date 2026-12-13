@@ -10,6 +10,9 @@
 #include "data/CoolingRepository.h"
 #include "data/DefaultRepository.h"
 #include "data/DefaultRouteRepository.h"
+#include "data/CurveRepository.h"
+#include "data/ExclusionRepository.h"
+#include "modbus/DeviceManager.h"
 
 class RouteDialog : public wxDialog {
 public:
@@ -20,7 +23,11 @@ public:
                 ModeRepository&         modes,
                 CoolingRepository&      cooling,
                 DefaultRepository&      defaults,
-                DefaultRouteRepository& defaultRoutes);
+                DefaultRouteRepository& defaultRoutes,
+                DeviceManager*          devices = nullptr,
+                const std::vector<Device>& furnaces = std::vector<Device>(),
+                CurveRepository*        curves = nullptr,
+                ExclusionRepository*    exclusions = nullptr);
 
 private:
     void createControls();
@@ -30,6 +37,7 @@ private:
 
     void onAdd(wxCommandEvent&);
     void onEdit(wxCommandEvent&);
+    void onCopy(wxCommandEvent&);
     void onRemove(wxCommandEvent&);
     void onClose(wxCommandEvent&);
     void onSelectionChanged(wxListEvent&);
@@ -42,12 +50,17 @@ private:
     CoolingRepository&      cooling_;
     DefaultRepository&      defaults_;
     DefaultRouteRepository& defaultRoutes_;
+    DeviceManager*          devices_ = nullptr;
+    std::vector<Device>     furnaces_;
+    CurveRepository*        curves_ = nullptr;
+    ExclusionRepository*    exclusions_ = nullptr;
 
     std::vector<Route> items_;
 
     wxListCtrl* list_;
     wxButton*   btnAdd_;
     wxButton*   btnEdit_;
+    wxButton*   btnCopy_;
     wxButton*   btnRemove_;
     wxButton*   btnClose_;
 };

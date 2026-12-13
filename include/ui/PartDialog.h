@@ -8,6 +8,8 @@
 #include "data/ModeRepository.h"
 #include "data/CoolingRepository.h"
 #include "data/DefaultRepository.h"
+#include "data/CurveRepository.h"
+#include "data/ExclusionRepository.h"
 
 class PartDialog : public wxDialog {
 public:
@@ -22,7 +24,11 @@ public:
                bool allowLoad = true,
                int  presetSlot = 0,       // 0 = выбор слота, 1-3 = фиксирован
                int  presetMaterialId = 0,  // 0 = все
-               int  presetModeId = 0);     // 0 = все
+               int  presetModeId = 0,      // 0 = все
+               double presetThickness = 0.0,  // 0 = не подставлять (толщина из карты)
+               int  presetHardness = 0,       // целевая твёрдость карты, 0 = нет
+               CurveRepository*     curves = nullptr,
+               ExclusionRepository* exclusions = nullptr);
 
     // Результат (валиден после ShowModal() == wxID_OK)
     const Part& selectedPart() const { return selectedPart_; }
@@ -60,6 +66,10 @@ private:
     int  presetSlot_;
     int  presetMaterialId_;
     int  presetModeId_;
+    double presetThickness_;
+    int  presetHardness_;
+    CurveRepository*     curves_;
+    ExclusionRepository* exclusions_;
 
     std::vector<Part>     allParts_;
     std::vector<Part>     filtered_;

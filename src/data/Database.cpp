@@ -66,6 +66,7 @@ CREATE TABLE parts (
     mode_id     INTEGER NOT NULL REFERENCES modes(id),
     cooling_id  INTEGER NOT NULL REFERENCES cooling(id),
     thickness   REAL,
+    hidden      INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
     notes       TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
@@ -87,6 +88,9 @@ CREATE TABLE defaults (
     material_id INTEGER NOT NULL REFERENCES materials(id),
     mode_id     INTEGER NOT NULL REFERENCES modes(id),
     cooling_id  INTEGER NOT NULL REFERENCES cooling(id),
+    hard_min    INTEGER NOT NULL DEFAULT 0,
+    hard_max    INTEGER NOT NULL DEFAULT 0,
+    hard_sign   TEXT    NOT NULL DEFAULT '',
     hidden      INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
     notes       TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
@@ -108,23 +112,34 @@ CREATE TABLE default_steps (
 CREATE TABLE curves (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     material_id INTEGER NOT NULL REFERENCES materials(id),
+    mode_id     INTEGER NOT NULL DEFAULT 0 REFERENCES modes(id),
     temp        INTEGER NOT NULL,
     hardness    REAL    NOT NULL,
+    hard_min    INTEGER NOT NULL DEFAULT 0,
+    hard_max    INTEGER NOT NULL DEFAULT 0,
+    hold_h      REAL    NOT NULL DEFAULT 0,
+    section_mm  INTEGER NOT NULL DEFAULT 0,
+    quench      TEXT    NOT NULL DEFAULT '',
     src         INTEGER NOT NULL DEFAULT 0,
     src_name    TEXT    NOT NULL DEFAULT 'Пользовательская',
+    status      TEXT    NOT NULL DEFAULT 'active',
     notes       TEXT
 );
 
 CREATE INDEX idx_curves_material ON curves(material_id, temp);
+CREATE INDEX idx_curves_mode     ON curves(material_id, mode_id, temp);
 
 -- Exclusions (forbidden zones)
 CREATE TABLE exclusions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     material_id INTEGER NOT NULL REFERENCES materials(id),
-    mode_id     INTEGER NOT NULL REFERENCES modes(id),
+    mode_id     INTEGER REFERENCES modes(id),
     temp_from   INTEGER NOT NULL,
     temp_to     INTEGER NOT NULL,
-    warning     TEXT    NOT NULL
+    kind        TEXT    NOT NULL DEFAULT '',
+    warning     TEXT    NOT NULL,
+    trust       TEXT    NOT NULL DEFAULT '',
+    source      TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX idx_exclusions_material ON exclusions(material_id, mode_id);
@@ -132,7 +147,7 @@ CREATE INDEX idx_exclusions_material ON exclusions(material_id, mode_id);
 -- Default routes (template cards)
 CREATE TABLE default_routes (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT    NOT NULL UNIQUE,
+    name        TEXT    NOT NULL,
     material_id INTEGER NOT NULL REFERENCES materials(id),
     hard_min    INTEGER NOT NULL,
     hard_max    INTEGER NOT NULL,
@@ -142,7 +157,8 @@ CREATE TABLE default_routes (
     purpose     TEXT,
     notes       TEXT,
     hidden      INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
-    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(material_id, name)
 );
 
 CREATE INDEX idx_default_routes_material ON default_routes(material_id, hard_min, hard_max);
@@ -296,6 +312,126 @@ bool tableExists(sqlite3* db, const char* table) {
     return found;
 }
 
+bool columnExists(sqlite3* db, const char* table, const char* column) {
+    std::string sql = std::string("PRAGMA table_info(") + table + ")";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+        return false;
+
+    bool found = false;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        if (name && std::string(name) == column) { found = true; break; }
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+// Добавить колонку, если её ещё нет (мягкая миграция старых баз)
+bool ensureColumn(sqlite3* db, const char* table, const char* column, const char* ddl) {
+    if (!tableExists(db, table)) return true;
+    if (columnExists(db, table, column)) return true;
+
+    std::string sql = std::string("ALTER TABLE ") + table + " ADD COLUMN " + ddl;
+    char* err = nullptr;
+    int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &err);
+    if (err) sqlite3_free(err);
+    return rc == SQLITE_OK;
+}
+
+// Пересобрать exclusions, если в старой схеме mode_id был обязательным:
+// предупреждение может относиться к материалу в целом, без привязки к режиму.
+bool rebuildExclusionsIfNeeded(sqlite3* db) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* q =
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='exclusions'";
+    if (sqlite3_prepare_v2(db, q, -1, &stmt, nullptr) != SQLITE_OK) return true;
+
+    std::string ddl;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* s = sqlite3_column_text(stmt, 0);
+        if (s) ddl = reinterpret_cast<const char*>(s);
+    }
+    sqlite3_finalize(stmt);
+
+    if (ddl.empty()) return true;
+    if (ddl.find("mode_id     INTEGER NOT NULL") == std::string::npos) return true;
+
+    const char* migration =
+        "BEGIN;"
+        "ALTER TABLE exclusions RENAME TO exclusions_old;"
+        "CREATE TABLE exclusions ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  material_id INTEGER NOT NULL REFERENCES materials(id),"
+        "  mode_id INTEGER REFERENCES modes(id),"
+        "  temp_from INTEGER NOT NULL,"
+        "  temp_to INTEGER NOT NULL,"
+        "  kind TEXT NOT NULL DEFAULT '',"
+        "  warning TEXT NOT NULL,"
+        "  trust TEXT NOT NULL DEFAULT '',"
+        "  source TEXT NOT NULL DEFAULT ''"
+        ");"
+        "INSERT INTO exclusions (id, material_id, mode_id, temp_from, temp_to, warning)"
+        "  SELECT id, material_id, NULLIF(mode_id, 0), temp_from, temp_to, warning"
+        "  FROM exclusions_old;"
+        "DROP TABLE exclusions_old;"
+        "COMMIT;";
+
+    char* err = nullptr;
+    int rc = sqlite3_exec(db, migration, nullptr, nullptr, &err);
+    if (err) sqlite3_free(err);
+    return rc == SQLITE_OK;
+}
+bool rebuildDefaultRoutesIfNeeded(sqlite3* db) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* q =
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='default_routes'";
+    if (sqlite3_prepare_v2(db, q, -1, &stmt, nullptr) != SQLITE_OK) return true;
+
+    std::string ddl;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* s = sqlite3_column_text(stmt, 0);
+        if (s) ddl = reinterpret_cast<const char*>(s);
+    }
+    sqlite3_finalize(stmt);
+
+    if (ddl.empty()) return true;
+    // В новой схеме уникальность составная, в старой — «name ... UNIQUE»
+    if (ddl.find("UNIQUE(material_id, name)") != std::string::npos) return true;
+    if (ddl.find("NOT NULL UNIQUE") == std::string::npos) return true;
+
+    const char* migration =
+        "BEGIN;"
+        "ALTER TABLE default_routes RENAME TO default_routes_old;"
+        "CREATE TABLE default_routes ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  name TEXT NOT NULL,"
+        "  material_id INTEGER NOT NULL REFERENCES materials(id),"
+        "  hard_min INTEGER NOT NULL,"
+        "  hard_max INTEGER NOT NULL,"
+        "  op1_id INTEGER NOT NULL REFERENCES defaults(id),"
+        "  op2_id INTEGER REFERENCES defaults(id),"
+        "  op3_id INTEGER REFERENCES defaults(id),"
+        "  purpose TEXT,"
+        "  notes TEXT,"
+        "  hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),"
+        "  created_at TEXT NOT NULL DEFAULT (datetime('now')),"
+        "  UNIQUE(material_id, name)"
+        ");"
+        "INSERT INTO default_routes (id, name, material_id, hard_min, hard_max,"
+        "  op1_id, op2_id, op3_id, purpose, notes, hidden, created_at)"
+        "  SELECT id, name, material_id, hard_min, hard_max,"
+        "  op1_id, op2_id, op3_id, purpose, notes, hidden, created_at"
+        "  FROM default_routes_old;"
+        "DROP TABLE default_routes_old;"
+        "COMMIT;";
+
+    char* err = nullptr;
+    int rc = sqlite3_exec(db, migration, nullptr, nullptr, &err);
+    if (err) sqlite3_free(err);
+    return rc == SQLITE_OK;
+}
+
 } // namespace
 
 bool Database::initSchema() {
@@ -308,6 +444,41 @@ bool Database::initSchema() {
     if (!exists) {
         if (!exec(SCHEMA_SQL)) return false;
     }
+
+    // 2b. Мягкая миграция: в базах прежних версий у рецептов нет hidden.
+    //     Удаления рецептов не предусмотрено — только скрытие, чтобы
+    //     не ломать ссылки из карт.
+    if (tableExists(db_, "parts") && !columnExists(db_, "parts", "hidden")) {
+        if (!exec("ALTER TABLE parts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")) return false;
+    }
+
+    // 2c. Мягкая миграция полей справочников (шаблоны, точки отпуска, запреты).
+    {
+        struct { const char* table; const char* column; const char* ddl; } cols[] = {
+            { "defaults",   "hard_min",   "hard_min INTEGER NOT NULL DEFAULT 0" },
+            { "defaults",   "hard_max",   "hard_max INTEGER NOT NULL DEFAULT 0" },
+            { "defaults",   "hard_sign",  "hard_sign TEXT NOT NULL DEFAULT ''" },
+            { "curves",     "mode_id",    "mode_id INTEGER NOT NULL DEFAULT 0" },
+            { "curves",     "hard_min",   "hard_min INTEGER NOT NULL DEFAULT 0" },
+            { "curves",     "hard_max",   "hard_max INTEGER NOT NULL DEFAULT 0" },
+            { "curves",     "hold_h",     "hold_h REAL NOT NULL DEFAULT 0" },
+            { "curves",     "section_mm", "section_mm INTEGER NOT NULL DEFAULT 0" },
+            { "curves",     "quench",     "quench TEXT NOT NULL DEFAULT ''" },
+            { "curves",     "status",     "status TEXT NOT NULL DEFAULT 'active'" },
+            { "exclusions", "mode_id",    "mode_id INTEGER NOT NULL DEFAULT 0" },
+            { "exclusions", "kind",       "kind TEXT NOT NULL DEFAULT ''" },
+            { "exclusions", "trust",      "trust TEXT NOT NULL DEFAULT ''" },
+            { "exclusions", "source",     "source TEXT NOT NULL DEFAULT ''" },
+        };
+        for (const auto& c : cols)
+            if (!ensureColumn(db_, c.table, c.column, c.ddl)) return false;
+    }
+
+    // 2d. Уникальность справочных карт — по паре (материал, название)
+    if (!rebuildDefaultRoutesIfNeeded(db_)) return false;
+
+    // 2e. Предупреждения могут быть без привязки к режиму
+    if (!rebuildExclusionsIfNeeded(db_)) return false;
 
     // 3. Заполнение event_types, если пусто
     {
@@ -347,6 +518,8 @@ bool Database::initSchema() {
                 { 31, "Изменён рецепт" },
                 { 32, "Удалён рецепт" },
                 { 33, "Создан рецепт (копия)" },
+                { 34, "Скрыт рецепт" },
+                { 35, "Восстановлен рецепт" },
                 { 40, "Изменены настройки печи" },
                 { 41, "Загрузка программы" },
                 { 42, "Запуск программы" },
@@ -369,6 +542,28 @@ bool Database::initSchema() {
                 "INSERT INTO event_types (id, name) VALUES (?, ?)",
                 -1, &ins, nullptr);
             for (const auto& e : events) {
+                std::string utf8 = wxString(e.name).utf8_string();
+                sqlite3_reset(ins);
+                sqlite3_bind_int (ins, 1, e.id);
+                sqlite3_bind_text(ins, 2, utf8.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(ins);
+            }
+            sqlite3_finalize(ins);
+        }
+    }
+
+    // 3b. Досев кодов событий, появившихся после создания базы.
+    //     INSERT OR IGNORE не трогает уже существующие записи.
+    {
+        struct { int id; const char* name; } extra[] = {
+            { 34, "Скрыт рецепт" },
+            { 35, "Восстановлен рецепт" },
+        };
+        sqlite3_stmt* ins = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "INSERT OR IGNORE INTO event_types (id, name) VALUES (?, ?)",
+                -1, &ins, nullptr) == SQLITE_OK) {
+            for (const auto& e : extra) {
                 std::string utf8 = wxString(e.name).utf8_string();
                 sqlite3_reset(ins);
                 sqlite3_bind_int (ins, 1, e.id);

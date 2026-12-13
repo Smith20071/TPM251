@@ -26,8 +26,23 @@ SelectDefaultRouteDialog::SelectDefaultRouteDialog(wxWindow* parent,
     , targetHardness_(targetHardness)
 {
     createControls();
+
+    // По умолчанию список упорядочен по отклонению от целевой твёрдости:
+    // первыми идут карты, в диапазон которых цель попадает.
+    sortColumn_ = 1;
+    sortAsc_    = true;
+
     reloadList();
     CentreOnParent();
+
+    if (items_.empty()) {
+        wxMessageBox(
+            "Для выбранной марки стали справочных карт нет.\n\n"
+            "Справочник рекомендованных карт пока не загружен. "
+            "Операции можно добавить вручную кнопкой «Добавить» "
+            "и выбрать для них рецепты.",
+            "Подбор из справочника", wxOK | wxICON_INFORMATION, this);
+    }
 }
 
 void SelectDefaultRouteDialog::createControls() {
@@ -36,6 +51,7 @@ void SelectDefaultRouteDialog::createControls() {
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
     list_->AppendColumn("Название",   wxLIST_FORMAT_LEFT, 240);
+    list_->AppendColumn("Отклонение",  wxLIST_FORMAT_CENTER, 90);
     list_->AppendColumn("Твёрдость",  wxLIST_FORMAT_CENTER, 80);
     list_->AppendColumn("Шаг 1",      wxLIST_FORMAT_LEFT, 160);
     list_->AppendColumn("Шаг 2",      wxLIST_FORMAT_LEFT, 160);
@@ -81,13 +97,22 @@ void SelectDefaultRouteDialog::applySort() {
         switch (sortColumn_) {
         case 0: cmp = a.name.compare(b.name); break;
         case 1:
-            // Сортировка по твёрдости: ближайший к target — первый
+            // Сортировка по отклонению: ближайший к target — первый
             cmp = hardnessError(a, targetHardness_) - hardnessError(b, targetHardness_);
+            if (cmp == 0) {
+                // При равном отклонении выше карта с более узким диапазоном
+                const int wa = a.hard_max - a.hard_min;
+                const int wb = b.hard_max - b.hard_min;
+                cmp = (wa < wb) ? -1 : (wa > wb ? 1 : a.name.compare(b.name));
+            }
             break;
-        case 2: cmp = a.op1_name.compare(b.op1_name); break;
-        case 3: cmp = a.op2_name.compare(b.op2_name); break;
-        case 4: cmp = a.op3_name.compare(b.op3_name); break;
-        case 5: cmp = a.purpose.compare(b.purpose); break;
+        case 2:
+            cmp = (a.hard_min < b.hard_min) ? -1 : (a.hard_min > b.hard_min ? 1 : 0);
+            break;
+        case 3: cmp = a.op1_name.compare(b.op1_name); break;
+        case 4: cmp = a.op2_name.compare(b.op2_name); break;
+        case 5: cmp = a.op3_name.compare(b.op3_name); break;
+        case 6: cmp = a.purpose.compare(b.purpose); break;
         default: cmp = 0; break;
         }
         return sortAsc_ ? (cmp < 0) : (cmp > 0);
@@ -100,11 +125,20 @@ void SelectDefaultRouteDialog::fillList() {
     long row = 0;
     for (const auto& r : items_) {
         long id = list_->InsertItem(row, wxString::FromUTF8(r.name));
-        list_->SetItem(id, 1, wxString::Format("%d-%d", r.hard_min, r.hard_max));
-        list_->SetItem(id, 2, wxString::FromUTF8(r.op1_name));
-        list_->SetItem(id, 3, wxString::FromUTF8(r.op2_name));
-        list_->SetItem(id, 4, wxString::FromUTF8(r.op3_name));
-        list_->SetItem(id, 5, wxString::FromUTF8(r.purpose));
+
+        // Отклонение от целевой твёрдости
+        const int err = hardnessError(r, targetHardness_);
+        if (err == 0)      list_->SetItem(id, 1, "в диапазоне");
+        else if (r.hard_max < targetHardness_)
+            list_->SetItem(id, 1, wxString::Format("-%d", err));
+        else
+            list_->SetItem(id, 1, wxString::Format("+%d", err));
+
+        list_->SetItem(id, 2, wxString::Format("%d-%d", r.hard_min, r.hard_max));
+        list_->SetItem(id, 3, wxString::FromUTF8(r.op1_name));
+        list_->SetItem(id, 4, wxString::FromUTF8(r.op2_name));
+        list_->SetItem(id, 5, wxString::FromUTF8(r.op3_name));
+        list_->SetItem(id, 6, wxString::FromUTF8(r.purpose));
 
         // Подсветка зелёным — если target внутри диапазона
         if (targetHardness_ >= r.hard_min && targetHardness_ <= r.hard_max) {

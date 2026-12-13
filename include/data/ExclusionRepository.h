@@ -11,6 +11,10 @@ public:
     // Все исключения (для админского просмотра)
     bool listAll(std::vector<Exclusion>& out);
 
+    // Исключения для марки целиком: и привязанные к режиму, и общие (режим не задан).
+    // Нужно для предупреждений на вкладке «Точки».
+    bool listByMaterial(int materialId, std::vector<Exclusion>& out);
+
     // Исключения для марки + операции (для проверки при расчёте)
     bool listByMaterialAndMode(int materialId, int modeId, std::vector<Exclusion>& out);
 

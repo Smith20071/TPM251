@@ -1,10 +1,15 @@
 #include "ui/PartDialog.h"
 #include "ui/SelectDefaultDialog.h"
 #include "services/EventLog.h"
+#include "data/CurveRepository.h"
+#include "data/ExclusionRepository.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
+#include <wx/notebook.h>
+#include <wx/dcbuffer.h>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 // ============================================================
 //  Вспомогательный диалог: редактирование одного рецепта
@@ -20,6 +25,134 @@ int calcStepTime(int minVal, double coeff, double thickness) {
     return std::max(minVal, calc);
 }
 
+// ============================================================
+//  График «температура отпуска -> твёрдость»
+//  Рисуется по справочным точкам, красным отмечаются
+//  запрещённые зоны (это предупреждение, а не запрет).
+// ============================================================
+class CurvePanel : public wxPanel {
+public:
+    explicit CurvePanel(wxWindow* parent)
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, 250))
+    {
+        SetBackgroundColour(*wxWHITE);
+        Bind(wxEVT_PAINT, &CurvePanel::onPaint, this);
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Refresh(); e.Skip(); });
+    }
+
+    void setData(std::vector<CurvePoint> points, std::vector<Exclusion> zones) {
+        points_ = std::move(points);
+        zones_  = std::move(zones);
+        mark_   = 0;
+        Refresh();
+    }
+
+    void setMark(int temp) {
+        mark_ = temp;
+        Refresh();
+    }
+
+private:
+    void onPaint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(this);
+        dc.SetBackground(*wxWHITE_BRUSH);
+        dc.Clear();
+
+        const wxSize sz = GetClientSize();
+        const int left = 56, right = 16, top = 18, bottom = 36;
+        const int w = sz.x - left - right;
+        const int h = sz.y - top - bottom;
+        if (w < 80 || h < 60) return;
+
+        if (points_.size() < 2) {
+            dc.SetTextForeground(wxColour(120, 120, 120));
+            dc.DrawText(points_.empty()
+                            ? "Для этой марки и режима нет справочных точек"
+                            : "Для расчёта нужно минимум две точки — есть только одна",
+                        left, top + h / 2);
+            return;
+        }
+
+        int tMin = points_.front().temp;
+        int tMax = points_.back().temp;
+        double hMin = points_.front().hardness;
+        double hMax = points_.front().hardness;
+        for (const auto& p : points_) {
+            hMin = std::min(hMin, p.hardness);
+            hMax = std::max(hMax, p.hardness);
+        }
+        tMin = std::max(0, tMin - 20);
+        tMax += 20;
+        hMin = std::floor(hMin) - 2.0;
+        hMax = std::ceil(hMax) + 2.0;
+        if (hMax - hMin < 6.0) { hMin -= 3.0; hMax += 3.0; }
+
+        auto xOf = [&](int temp) {
+            return left + (temp - tMin) * w / std::max(1, tMax - tMin);
+        };
+        auto yOf = [&](double hrc) {
+            return top + h - static_cast<int>((hrc - hMin) * h / (hMax - hMin));
+        };
+
+        // запрещённые и условно опасные зоны
+        for (const auto& z : zones_) {
+            const int a = std::max(tMin, z.temp_from);
+            const int b = std::min(tMax, z.temp_to);
+            if (a >= b) continue;
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(wxColour(255, 225, 225)));
+            dc.DrawRectangle(xOf(a), top, xOf(b) - xOf(a), h);
+        }
+
+        // сетка
+        dc.SetPen(wxPen(wxColour(215, 215, 215)));
+        for (int t = ((tMin + 49) / 50) * 50; t <= tMax; t += 50) {
+            const int x = xOf(t);
+            dc.DrawLine(x, top, x, top + h);
+            dc.SetTextForeground(wxColour(80, 80, 80));
+            dc.DrawText(wxString::Format("%d", t), x - 10, top + h + 8);
+        }
+        for (int hrc = static_cast<int>(hMin); hrc <= static_cast<int>(hMax); hrc += 5) {
+            const int y = yOf(hrc);
+            dc.DrawLine(left, y, left + w, y);
+            dc.SetTextForeground(wxColour(80, 80, 80));
+            dc.DrawText(wxString::Format("%d", hrc), 10, y - 7);
+        }
+
+        dc.SetPen(*wxBLACK_PEN);
+        dc.DrawLine(left, top, left, top + h);
+        dc.DrawLine(left, top + h, left + w, top + h);
+
+        dc.SetTextForeground(*wxBLACK);
+        dc.DrawText("Температура отпуска, °C", left + w / 2 - 70, top + h + 20);
+        dc.DrawText("HRC", 10, top - 14);
+
+        // кривая по точкам
+        dc.SetPen(wxPen(wxColour(30, 90, 200), 2));
+        for (size_t i = 0; i + 1 < points_.size(); ++i) {
+            dc.DrawLine(xOf(points_[i].temp), yOf(points_[i].hardness),
+                        xOf(points_[i + 1].temp), yOf(points_[i + 1].hardness));
+        }
+        dc.SetPen(wxPen(wxColour(30, 90, 200)));
+        dc.SetBrush(wxBrush(wxColour(30, 90, 200)));
+        for (const auto& p : points_)
+            dc.DrawCircle(xOf(p.temp), yOf(p.hardness), 4);
+
+        // расчётная температура
+        if (mark_ > 0) {
+            const int x = xOf(mark_);
+            dc.SetPen(wxPen(wxColour(200, 0, 0), 1, wxPENSTYLE_SHORT_DASH));
+            dc.DrawLine(x, top, x, top + h);
+            dc.SetTextForeground(wxColour(200, 0, 0));
+            dc.DrawText(wxString::Format("%d °C", mark_), x + 4, top + 2);
+        }
+    }
+
+    std::vector<CurvePoint> points_;
+    std::vector<Exclusion>  zones_;
+    int mark_ = 0;
+};
+
 class EditPartDialog : public wxDialog {
 public:
     EditPartDialog(wxWindow* parent, Part& p, bool isNew,
@@ -27,13 +160,25 @@ public:
                    ModeRepository& modes,
                    CoolingRepository& cooling,
                    DefaultRepository& defaults,
-                   bool selectNameFirst = false)
+                   bool selectNameFirst = false,
+                   int  presetMaterialId = 0,
+                   int  presetModeId = 0,
+                   double presetThickness = 0.0,
+                   int  presetHardness = 0,
+                   CurveRepository* curves = nullptr,
+                   ExclusionRepository* exclusions = nullptr)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новый рецепт" : "Редактирование рецепта",
-                   wxDefaultPosition, wxSize(760, 660),
+                   wxDefaultPosition, wxSize(820, 720),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
         , p_(p)
         , defaults_(defaults)
+        , presetMaterialId_(presetMaterialId)
+        , presetModeId_(presetModeId)
+        , presetThickness_(presetThickness)
+        , presetHardness_(presetHardness)
+        , curves_(curves)
+        , exclusions_(exclusions)
     {
         materials.listVisible(materials_);
         modes.listVisible(modes_);
@@ -41,6 +186,18 @@ public:
 
         createControls();
         fillFromPart(p_);
+
+        // Новый рецепт, созданный из карты: подставляем материал и режим
+        // той операции, ради которой его открыли.
+        if (p_.material_id == 0 && presetMaterialId_ > 0)
+            selectMaterialById(presetMaterialId_);
+        if (p_.mode_id == 0 && presetModeId_ > 0)
+            selectModeById(presetModeId_);
+        // Толщина карты — только как подсказка для нового рецепта
+        if (p_.thickness <= 0.0 && presetThickness_ > 0.0)
+            thicknessCtrl_->SetValue(presetThickness_);
+
+        updatePointsTab();
         CentreOnParent();
 
         if (selectNameFirst) {
@@ -107,32 +264,37 @@ private:
 
         v->Add(top, 0, wxEXPAND | wxALL, 12);
 
-        wxStaticBoxSizer* box = new wxStaticBoxSizer(wxVERTICAL, this, "Шаги (1-5)");
+        // --- Закладки: «Шаги» и (по extra_tab режима) «Точки» ---
+        notebook_ = new wxNotebook(this, wxID_ANY);
+
+        stepsPage_ = new wxPanel(notebook_);
+        wxBoxSizer* stepsSizer = new wxBoxSizer(wxVERTICAL);
+
         wxFlexGridSizer* grid = new wxFlexGridSizer(kMaxSteps + 1, 4, 6, 6);
         grid->AddGrowableCol(1, 1);
         grid->AddGrowableCol(2, 1);
         grid->AddGrowableCol(3, 1);
 
-        grid->Add(new wxStaticText(this, wxID_ANY, "№"), 0, wxALIGN_CENTER);
-        grid->Add(new wxStaticText(this, wxID_ANY, "Температура, °C"), 0, wxALIGN_CENTER);
-        grid->Add(new wxStaticText(this, wxID_ANY, "Выход, мин"), 0, wxALIGN_CENTER);
-        grid->Add(new wxStaticText(this, wxID_ANY, "Выдержка, мин"), 0, wxALIGN_CENTER);
+        grid->Add(new wxStaticText(stepsPage_, wxID_ANY, "№"), 0, wxALIGN_CENTER);
+        grid->Add(new wxStaticText(stepsPage_, wxID_ANY, "Температура, °C"), 0, wxALIGN_CENTER);
+        grid->Add(new wxStaticText(stepsPage_, wxID_ANY, "Выход, мин"), 0, wxALIGN_CENTER);
+        grid->Add(new wxStaticText(stepsPage_, wxID_ANY, "Выдержка, мин"), 0, wxALIGN_CENTER);
 
         for (int i = 0; i < kMaxSteps; ++i) {
-            grid->Add(new wxStaticText(this, wxID_ANY,
+            grid->Add(new wxStaticText(stepsPage_, wxID_ANY,
                           wxString::Format("%d", i + 1)),
                       0, wxALIGN_CENTER_VERTICAL);
-            tempCtrl_[i] = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+            tempCtrl_[i] = new wxSpinCtrl(stepsPage_, wxID_ANY, wxEmptyString,
                                           wxDefaultPosition, wxDefaultSize,
                                           wxSP_ARROW_KEYS, 0, 1260, 0);
             tempCtrl_[i]->SetToolTip("Целевая температура шага, °C. 0 = шаг не используется.");
 
-            rateCtrl_[i] = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+            rateCtrl_[i] = new wxSpinCtrl(stepsPage_, wxID_ANY, wxEmptyString,
                                           wxDefaultPosition, wxDefaultSize,
                                           wxSP_ARROW_KEYS, 0, 1092, 0);
             rateCtrl_[i]->SetToolTip("Время выхода на температуру, мин. Рассчитывается по толщине при загрузке из справочника.");
 
-            holdCtrl_[i] = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+            holdCtrl_[i] = new wxSpinCtrl(stepsPage_, wxID_ANY, wxEmptyString,
                                           wxDefaultPosition, wxDefaultSize,
                                           wxSP_ARROW_KEYS, 0, 1092, 0);
             holdCtrl_[i]->SetToolTip("Время выдержки при температуре, мин. Рассчитывается по толщине при загрузке из справочника.");
@@ -142,19 +304,26 @@ private:
             grid->Add(holdCtrl_[i], 1, wxEXPAND);
         }
 
-        box->Add(grid, 1, wxEXPAND | wxALL, 6);
+        stepsSizer->Add(grid, 1, wxEXPAND | wxALL, 6);
 
         wxBoxSizer* loadRow = new wxBoxSizer(wxHORIZONTAL);
-        btnLoadFromDefaults_ = new wxButton(this, wxID_ANY,
+        btnLoadFromDefaults_ = new wxButton(stepsPage_, wxID_ANY,
             "Загрузить из справочника (материал + режим)");
         btnLoadFromDefaults_->SetToolTip(
             "Открывает список шаблонов для выбранных материала и режима. "
             "Времена шагов рассчитываются по толщине детали.");
         loadRow->Add(btnLoadFromDefaults_, 0);
         loadRow->AddStretchSpacer();
-        box->Add(loadRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+        stepsSizer->Add(loadRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
-        v->Add(box, 1, wxEXPAND | wxLEFT | wxRIGHT, 12);
+        stepsPage_->SetSizer(stepsSizer);
+        notebook_->AddPage(stepsPage_, "Шаги");
+
+        // Страница «Точки» создаётся всегда, но попадает в закладки только
+        // если у выбранного режима extra_tab == 1 (см. updatePointsTab).
+        buildPointsPage();
+
+        v->Add(notebook_, 1, wxEXPAND | wxLEFT | wxRIGHT, 12);
 
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0,
                wxEXPAND | wxALL, 8);
@@ -163,7 +332,172 @@ private:
         Bind(wxEVT_BUTTON, &EditPartDialog::onOk,               this, wxID_OK);
         Bind(wxEVT_BUTTON, &EditPartDialog::onLoadFromDefaults, this,
              btnLoadFromDefaults_->GetId());
+        Bind(wxEVT_CHOICE, &EditPartDialog::onMaterialOrModeChanged, this,
+             materialChoice_->GetId());
+        Bind(wxEVT_CHOICE, &EditPartDialog::onMaterialOrModeChanged, this,
+             modeChoice_->GetId());
         nameCtrl_->SetFocus();
+    }
+
+    // ---------------- страница «Точки» ----------------
+    void buildPointsPage() {
+        pointsPage_ = new wxPanel(notebook_);
+        wxBoxSizer* ps = new wxBoxSizer(wxVERTICAL);
+
+        curvePanel_ = new CurvePanel(pointsPage_);
+        ps->Add(curvePanel_, 1, wxEXPAND | wxALL, 6);
+
+        wxBoxSizer* row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(pointsPage_, wxID_ANY, "Целевая твёрдость, HRC:"),
+                 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+        targetHrcCtrl_ = new wxSpinCtrl(pointsPage_, wxID_ANY, wxEmptyString,
+                                        wxDefaultPosition, wxDefaultSize,
+                                        wxSP_ARROW_KEYS, 0, 70, 0);
+        targetHrcCtrl_->SetToolTip("Твёрдость, которую нужно получить отпуском. "
+                                   "По ней рассчитывается температура.");
+        row->Add(targetHrcCtrl_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+        btnCalc_ = new wxButton(pointsPage_, wxID_ANY, "Рассчитать температуру");
+        row->Add(btnCalc_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+        btnApplyTemp_ = new wxButton(pointsPage_, wxID_ANY, "Подставить в шаг");
+        btnApplyTemp_->Enable(false);
+        row->Add(btnApplyTemp_, 0, wxALIGN_CENTER_VERTICAL);
+
+        ps->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT, 6);
+
+        calcResult_ = new wxStaticText(pointsPage_, wxID_ANY, "");
+        ps->Add(calcResult_, 0, wxLEFT | wxRIGHT | wxTOP, 8);
+
+        warnText_ = new wxStaticText(pointsPage_, wxID_ANY, "");
+        warnText_->SetForegroundColour(wxColour(180, 0, 0));
+        ps->Add(warnText_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
+
+        pointsPage_->SetSizer(ps);
+
+        // Пока страница не добавлена в закладки, она должна быть скрыта:
+        // иначе, будучи дочерним окном notebook, она рисуется поверх заголовков.
+        pointsPage_->Hide();
+
+        pointsPage_->Bind(wxEVT_BUTTON, &EditPartDialog::onCalc,      this, btnCalc_->GetId());
+        pointsPage_->Bind(wxEVT_BUTTON, &EditPartDialog::onApplyTemp, this, btnApplyTemp_->GetId());
+    }
+
+    int currentModeId() const {
+        const int sel = modeChoice_->GetSelection();
+        if (sel == wxNOT_FOUND || sel >= static_cast<int>(modes_.size())) return 0;
+        return modes_[sel].id;
+    }
+
+    int currentMaterialId() const {
+        const int sel = materialChoice_->GetSelection();
+        if (sel == wxNOT_FOUND || sel >= static_cast<int>(materials_.size())) return 0;
+        return materials_[sel].id;
+    }
+
+    void onMaterialOrModeChanged(wxCommandEvent&) {
+        updatePointsTab();
+    }
+
+    // Закладка «Точки» показывается только для режимов с extra_tab == 1
+    void updatePointsTab() {
+        const int modeId = currentModeId();
+        bool needPoints = false;
+        for (const auto& m : modes_)
+            if (m.id == modeId) { needPoints = (m.extra_tab == 1); break; }
+
+        const int page = notebook_->FindPage(pointsPage_);
+        if (needPoints && page == wxNOT_FOUND) {
+            notebook_->AddPage(pointsPage_, "Точки");
+            notebook_->Layout();
+        } else if (!needPoints && page != wxNOT_FOUND) {
+            notebook_->RemovePage(page);
+            notebook_->Layout();
+        }
+
+        if (needPoints) reloadPoints();
+    }
+
+    void reloadPoints() {
+        points_.clear();
+        zones_.clear();
+        calcTemp_ = 0;
+
+        if (curves_ && currentMaterialId() > 0) {
+            curves_->listByMaterialMode(currentMaterialId(), currentModeId(), points_);
+        }
+        if (exclusions_ && currentMaterialId() > 0) {
+            exclusions_->listByMaterial(currentMaterialId(), zones_);
+        }
+
+        curvePanel_->setData(points_, zones_);
+
+        // цель по умолчанию: из карты, иначе середина диапазона точек
+        if (presetHardness_ > 0)
+            targetHrcCtrl_->SetValue(presetHardness_);
+        else if (targetHrcCtrl_->GetValue() == 0 && !points_.empty()) {
+            double sum = 0;
+            for (const auto& p : points_) sum += p.hardness;
+            targetHrcCtrl_->SetValue(static_cast<int>(sum / points_.size() + 0.5));
+        }
+
+        calcResult_->SetLabel(points_.empty()
+            ? "Для этой марки и режима нет справочных точек."
+            : wxString::Format("Точек в справочнике: %d. Введите твёрдость и нажмите «Рассчитать».",
+                               static_cast<int>(points_.size())));
+        warnText_->SetLabel("");
+        btnApplyTemp_->Enable(false);
+    }
+
+    void onCalc(wxCommandEvent&) {
+        const int target = targetHrcCtrl_->GetValue();
+        calcTemp_ = 0;
+        warnText_->SetLabel("");
+
+        int temp = 0;
+        if (!CurveRepository::tempForHardness(points_, target, temp)) {
+            calcResult_->SetLabel(wxString::Format(
+                "Твёрдость %d HRC вне диапазона справочных точек — рассчитать нельзя.", target));
+            curvePanel_->setMark(0);
+            btnApplyTemp_->Enable(false);
+            return;
+        }
+
+        calcTemp_ = temp;
+        calcResult_->SetLabel(wxString::Format(
+            "Для твёрдости %d HRC температура отпуска около %d °C.", target, temp));
+        curvePanel_->setMark(temp);
+        btnApplyTemp_->Enable(true);
+
+        // предупреждения о нежелательных зонах
+        wxString warn;
+        for (const auto& z : zones_) {
+            if (temp < z.temp_from || temp > z.temp_to) continue;
+            warn += wxString::Format("%s (%d–%d °C): %s\n",
+                                     wxString::FromUTF8(z.kind), z.temp_from, z.temp_to,
+                                     wxString::FromUTF8(z.warning));
+        }
+        if (!warn.IsEmpty())
+            warnText_->SetLabel("Внимание:\n" + warn);
+    }
+
+    void onApplyTemp(wxCommandEvent&) {
+        if (calcTemp_ <= 0) return;
+
+        // Пишем в ближайший по температуре шаг: для отпуска это обычно шаг 1
+        int best = 0;
+        int bestDiff = -1;
+        for (int i = 0; i < kMaxSteps; ++i) {
+            const int t = tempCtrl_[i]->GetValue();
+            if (t <= 0) continue;
+            const int diff = std::abs(t - calcTemp_);
+            if (bestDiff < 0 || diff < bestDiff) { bestDiff = diff; best = i; }
+        }
+        tempCtrl_[best]->SetValue(calcTemp_);
+
+        calcResult_->SetLabel(wxString::Format(
+            "Температура %d °C записана в шаг %d.", calcTemp_, best + 1));
     }
 
     void fillFromPart(const Part& p) {
@@ -200,6 +534,22 @@ private:
                 holdCtrl_[i]->SetValue(s.hold_min);
             }
         }
+    }
+
+    void selectMaterialById(int id) {
+        for (size_t i = 0; i < materials_.size(); ++i)
+            if (materials_[i].id == id) {
+                materialChoice_->SetSelection(static_cast<int>(i));
+                return;
+            }
+    }
+
+    void selectModeById(int id) {
+        for (size_t i = 0; i < modes_.size(); ++i)
+            if (modes_[i].id == id) {
+                modeChoice_->SetSelection(static_cast<int>(i));
+                return;
+            }
     }
 
     void onLoadFromDefaults(wxCommandEvent&) {
@@ -252,6 +602,33 @@ private:
             ++idx;
         }
 
+        // Описание из справочного режима копируем в примечание рецепта
+        wxString defNotes = wxString::FromUTF8(d.notes);
+        wxString defNotesTrim = defNotes;
+        defNotesTrim.Trim().Trim(false);
+
+        bool notesCopied = false;
+        if (!defNotesTrim.IsEmpty()) {
+            wxString current = notesCtrl_->GetValue();
+            wxString currentTrim = current;
+            currentTrim.Trim().Trim(false);
+
+            if (currentTrim.IsEmpty()) {
+                notesCtrl_->SetValue(defNotes);
+                notesCopied = true;
+            } else if (current != defNotes) {
+                int answer = wxMessageBox(
+                    "В поле «Примечание» уже есть текст.\n"
+                    "Заменить его описанием из справочного режима?",
+                    "Загрузка из справочника",
+                    wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
+                if (answer == wxYES) {
+                    notesCtrl_->SetValue(defNotes);
+                    notesCopied = true;
+                }
+            }
+        }
+
         wxString msg = wxString::Format(
             "Загружено шагов: %d из шаблона \"%s\".\n",
             static_cast<int>(d.steps.size()),
@@ -262,6 +639,8 @@ private:
         } else {
             msg += wxString::Format("\nРасчёт по толщине %.1f мм.", thickness);
         }
+        if (notesCopied)
+            msg += "\nОписание скопировано в примечание.";
 
         wxMessageBox(msg, "Загрузка из справочника", wxOK | wxICON_INFORMATION, this);
     }
@@ -329,6 +708,12 @@ private:
 
     Part&                p_;
     DefaultRepository&   defaults_;
+    int                  presetMaterialId_;
+    int                  presetModeId_;
+    double               presetThickness_;
+    int                  presetHardness_;
+    CurveRepository*     curves_;
+    ExclusionRepository* exclusions_;
     std::vector<Material> materials_;
     std::vector<Mode>     modes_;
     std::vector<Cooling>  cooling_;
@@ -345,6 +730,21 @@ private:
     wxSpinCtrl* holdCtrl_[kMaxSteps];
 
     wxButton* btnLoadFromDefaults_;
+
+    // Закладки «Шаги» / «Точки»
+    wxNotebook*   notebook_ = nullptr;
+    wxPanel*      stepsPage_ = nullptr;
+    wxPanel*      pointsPage_ = nullptr;
+    CurvePanel*   curvePanel_ = nullptr;
+    wxSpinCtrl*   targetHrcCtrl_ = nullptr;
+    wxButton*     btnCalc_ = nullptr;
+    wxButton*     btnApplyTemp_ = nullptr;
+    wxStaticText* calcResult_ = nullptr;
+    wxStaticText* warnText_ = nullptr;
+
+    std::vector<CurvePoint> points_;
+    std::vector<Exclusion>  zones_;
+    int calcTemp_ = 0;
 };
 
 } // namespace
@@ -361,7 +761,11 @@ PartDialog::PartDialog(wxWindow* parent,
                        bool allowLoad,
                        int  presetSlot,
                        int  presetMaterialId,
-                       int  presetModeId)
+                       int  presetModeId,
+                       double presetThickness,
+                       int  presetHardness,
+                       CurveRepository*     curves,
+                       ExclusionRepository* exclusions)
     : wxDialog(parent, wxID_ANY,
                allowLoad ? "Загрузка рецепта в печь" : "Выбор рецепта",
                wxDefaultPosition, wxSize(1000, 600),
@@ -375,6 +779,10 @@ PartDialog::PartDialog(wxWindow* parent,
     , presetSlot_(presetSlot)
     , presetMaterialId_(presetMaterialId)
     , presetModeId_(presetModeId)
+    , presetThickness_(presetThickness)
+    , presetHardness_(presetHardness)
+    , curves_(curves)
+    , exclusions_(exclusions)
 {
     materials.listVisible(visibleMaterials_);
     modes.listVisible(visibleModes_);
@@ -463,7 +871,9 @@ void PartDialog::createControls() {
     btnAdd_    = new wxButton(this, wxID_ANY, "Добавить");
     btnCopy_   = new wxButton(this, wxID_ANY, "Копировать");
     btnEdit_   = new wxButton(this, wxID_ANY, "Изменить");
-    btnRemove_ = new wxButton(this, wxID_ANY, "Удалить");
+    btnRemove_ = new wxButton(this, wxID_ANY, "Скрыть");
+    btnRemove_->SetToolTip("Скрыть рецепт: он исчезнет из списков, но останется в базе, "
+                           "поэтому карты, которые на него ссылаются, не сломаются.");
 
     h->Add(btnAdd_,    0, wxRIGHT, 6);
     h->Add(btnCopy_,   0, wxRIGHT, 6);
@@ -640,7 +1050,10 @@ void PartDialog::onNotesDblClick(wxListEvent&) {
 
 void PartDialog::onAdd(wxCommandEvent&) {
     Part p;
-    EditPartDialog dlg(this, p, true, materials_, modes_, cooling_, defaults_);
+    // Материал и режим подставляем те, ради которых открыли список
+    EditPartDialog dlg(this, p, true, materials_, modes_, cooling_, defaults_,
+                       false, presetMaterialId_, presetModeId_, presetThickness_,
+                       presetHardness_, curves_, exclusions_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.insert(p)) {
         wxMessageBox("Не удалось добавить рецепт:\n" + wxString::FromUTF8(repo_.lastError()),
@@ -652,6 +1065,19 @@ void PartDialog::onAdd(wxCommandEvent&) {
             p.id, wxString::FromUTF8(p.name.c_str()),
             EventLog::stepsToString(p.steps)));
     reloadList();
+
+    // Выделяем только что созданный рецепт, чтобы его сразу можно было выбрать
+    for (size_t i = 0; i < filtered_.size(); ++i) {
+        if (filtered_[i].id == p.id) {
+            const long idx = static_cast<long>(i);
+            list_->SetItemState(idx,
+                                wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                                wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+            list_->EnsureVisible(idx);
+            break;
+        }
+    }
+    updateButtons();
 }
 
 void PartDialog::onCopy(wxCommandEvent&) {
@@ -659,11 +1085,12 @@ void PartDialog::onCopy(wxCommandEvent&) {
     if (!p) return;
     Part copy = *p;
     copy.id = 0;
-    copy.name += "_копия";
+    // Суффикс берём через wxString: строки в exe — CP1251, а name хранится в UTF-8
+    copy.name += wxString("_копия").utf8_string();
     copy.created_at.clear();
     copy.updated_at.clear();
 
-    EditPartDialog dlg(this, copy, true, materials_, modes_, cooling_, defaults_, true);
+    EditPartDialog dlg(this, copy, true, materials_, modes_, cooling_, defaults_, true, 0, 0, 0.0, presetHardness_, curves_, exclusions_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.insert(copy)) {
         wxMessageBox("Не удалось создать копию:\n" + wxString::FromUTF8(repo_.lastError()),
@@ -681,7 +1108,7 @@ void PartDialog::onEdit(wxCommandEvent&) {
     Part* p = selectedPartPtr();
     if (!p) return;
     Part copy = *p;
-    EditPartDialog dlg(this, copy, false, materials_, modes_, cooling_, defaults_);
+    EditPartDialog dlg(this, copy, false, materials_, modes_, cooling_, defaults_, false, 0, 0, 0.0, presetHardness_, curves_, exclusions_);
     if (dlg.ShowModal() != wxID_OK) return;
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
@@ -705,15 +1132,18 @@ void PartDialog::onRemove(wxCommandEvent&) {
     Part* p = selectedPartPtr();
     if (!p) return;
     int answer = wxMessageBox(
-        wxString::Format("Удалить рецепт \"%s\"?", wxString::FromUTF8(p->name)),
-        "Удаление рецепта", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+        wxString::Format("Скрыть рецепт \"%s\"?\n\n"
+                         "Рецепт исчезнет из списков, но останется в базе, "
+                         "поэтому карты, которые на него ссылаются, продолжат работать.",
+                         wxString::FromUTF8(p->name)),
+        "Скрытие рецепта", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
     if (answer != wxYES) return;
-    if (!repo_.remove(p->id)) {
-        wxMessageBox("Не удалось удалить:\n" + wxString::FromUTF8(repo_.lastError()),
+    if (!repo_.hide(p->id)) {
+        wxMessageBox("Не удалось скрыть:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
-    EventLog::write(EventType::PartDeleted,
+    EventLog::write(EventType::PartHidden,
         wxString::Format("ID %d '%s'", p->id, wxString::FromUTF8(p->name.c_str())));
     reloadList();
 }

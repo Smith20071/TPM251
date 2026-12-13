@@ -26,12 +26,13 @@ void fillPart(sqlite3_stmt* stmt, Part& p) {
     p.mode_name     = md ? reinterpret_cast<const char*>(md) : "";
     const unsigned char* cl = sqlite3_column_text(stmt, 11);
     p.cooling_name  = cl ? reinterpret_cast<const char*>(cl) : "";
+    p.hidden        = sqlite3_column_int(stmt, 12) != 0;
 }
 
 const char* kSelectWithJoins =
     "SELECT p.id, p.name, p.material_id, p.mode_id, p.cooling_id, "
     "       p.thickness, p.notes, p.created_at, p.updated_at, "
-    "       m.name, mo.name, c.name "
+    "       m.name, mo.name, c.name, p.hidden "
     "FROM parts p "
     "LEFT JOIN materials m  ON p.material_id = m.id "
     "LEFT JOIN modes     mo ON p.mode_id     = mo.id "
@@ -107,10 +108,12 @@ bool PartRepository::replaceSteps(int part_id, const std::vector<Step>& steps) {
     return true;
 }
 
-bool PartRepository::listAll(std::vector<Part>& out) {
+bool PartRepository::listAll(std::vector<Part>& out, bool includeHidden) {
     out.clear();
     sqlite3_stmt* stmt = nullptr;
-    std::string sql = std::string(kSelectWithJoins) + "ORDER BY p.name";
+    std::string sql = std::string(kSelectWithJoins)
+                    + (includeHidden ? "" : "WHERE p.hidden = 0 ")
+                    + "ORDER BY p.name";
     if (sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
         last_error_ = sqlite3_errmsg(db_.handle());
         return false;
@@ -217,6 +220,24 @@ bool PartRepository::update(const Part& p) {
         return false;
     }
     if (!db_.exec("COMMIT")) return false;
+    return true;
+}
+
+bool PartRepository::hide(int id, bool hidden) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "UPDATE parts SET hidden=?, updated_at=datetime('now') WHERE id=?";
+    if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    sqlite3_bind_int(stmt, 1, hidden ? 1 : 0);
+    sqlite3_bind_int(stmt, 2, id);
+    if (sqlite3_step(stmt) != SQLITE_DONE) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        sqlite3_finalize(stmt);
+        return false;
+    }
+    sqlite3_finalize(stmt);
     return true;
 }
 

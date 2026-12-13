@@ -13,11 +13,11 @@ public:
     EditModeDialog(wxWindow* parent, Mode& m, bool isNew)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новый режим" : "Редактирование режима",
-                   wxDefaultPosition, wxSize(420, 280))
+                   wxDefaultPosition, wxSize(460, 340))
         , m_(m)
     {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
-        wxFlexGridSizer* grid = new wxFlexGridSizer(3, 2, 8, 8);
+        wxFlexGridSizer* grid = new wxFlexGridSizer(4, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Название:"),
@@ -32,6 +32,17 @@ public:
                                    wxSP_ARROW_KEYS, 0, 9999, m_.sort_order);
         grid->Add(sortCtrl_, 0);
 
+        grid->Add(new wxStaticText(this, wxID_ANY, "Закладка «Точки»:"),
+                  0, wxALIGN_CENTER_VERTICAL);
+        extraTabCtrl_ = new wxCheckBox(this, wxID_ANY, "показывать график отпуска");
+        extraTabCtrl_->SetValue(m_.extra_tab == 1);
+        extraTabCtrl_->SetToolTip(
+            "Включает в карточке рецепта закладку «Точки»: график "
+            "«температура отпуска - твёрдость», расчёт температуры по целевой "
+            "твёрдости и предупреждения о нежелательных зонах. "
+            "Нужно для режимов отпуска.");
+        grid->Add(extraTabCtrl_, 0, wxALIGN_CENTER_VERTICAL);
+
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
         notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(m_.notes),
@@ -44,6 +55,18 @@ public:
         SetSizer(v);
 
         Bind(wxEVT_BUTTON, &EditModeDialog::onOk, this, wxID_OK);
+
+        // Подсказка для нового режима: если в названии есть «отпуск»,
+        // закладку точек включаем сразу — её почти всегда и открывают.
+        if (isNew) {
+            nameCtrl_->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) {
+                const wxString name = nameCtrl_->GetValue().Lower();
+                if (name.Find(wxString("отпуск")) != wxNOT_FOUND)
+                    extraTabCtrl_->SetValue(true);
+                e.Skip();
+            });
+        }
+
         nameCtrl_->SetFocus();
         CentreOnParent();
     }
@@ -59,6 +82,7 @@ private:
         }
         m_.name       = name.utf8_string();
         m_.sort_order = sortCtrl_->GetValue();
+        m_.extra_tab  = extraTabCtrl_->GetValue() ? 1 : 0;
         m_.notes      = notesCtrl_->GetValue().utf8_string();
         EndModal(wxID_OK);
     }
@@ -66,6 +90,7 @@ private:
     Mode&       m_;
     wxTextCtrl* nameCtrl_;
     wxSpinCtrl* sortCtrl_;
+    wxCheckBox* extraTabCtrl_;
     wxTextCtrl* notesCtrl_;
 };
 
@@ -89,10 +114,11 @@ void ModeDialog::createControls() {
 
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
-    list_->AppendColumn("Название",  wxLIST_FORMAT_LEFT, 260);
-    list_->AppendColumn("Порядок",   wxLIST_FORMAT_RIGHT, 80);
-    list_->AppendColumn("Скрыт",     wxLIST_FORMAT_CENTER, 70);
-    list_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 260);
+    list_->AppendColumn("Название",  wxLIST_FORMAT_LEFT, 240);
+    list_->AppendColumn("Порядок",   wxLIST_FORMAT_RIGHT, 70);
+    list_->AppendColumn("Скрыт",     wxLIST_FORMAT_CENTER, 60);
+    list_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 220);
+    list_->AppendColumn("Закладка",  wxLIST_FORMAT_CENTER, 90);
 
     v->Add(list_, 1, wxEXPAND | wxALL, 8);
 
@@ -142,6 +168,9 @@ void ModeDialog::applySort() {
         case 3:
             cmp = a.notes.compare(b.notes);
             break;
+        case 4:
+            cmp = (a.extra_tab < b.extra_tab) ? -1 : (a.extra_tab > b.extra_tab ? 1 : 0);
+            break;
         default:
             cmp = 0;
             break;
@@ -153,8 +182,8 @@ void ModeDialog::applySort() {
 void ModeDialog::fillList() {
     list_->DeleteAllItems();
 
-    wxString cols[] = { "Название", "Порядок", "Скрыт", "Примечание" };
-    for (int i = 0; i < 4; ++i) {
+    wxString cols[] = { "Название", "Порядок", "Скрыт", "Примечание", "Закладка" };
+    for (int i = 0; i < 5; ++i) {
         wxString title = cols[i];
         if (i == sortColumn_) {
             title += " ";
@@ -173,6 +202,7 @@ void ModeDialog::fillList() {
         list_->SetItem(id, 1, wxString::Format("%d", m.sort_order));
         list_->SetItem(id, 2, m.hidden ? "да" : "");
         list_->SetItem(id, 3, wxString::FromUTF8(m.notes));
+        list_->SetItem(id, 4, m.extra_tab == 1 ? "точки" : "");
         if (m.hidden) list_->SetItemTextColour(id, wxColour(150, 150, 150));
         ++row;
     }

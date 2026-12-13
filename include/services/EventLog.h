@@ -43,6 +43,8 @@ enum class EventType : int {
     PartUpdated         = 31,
     PartDeleted         = 32,
     PartCopied          = 33,
+    PartHidden          = 34,
+    PartRestored        = 35,
 
     // Печи и команды (40–47)
     DeviceUpdated       = 40,
