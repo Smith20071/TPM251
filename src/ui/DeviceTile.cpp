@@ -279,8 +279,8 @@ void DeviceTile::drawServiceSwitch(wxDC& dc) {
     dc.SetBrush(*wxWHITE_BRUSH);
     dc.DrawCircle(wxPoint(cx, cy), d / 2);
 
-    // Подпись справа от выключателя
-    const wxString label = "Обслуживать";
+    // Подпись справа от выключателя — состояние, а не действие
+    const wxString label = service_ ? "Включена" : "Отключена";
     dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_NORMAL));
     dc.SetTextForeground(service_ ? wxColour(60, 60, 60)
@@ -541,7 +541,7 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         dc.SetFont(wxFont(13, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_BOLD));
         dc.SetTextForeground(wxColour(150, 150, 150));
-        dc.DrawText("Не обслуживается", pad0, yy);
+        dc.DrawText("Отключена", pad0, yy);
         yy += 24;
 
         dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
@@ -550,8 +550,7 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         dc.DrawLabel(
             "Печь не опрашивается: тревоги о потере связи нет, в списках для "
             "загрузки программ она не предлагается.\n\n"
-            "Когда включите печь, передвиньте выключатель «Обслуживать» внизу "
-            "плитки вправо.",
+            "Когда включите печь, переведите выключатель внизу плитки вправо.",
             wxRect(pad0, yy, W - pad0 * 2, H - kButtonsH - yy - pad0),
             wxALIGN_LEFT | wxALIGN_TOP);
         return;
