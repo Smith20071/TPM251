@@ -78,7 +78,8 @@ DeviceState DeviceManager::getState(int deviceId) const {
     DeviceState s;
     s.id      = deviceId;
     s.enabled = false;
-    s.error   = "не опрашивается";
+    // CP1251 -> UTF-8: интерфейс читает error через wxString::FromUTF8
+    s.error   = wxString("не опрашивается").utf8_string();
     return s;
 }
 

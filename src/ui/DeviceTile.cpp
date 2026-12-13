@@ -1,6 +1,7 @@
 #include "ui/DeviceTile.h"
 #include <wx/dcbuffer.h>
 #include <wx/datetime.h>
+#include <wx/tokenzr.h>
 #include <algorithm>
 
 wxDEFINE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
@@ -73,13 +74,47 @@ constexpr int kBtnH     = 22;
 constexpr int kBtnGap   = 4;
 constexpr int kBtnPad   = 6;
 
-// Высота нижней панели: галочка «Обслуживать» и два ряда кнопок
-constexpr int kCheckH   = 20;
-constexpr int kButtonsH = kCheckH + kBtnH * 2 + kBtnGap * 2 + kBtnPad;
+// Высота нижней панели: полоса «выключатель + время» и два ряда кнопок
+constexpr int kBandH    = 18;
+constexpr int kButtonsH = kBandH + kBtnH * 2 + kBtnGap * 2 + kBtnPad;
 
 // Размеры выключателя обслуживания
 constexpr int kSwitchW = 34;
 constexpr int kSwitchH = 16;
+
+// Переноска по словам: wxDC::DrawLabel на узкой плитке обрезает длинную
+// строку вместо переноса. Рисуем сами и не заходим ниже maxY.
+int drawWrappedText(wxDC& dc, const wxString& text,
+                    int x, int y, int w, int lineH, int maxY) {
+    const wxArrayString paras = wxSplit(text, '\n');
+    int yy = y;
+
+    for (const auto& para : paras) {
+        if (para.IsEmpty()) { yy += lineH / 2; continue; }
+
+        wxString line;
+        wxStringTokenizer tk(para, " ");
+        while (tk.HasMoreTokens()) {
+            const wxString word = tk.GetNextToken();
+            const wxString probe = line.IsEmpty() ? word : line + " " + word;
+
+            if (!line.IsEmpty() && dc.GetTextExtent(probe).x > w) {
+                if (yy + lineH > maxY) return yy - y;
+                dc.DrawText(line, x, yy);
+                yy += lineH;
+                line = word;
+            } else {
+                line = probe;
+            }
+        }
+        if (!line.IsEmpty()) {
+            if (yy + lineH > maxY) return yy - y;
+            dc.DrawText(line, x, yy);
+            yy += lineH;
+        }
+    }
+    return yy - y;
+}
 
 } // namespace
 
@@ -92,7 +127,9 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
     , deviceId_(deviceId)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
-    SetMinSize(wxSize(250, 380));
+    // Плитка должна помещаться и при восьми печах: ниже нижняя панель
+    // (полоса «выключатель + время» и два ряда кнопок) занимает 76 px.
+    SetMinSize(wxSize(220, 300));
 
     wxFont f = GetFont();
     f.SetPointSize(8);
@@ -251,15 +288,16 @@ wxRect DeviceTile::switchRect() const {
 
     const int yStop  = H - kBtnPad - kBtnH;
     const int yStart = yStop - kBtnGap - kBtnH;
-    const int yCheck = yStart - kBtnGap - kCheckH;
-    return wxRect(kBtnPad, yCheck + (kCheckH - kSwitchH) / 2, kSwitchW, kSwitchH);
+    const int yBand  = yStart - kBtnGap - kBandH;
+    return wxRect(kBtnPad, yBand + (kBandH - kSwitchH) / 2, kSwitchW, kSwitchH);
 }
 
-// Выключатель «Обслуживать»: дорожка, кружок и подпись.
+// Выключатель обслуживания: дорожка, кружок и подпись «Включена/Отключена».
 // Рисуется в обоих состояниях — это единственный способ включить печь обратно.
-void DeviceTile::drawServiceSwitch(wxDC& dc) {
+// Возвращает x сразу после подписи: на этой же полосе справа идёт время.
+int DeviceTile::drawServiceSwitch(wxDC& dc) {
     const wxRect r = switchRect();
-    if (r.IsEmpty() || r.width <= 4) return;
+    if (r.IsEmpty() || r.width <= 4) return kBtnPad;
 
     const int radius = r.height / 2;
     const bool hovered = mouseOverSwitch_;
@@ -286,7 +324,10 @@ void DeviceTile::drawServiceSwitch(wxDC& dc) {
     dc.SetTextForeground(service_ ? wxColour(60, 60, 60)
                                   : wxColour(145, 145, 145));
     const wxSize ls = dc.GetTextExtent(label);
-    dc.DrawText(label, r.x + r.width + 6, r.y + (r.height - ls.y) / 2);
+    const int labelX = r.x + r.width + 6;
+    dc.DrawText(label, labelX, r.y + (r.height - ls.y) / 2);
+
+    return labelX + ls.x + 8;
 }
 
 void DeviceTile::postStart(int slot) {
@@ -510,6 +551,10 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
 
 void DeviceTile::onPaint(wxPaintEvent&) {
     wxAutoBufferedPaintDC dc(this);
+    renderTile(dc);
+}
+
+void DeviceTile::renderTile(wxDC& dc) {
     const wxSize sz = GetClientSize();
     const int W = sz.x, H = sz.y;
     if (W <= 0 || H <= 0) return;
@@ -521,8 +566,9 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
     dc.DrawRectangle(0, 0, W, H);
 
-    // Выключатель обслуживания виден всегда: им же печь включают обратно
-    drawServiceSwitch(dc);
+    // Выключатель обслуживания виден всегда: им же печь включают обратно.
+    // Полоса «выключатель + время» — одна строка над кнопками.
+    const int switchEndX = drawServiceSwitch(dc);
 
     // Печь не обслуживается: место на экране сохраняем, но ничего не показываем
     if (!service_) {
@@ -547,12 +593,11 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_NORMAL));
         dc.SetTextForeground(wxColour(150, 150, 150));
-        dc.DrawLabel(
+        drawWrappedText(dc,
             "Печь не опрашивается: тревоги о потере связи нет, в списках для "
             "загрузки программ она не предлагается.\n\n"
             "Когда включите печь, переведите выключатель внизу плитки вправо.",
-            wxRect(pad0, yy, W - pad0 * 2, H - kButtonsH - yy - pad0),
-            wxALIGN_LEFT | wxALIGN_TOP);
+            pad0, yy, W - pad0 * 2, 13, H - kButtonsH - pad0);
         return;
     }
 
@@ -603,6 +648,18 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     y += std::max(ts.y, std::max(nameSz.y, ms.y)) + 2;
 
     // --- Строка 2: шаг под именем, мощность под статусом ---
+    // Мощность меряем заранее: строка шага не должна на неё налезать
+    wxString powerText;
+    int powerW = 0;
+    if (state_.connected) {
+        powerText = wxString::Format("Мощность %.0f %%", state_.output / 10.0);
+        dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        powerW = dc.GetTextExtent(powerText).x;
+    }
+
+    const int line2W = W - pad * 2 - (powerW > 0 ? powerW + 10 : 0);
+
     if (state_.connected && state_.mode == 1 &&
         state_.program >= 1 && state_.program <= 3) {
         const auto& steps = state_.slotSteps[state_.program - 1];
@@ -614,18 +671,22 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         }
 
         if (cur) {
-            const wxString line = wxString::Format(
-                "шаг %d/%d · нагрев %d мин · выдержка %d мин",
-                state_.step, total, cur->rate_min, cur->hold_min);
+            // Собираем по частям: на узкой плитке оставляем «шаг» и «нагрев»,
+            // выдержку отбрасываем — лучше меньше текста, чем наложение
+            wxString line = wxString::Format("шаг %d/%d", state_.step, total);
+            const wxString partRate = wxString::Format(" · нагрев %d мин",
+                                                       cur->rate_min);
+            const wxString partHold = wxString::Format(" · выдержка %d мин",
+                                                       cur->hold_min);
 
-            // Крупно, а если на узкой плитке не влезает — на пункт меньше
             dc.SetFont(wxFont(9, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                               wxFONTWEIGHT_NORMAL));
-            if (dc.GetTextExtent(line).x > W - pad * 2)
+            if (dc.GetTextExtent(line + partRate + partHold).x <= line2W)
+                line += partRate + partHold;
+            else if (dc.GetTextExtent(line + partRate).x <= line2W)
+                line += partRate;
+            else if (dc.GetTextExtent(line).x > line2W)
                 dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                                  wxFONTWEIGHT_NORMAL));
-            if (dc.GetTextExtent(line).x > W - pad * 2)
-                dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                                   wxFONTWEIGHT_NORMAL));
 
             dc.SetTextForeground(wxColour(90, 90, 90));
@@ -633,15 +694,12 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         }
     }
 
-    if (state_.connected) {
+    if (powerW > 0) {
         // Мощность (выход регулятора) — справа, под статусом, как имя
         dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_BOLD));
         dc.SetTextForeground(wxColour(90, 90, 90));
-        const wxString out = wxString::Format("Мощность %.0f %%",
-                                              state_.output / 10.0);
-        const wxSize os = dc.GetTextExtent(out);
-        dc.DrawText(out, W - pad - os.x, y);
+        dc.DrawText(powerText, W - pad - powerW, y);
     }
     y += 17;
 
@@ -649,8 +707,7 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     y += drawPrograms(dc, pad, y, W - pad * 2) + 4;
 
     // --- График ---
-    const int footerH = 14;
-    const int graphBottom = H - kButtonsH - footerH - pad;
+    const int graphBottom = H - kButtonsH - pad;
 
     if (graphBottom > y + 16) {
         graphRect_ = wxRect(pad, y, W - pad * 2, graphBottom - y);
@@ -659,8 +716,10 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         graphRect_ = wxRect();
     }
 
-    // --- Нижняя строка: время и ошибка ---
-    const int footerY = H - kButtonsH - footerH;
+    // --- Полоса над кнопками: время справа, ошибка между выключателем и ним ---
+    const int bandTop = H - kButtonsH;
+
+    int timeW = 0;
     if (!state_.lastUpdate.empty()) {
         wxDateTime last;
         last.ParseFormat(wxString::FromUTF8(state_.lastUpdate), "%Y-%m-%d %H:%M:%S");
@@ -673,14 +732,23 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         wxString t = wxString::FromUTF8(state_.lastUpdate);
         if (t.length() >= 19) t = t.Mid(11);
         wxSize tsz = dc.GetTextExtent(t);
-        dc.DrawText(t, W - pad - tsz.x, footerY);
+        timeW = tsz.x;
+        dc.DrawText(t, W - pad - tsz.x, bandTop + (kBandH - tsz.y) / 2);
     }
+
     if (!state_.error.empty()) {
         dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_ITALIC,
                           wxFONTWEIGHT_NORMAL));
         dc.SetTextForeground(kRed);
-        wxString e = wxString::FromUTF8(state_.error);
-        if (e.length() > 40) e = e.Left(37) + "...";
-        dc.DrawText(e, pad, footerY);
+        const wxString full = wxString::FromUTF8(state_.error);
+        wxString e = full;
+        const int availW = W - pad - timeW - 8 - switchEndX;
+        if (availW > 30) {
+            while (e.length() > 3 && dc.GetTextExtent(e).x > availW)
+                e = e.Left(e.length() - 1);
+            if (e.length() < full.length()) e += "...";
+            const wxSize es = dc.GetTextExtent(e);
+            dc.DrawText(e, switchEndX, bandTop + (kBandH - es.y) / 2);
+        }
     }
 }

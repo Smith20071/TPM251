@@ -42,6 +42,12 @@ uint16_t slotBase(int slot) {
     return (slot == 1) ? 0x0101 : (slot == 2) ? 0x0115 : 0x0129;
 }
 
+// Тексты в exe — CP1251, а DeviceState::error в интерфейсе читается как UTF-8
+// (wxString::FromUTF8). Без перекодировки ошибка на плитке не показывалась.
+std::string asUtf8(const std::string& cp1251) {
+    return wxString(cp1251.c_str()).utf8_string();
+}
+
 } // namespace
 
 // ============================================================
@@ -179,9 +185,10 @@ void ChannelThread::publishError(int deviceId, const wxString& text) {
 
 void ChannelThread::markAllDisconnected(const std::string& error) {
     for (auto& w : workers_) {
-        updateState(*w, [&error](DeviceState& s) {
+        const std::string utf8 = asUtf8(error);
+        updateState(*w, [&utf8](DeviceState& s) {
             s.connected = false;
-            s.error = error;
+            s.error = utf8;
         });
         publishState(*w);
     }
@@ -239,9 +246,10 @@ void ChannelThread::pollWorker(Worker& w) {
         }
 
         client_->disconnect();
-        updateState(w, [&err](DeviceState& s) {
+        const std::string utf8Err = asUtf8("ошибка опроса: " + err);
+        updateState(w, [&utf8Err](DeviceState& s) {
             s.connected = false;
-            s.error = "ошибка опроса: " + err;
+            s.error = utf8Err;
         });
         publishState(w);
 
@@ -310,7 +318,7 @@ void ChannelThread::pollWorker(Worker& w) {
         s.program     = program;
         s.step        = step;
         s.mode        = mode;
-        s.error       = errText;
+        s.error       = asUtf8(errText);
         s.lastUpdate  = nowStr;
 
         for (int k = 0; k < 3; ++k)

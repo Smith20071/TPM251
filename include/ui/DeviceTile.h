@@ -25,6 +25,10 @@ public:
     void setService(bool on);
     bool serviceOn() const { return service_; }
 
+    // Отрисовать плитку в произвольный DC (в размере клиентской области).
+    // Нужно для проверок без показа окна: см. scratch/render_tile.cpp.
+    void renderTile(wxDC& dc);
+
     int deviceId() const { return deviceId_; }
 
 private:
@@ -38,7 +42,8 @@ private:
     void layoutButtons();
     // Выключатель обслуживания: дорожка и положение кружка
     wxRect switchRect() const;
-    void drawServiceSwitch(wxDC& dc);
+    // Рисует выключатель с подписью; возвращает x сразу после подписи
+    int  drawServiceSwitch(wxDC& dc);
     void drawStatusBadge(wxDC& dc, int x, int y, int r);
     // Таблица программ: лампа, ПРГ N, шаг/шагов, уставки с подсветкой
     // текущего шага. Возвращает высоту, которую заняла.
