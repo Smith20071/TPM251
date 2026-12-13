@@ -886,7 +886,8 @@ void PartDialog::createControls() {
         btnLoad_ = new wxButton(this, wxID_OK, "Загрузить в печь");
         h->Add(btnLoad_, 0, wxRIGHT, 6);
     } else {
-        btnLoad_ = new wxButton(this, wxID_OK, "Выбрать");
+        // Список рецептов без выбора: кнопка просто закрывает окно
+        btnLoad_ = new wxButton(this, wxID_OK, "Готово");
         h->Add(btnLoad_, 0, wxRIGHT, 6);
     }
 
@@ -1030,6 +1031,12 @@ void PartDialog::onItemActivated(wxListEvent&) {
 }
 
 void PartDialog::onLoadClicked(wxCommandEvent&) {
+    // В режиме справочника кнопка означает «готово»: ничего не выбираем и не грузим
+    if (!allowLoad_) {
+        EndModal(wxID_OK);
+        return;
+    }
+
     Part* p = selectedPartPtr();
     if (!p) {
         wxMessageBox("Выберите рецепт.", "Выбор рецепта", wxOK | wxICON_WARNING, this);

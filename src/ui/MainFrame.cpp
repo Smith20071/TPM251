@@ -395,7 +395,8 @@ void MainFrame::onParts(wxCommandEvent&) {
     CurveRepository    curves(app->db());
     ExclusionRepository exclusions(app->db());
     PartDialog dlg(this, repo, materials, modes, cooling, defaults,
-                   true, 0, 0, 0, 0.0, 0, &curves, &exclusions);
+                   false, 0, 0, 0, 0.0, 0, &curves, &exclusions);
+    dlg.SetTitle("Список рецептов");
     dlg.ShowModal();
 }
 
