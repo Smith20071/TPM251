@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>HeatControl — Справочные карты</title>
+<style>
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 14px;
+       color: #222; margin: 24px; line-height: 1.5; max-width: 800px; }
+h1 { font-size: 22px; color: #1a3a6b; border-bottom: 2px solid #1a3a6b;
+     padding-bottom: 6px; }
+h2 { font-size: 17px; color: #1a3a6b; margin-top: 24px; }
+h3 { font-size: 15px; color: #333; margin-top: 18px; }
+code { background: #f4f4f4; padding: 1px 5px; border-radius: 3px;
+       font-family: Consolas, monospace; font-size: 13px; }
+.note { background: #fff8e0; border-left: 4px solid #e0b040;
+        padding: 8px 12px; margin: 12px 0; }
+.tip { background: #eef5ff; border-left: 4px solid #4070c0;
+       padding: 8px 12px; margin: 12px 0; }
+table { border-collapse: collapse; margin: 10px 0; }
+th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
+th { background: #f0f0f0; }
+ol, ul { padding-left: 22px; }
+li { margin: 4px 0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
+.top { font-size: 12px; color: #666; margin-top: 24px; }
+</style>
+</head>
+<body>
+
+<h1>Справочные карты</h1>
+
+<p>Справочная карта — это <b>рекомендованный маршрут</b>: готовый набор
+операций для марки стали с ожидаемой твёрдостью. Из справочных карт
+заполняется скелет технологической карты кнопкой «Подобрать».</p>
+
+<p>Открывается из меню <b>Справочники → Справочные карты</b>.</p>
+
+<figure>
+  <img src="img/screenshots/default_route_list.png" alt="Список справочных карт">
+  <figcaption>Список справочных карт: материал, название, ожидаемая твёрдость,
+  операции и признак «Скрыта»</figcaption>
+</figure>
+
+<table>
+<tr><th>Колонка</th><th>Смысл</th></tr>
+<tr><td>Материал</td><td>Марка, для которой карта предлагается.</td></tr>
+<tr><td>Название</td><td>Например: «Закалка + низкий отпуск».</td></tr>
+<tr><td>HRC</td><td>Ожидаемая твёрдость после последней операции (0 — не
+нормируется).</td></tr>
+<tr><td>Операции</td><td>Шаблоны операций по порядку через «-&gt;».</td></tr>
+<tr><td>Скрыта</td><td>«да» — карта не участвует в подборе.</td></tr>
+</table>
+
+<table>
+<tr><th>Кнопка</th><th>Действие</th></tr>
+<tr><td>Добавить</td><td>Новая справочная карта для марки.</td></tr>
+<tr><td>Изменить</td><td>Открыть карту (то же, что двойной клик).</td></tr>
+<tr><td>Копировать</td><td>Копия с суффиксом «(копия)» — удобно для похожих
+маршрутов.</td></tr>
+<tr><td>Скрыть</td><td>Убрать карту из подбора, данные сохранить.</td></tr>
+<tr><td>Восстановить</td><td>Вернуть скрытую карту в подбор.</td></tr>
+</table>
+
+<h2>Форма справочной карты</h2>
+
+<figure>
+  <img src="img/screenshots/default_route_edit.png" alt="Форма справочной карты">
+  <figcaption>Форма: название, материал, диапазон твёрдости, операции из
+  шаблонов, назначение и примечание</figcaption>
+</figure>
+
+<table>
+<tr><th>Поле</th><th>Что писать</th></tr>
+<tr><td>Название</td><td>Короткое описание маршрута. В пределах одной марки
+названия не повторяются.</td></tr>
+<tr><td>Материал</td><td>Марка, для которой предлагается карта.</td></tr>
+<tr><td>Твёрдость от / до, HRC</td><td>Ожидаемый диапазон после последней
+операции. 0 в обоих полях — не нормируется.</td></tr>
+<tr><td>Операция 1</td><td>Шаблон первой операции — обязателен.</td></tr>
+<tr><td>Операция 2, 3</td><td>Следующие шаги; «(нет)» — карта из одной или
+двух операций.</td></tr>
+<tr><td>Назначение</td><td>Зачем карта: для каких деталей, какая твёрдость
+после каждой операции. Видно в окне «Подобрать».</td></tr>
+<tr><td>Примечание</td><td>Свободный текст.</td></tr>
+</table>
+
+<div class="tip">
+Операции берутся из <a href="dictionaries/defaults.html">шаблонов
+(«Значения по умолчанию»)</a>. Если нужного шаблона нет — сначала заведите
+его там, потом собирайте карту.
+</div>
+
+<div class="note">
+При смене материала операции не сбрасываются: шаблоны другого материала
+помечаются «(другой материал)», над формой появляется предупреждение
+«Проверьте операции».
+</div>
+
+<h2>Как карта попадает в работу</h2>
+
+<ol>
+<li>В <a href="routes.html">технологической карте</a> выбирается материал и
+целевая твёрдость детали.</li>
+<li>Кнопка «Подобрать» открывает список справочных карт этой марки.</li>
+<li>Колонка «Отклонение» показывает разницу с целевой твёрдостью
+(«в диапазоне» — попадает).</li>
+<li>Выбранная карта заполняет операции; рецепты к операциям подбираются
+вручную.</li>
+</ol>
+
+<p>Удаления справочных карт нет — только скрытие: на них могут ссылаться
+технологические карты и привычки операторов, поэтому записи сохраняются в
+базе.</p>
+
+<p class="top"><a href="index.html">← Содержание справки</a> ·
+<a href="routes.html">Технологические карты</a></p>
+
+</body>
+</html>

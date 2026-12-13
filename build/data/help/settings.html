@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>HeatControl — Общие параметры</title>
+<style>
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 14px;
+       color: #222; margin: 24px; line-height: 1.5; max-width: 800px; }
+h1 { font-size: 22px; color: #1a3a6b; border-bottom: 2px solid #1a3a6b;
+     padding-bottom: 6px; }
+h2 { font-size: 17px; color: #1a3a6b; margin-top: 24px; }
+h3 { font-size: 15px; color: #333; margin-top: 18px; }
+code { background: #f4f4f4; padding: 1px 5px; border-radius: 3px;
+       font-family: Consolas, monospace; font-size: 13px; }
+.note { background: #fff8e0; border-left: 4px solid #e0b040;
+        padding: 8px 12px; margin: 12px 0; }
+.tip { background: #eef5ff; border-left: 4px solid #4070c0;
+       padding: 8px 12px; margin: 12px 0; }
+table { border-collapse: collapse; margin: 10px 0; }
+th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
+th { background: #f0f0f0; }
+ol, ul { padding-left: 22px; }
+li { margin: 4px 0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
+.top { font-size: 12px; color: #666; margin-top: 24px; }
+</style>
+</head>
+<body>
+
+<h1>Общие параметры</h1>
+
+<p>Открывается из меню <b>Настройки → Общие параметры</b>. Здесь только то,
+что относится ко всей программе. Параметры подключения печей — в
+<a href="devices.html">«Устройствах»</a> и
+<a href="connections.html">«Интерфейсах связи»</a>.</p>
+
+<figure>
+  <img src="img/screenshots/settings.png" alt="Общие параметры">
+  <figcaption>Общие параметры: период опроса, подтверждение запуска, поведение
+  при закрытии окна, глубина истории и звуковые оповещения</figcaption>
+</figure>
+
+<table>
+<tr><th>Поле</th><th>Что задаёт</th></tr>
+<tr><td>Период опроса, с</td><td>Как часто программа спрашивает все печи.
+Меньше период — свежее данные, но больше нагрузка на линию. Если на одном
+интерфейсе несколько приборов, период стоит увеличить.</td></tr>
+<tr><td>Подтверждать запуск программы на печи</td><td>Если включено, перед
+пуском программа спросит подтверждение. Защищает от случайного нажатия
+«Старт».</td></tr>
+<tr><td>При закрытии окна</td><td><b>«Сворачивать в трей»</b> — программа
+продолжает работать: опрос печей и запись телеметрии идут, иконка остаётся в
+трее. <b>«Закрывать программу»</b> — приложение завершается.</td></tr>
+<tr><td>Глубина истории, дней</td><td>Сколько дней истории показывать по
+умолчанию в списке запусков рецептов. По умолчанию 30; допустимо от 1 до
+3650.</td></tr>
+<tr><td>Звуковое оповещение</td><td>Включает звук при завершении программы и
+при критической ошибке печи.</td></tr>
+<tr><td>Длительность, сек</td><td>Сколько секунд играть сигнал, если оператор
+не отключил его вручную. По умолчанию 300 (5 минут).</td></tr>
+<tr><td>Громкость, %</td><td>0 (тихо) — 100 (максимум).</td></tr>
+</table>
+
+<p>Изменения применяются кнопкой «Сохранить», отменяются — «Отмена». Все
+правки пишутся в <a href="journal.html">журнал</a>.</p>
+
+<h2>Звуковые файлы</h2>
+
+<p>Сигналы берутся из папки программы:</p>
+
+<pre><code>build/data/sounds/finish.wav   -- программа завершена
+build/data/sounds/error.wav    -- критическая ошибка печи</code></pre>
+
+<p>Можно заменить эти файлы своими (то же имя, формат WAV). Если файла нет,
+сигнал не проигрывается — ошибки при этом не возникает.</p>
+
+<div class="tip">
+Для цеха удобнее «Сворачивать в трей»: программа закроется только через
+контекстное меню значка в трее, случайное закрытие окна не остановит опрос
+печей и запись телеметрии.
+</div>
+
+<p class="top"><a href="index.html">← Содержание справки</a> ·
+<a href="devices.html">Устройства</a></p>
+
+</body>
+</html>

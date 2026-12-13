@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>HeatControl — Журнал событий</title>
+<style>
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 14px;
+       color: #222; margin: 24px; line-height: 1.5; max-width: 800px; }
+h1 { font-size: 22px; color: #1a3a6b; border-bottom: 2px solid #1a3a6b;
+     padding-bottom: 6px; }
+h2 { font-size: 17px; color: #1a3a6b; margin-top: 24px; }
+h3 { font-size: 15px; color: #333; margin-top: 18px; }
+code { background: #f4f4f4; padding: 1px 5px; border-radius: 3px;
+       font-family: Consolas, monospace; font-size: 13px; }
+.note { background: #fff8e0; border-left: 4px solid #e0b040;
+        padding: 8px 12px; margin: 12px 0; }
+.tip { background: #eef5ff; border-left: 4px solid #4070c0;
+       padding: 8px 12px; margin: 12px 0; }
+table { border-collapse: collapse; margin: 10px 0; }
+th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
+th { background: #f0f0f0; }
+ol, ul { padding-left: 22px; }
+li { margin: 4px 0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
+.top { font-size: 12px; color: #666; margin-top: 24px; }
+</style>
+</head>
+<body>
+
+<h1>Журнал событий</h1>
+
+<p>Журнал отвечает на вопрос «кто и когда это сделал»: правки справочников и
+рецептов, загрузки программ в печь, пуски и остановки, ошибки связи, вход и
+выход пользователей.</p>
+
+<p>Открывается из меню <b>Журнал → События</b>.</p>
+
+<figure>
+  <img src="img/screenshots/journal.png" alt="Журнал событий">
+  <figcaption>Журнал: время, печь, событие, оператор и подробности; кнопка
+  «Обновить» перечитывает список</figcaption>
+</figure>
+
+<table>
+<tr><th>Колонка</th><th>Смысл</th></tr>
+<tr><td>Время</td><td>Дата и время события.</td></tr>
+<tr><td>Печь</td><td>К какой печи относится событие (у общих событий пусто).</td></tr>
+<tr><td>Событие</td><td>Тип: «Изменён рецепт», «Загружена программа» и т. п.</td></tr>
+<tr><td>Оператор</td><td>Кто сделал.</td></tr>
+<tr><td>Подробности</td><td>Что именно изменилось: старые и новые значения
+полей, шаги программы.</td></tr>
+</table>
+
+<h2>Что попадает в журнал</h2>
+
+<table>
+<tr><th>Группа</th><th>События</th></tr>
+<tr><td>Вход и выход</td><td>Вход пользователя, выход, отказ при входе.</td></tr>
+<tr><td>Пользователи</td><td>Создан, изменён, скрыт, восстановлен, смена
+пароля.</td></tr>
+<tr><td>Справочники</td><td>Материалы, режимы, среды, шаблоны: создание,
+изменение, скрытие, восстановление.</td></tr>
+<tr><td>Уточняющие справочники</td><td>Справочные карты, точки отпуска,
+запрещённые зоны, интерфейсы связи.</td></tr>
+<tr><td>Рецепты</td><td>Создан, изменён, скопирован, скрыт, восстановлен.</td></tr>
+<tr><td>Печь и программы</td><td>Изменение устройства, загрузка программы,
+пуск, остановка, ошибка команды, потеря и восстановление связи, авария.</td></tr>
+<tr><td>Прочее</td><td>Изменение настроек, импорт справочников.</td></tr>
+</table>
+
+<h2>Подробности изменений</h2>
+
+<p>В колонке «Подробности» у правок перечислены только <b>изменившиеся</b>
+поля, в виде «было -> стало»:</p>
+
+<pre><code>Изменён рецепт: ID 12 'Вал 40Х': Название: 'Вал 40Х' -> 'Вал 40Х (термо)';
+Режим: 'Закалка' -> 'Закалка + отпуск'; Шаг 2: 850 -> 860 °C</code></pre>
+
+<p>Для загрузки программы пишется печь, номер программы и рецепт — по журналу
+видно, что именно ушло в прибор и когда.</p>
+
+<div class="note">
+Если программу пустили или остановили <b>с панели прибора</b>, в журнале
+этого не будет: программа узнаёт о смене режима, но не о том, кто нажал
+кнопку.
+</div>
+
+<h2>Что журнал не делает</h2>
+
+<ul>
+<li>Записи не удаляются и не редактируются — это история, а не список
+задач.</li>
+<li>Фильтров по датам в окне нет: список открывается за последние дни,
+кнопка «Обновить» перечитывает его.</li>
+<li>Полный журнал за произвольный период — в файле
+<code>build/data/heatcontrol.log</code> (технический лог приложения, не для
+оператора).</li>
+</ul>
+
+<p class="top"><a href="index.html">← Содержание справки</a></p>
+
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>HeatControl — Интерфейсы связи</title>
+<style>
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 14px;
+       color: #222; margin: 24px; line-height: 1.5; max-width: 800px; }
+h1 { font-size: 22px; color: #1a3a6b; border-bottom: 2px solid #1a3a6b;
+     padding-bottom: 6px; }
+h2 { font-size: 17px; color: #1a3a6b; margin-top: 24px; }
+h3 { font-size: 15px; color: #333; margin-top: 18px; }
+code { background: #f4f4f4; padding: 1px 5px; border-radius: 3px;
+       font-family: Consolas, monospace; font-size: 13px; }
+.note { background: #fff8e0; border-left: 4px solid #e0b040;
+        padding: 8px 12px; margin: 12px 0; }
+.tip { background: #eef5ff; border-left: 4px solid #4070c0;
+       padding: 8px 12px; margin: 12px 0; }
+table { border-collapse: collapse; margin: 10px 0; }
+th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; }
+th { background: #f0f0f0; }
+ol, ul { padding-left: 22px; }
+li { margin: 4px 0; }
+figure { margin: 16px 0; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #999;
+             padding: 2px; background: #fff; }
+figcaption { font-size: 12px; color: #555; margin-top: 4px; }
+.top { font-size: 12px; color: #666; margin-top: 24px; }
+</style>
+</head>
+<body>
+
+<h1>Интерфейсы связи</h1>
+
+<p>Интерфейс связи — это <b>канал</b>, через который программа разговаривает с
+приборами. Владелец ресурса именно канал, а не печь: COM-порт нельзя открыть
+дважды, а на одной линии RS485 приборов может быть несколько.</p>
+
+<p>Открывается из меню <b>Настройки → Интерфейсы связи</b>.</p>
+
+<figure>
+  <img src="img/screenshots/connection_list.png" alt="Список интерфейсов связи">
+  <figcaption>Список интерфейсов: название, тип (TCP/RTU), подключение,
+  сколько печей привязано, признак «Вкл»</figcaption>
+</figure>
+
+<table>
+<tr><th>Колонка</th><th>Смысл</th></tr>
+<tr><td>Название</td><td>Как называть канал: «Шлюз цеха», «Линия RS485-1».
+Это же имя будет в списке интерфейсов у печей.</td></tr>
+<tr><td>Тип</td><td>TCP — шлюз в сети; RTU — COM-порт RS485.</td></tr>
+<tr><td>Подключение</td><td>Для TCP: <code>192.168.1.100:502</code>.
+Для RTU: <code>COM3, 9600, 8-нет-1</code>.</td></tr>
+<tr><td>Печей</td><td>Сколько печей привязано к этому каналу.</td></tr>
+<tr><td>Вкл</td><td>«да» — канал открывается и опрашивается.</td></tr>
+</table>
+
+<table>
+<tr><th>Кнопка</th><th>Действие</th></tr>
+<tr><td>Добавить</td><td>Новый канал: TCP-шлюз или COM-порт.</td></tr>
+<tr><td>Изменить</td><td>Открыть форму канала (то же, что двойной клик).</td></tr>
+<tr><td>Удалить</td><td>Удалить канал. Если к нему привязаны печи, сначала
+переназначьте их в «Устройствах».</td></tr>
+</table>
+
+<h2>Форма интерфейса</h2>
+
+<figure>
+  <img src="img/screenshots/connection_edit.png" alt="Форма интерфейса связи">
+  <figcaption>Форма канала: название, тип, параметры TCP или RTU, таймаут
+  ответа и галочка «Интерфейс включён»</figcaption>
+</figure>
+
+<h3>Если тип TCP</h3>
+
+<table>
+<tr><th>Поле</th><th>Что писать</th></tr>
+<tr><td>Адрес (host)</td><td>IP-адрес шлюза Modbus TCP, например
+<code>192.168.1.100</code>.</td></tr>
+<tr><td>Порт</td><td>Порт Modbus TCP. Обычно <code>502</code>.</td></tr>
+</table>
+
+<h3>Если тип RTU</h3>
+
+<table>
+<tr><th>Поле</th><th>Что писать</th></tr>
+<tr><td>COM-порт</td><td>Порт USB-переходника. В списке — порты, которые
+видит Windows; можно вписать вручную, например <code>COM10</code>.</td></tr>
+<tr><td>Скорость, бод</td><td>У ТРМ251 по умолчанию <code>9600</code>.
+Должна совпадать с настройкой прибора.</td></tr>
+<tr><td>Биты данных</td><td>Обычно 8.</td></tr>
+<tr><td>Чётность</td><td>«нет», «чётность» или «нечётность» — как в приборе.</td></tr>
+<tr><td>Стоп-биты</td><td>Обычно 1.</td></tr>
+</table>
+
+<h3>Общие поля</h3>
+
+<table>
+<tr><th>Поле</th><th>Что писать</th></tr>
+<tr><td>Таймаут ответа, мс</td><td>Сколько ждать ответа прибора. Для длинной
+линии ставьте больше: 1500-2000 мс.</td></tr>
+<tr><td>Интерфейс включён (опрашивать)</td><td>Выключенный интерфейс не
+открывается, печи на нём показываются как «нет связи».</td></tr>
+<tr><td>Примечание</td><td>Свободный текст: какой переходник, куда
+подключён.</td></tr>
+</table>
+
+<div class="tip">
+Один интерфейс — это одна физическая линия. Если на ней несколько приборов,
+они должны отличаться <b>адресами</b>, а не интерфейсами. Так же с шлюзом:
+один TCP-канал может обслуживать несколько ТРМ251.
+</div>
+
+<h2>Порядок настройки</h2>
+
+<ol>
+<li>Добавить интерфейс и заполнить параметры подключения.</li>
+<li>Включить его галочкой.</li>
+<li>Перейти в <a href="devices.html">«Настройки → Устройства»</a> и привязать
+печи к этому интерфейсу, задать адреса.</li>
+<li>Убедиться, что на плитке появились температура и режим.</li>
+</ol>
+
+<div class="note">
+Изменения интерфейса применяются сразу: каналы перезапускаются. Если прибор
+молчит, окно настроек может подвиснуть на время таймаута — это нормально.
+</div>
+
+<p class="top"><a href="index.html">← Содержание справки</a> ·
+<a href="devices.html">Устройства</a></p>
+
+</body>
+</html>
