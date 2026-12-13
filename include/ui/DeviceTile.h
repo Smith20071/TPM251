@@ -30,12 +30,15 @@ public:
 private:
     void onPaint(wxPaintEvent&);
     void onLeftDown(wxMouseEvent&);
+    void onMouseMove(wxMouseEvent&);
     void onStopBtn(wxCommandEvent&);
-    void onServiceToggle(wxCommandEvent&);
     void onSize(wxSizeEvent&);
 
     void postStart(int slot);
     void layoutButtons();
+    // Выключатель обслуживания: дорожка и положение кружка
+    wxRect switchRect() const;
+    void drawServiceSwitch(wxDC& dc);
     void drawStatusBadge(wxDC& dc, int x, int y, int r);
     // Таблица программ: лампа, ПРГ N, шаг/шагов, уставки с подсветкой
     // текущего шага. Возвращает высоту, которую заняла.
@@ -51,10 +54,10 @@ private:
 
     wxButton* btnStart_[3] = { nullptr, nullptr, nullptr };
     wxButton* btnStop_ = nullptr;
-    wxCheckBox* chkService_ = nullptr;
 
     // false — печь не обслуживается: не опрашивается, плитка остаётся на месте
     bool service_ = true;
+    bool mouseOverSwitch_ = false;
 
     wxRect graphRect_;
 

@@ -77,6 +77,10 @@ constexpr int kBtnPad   = 6;
 constexpr int kCheckH   = 20;
 constexpr int kButtonsH = kCheckH + kBtnH * 2 + kBtnGap * 2 + kBtnPad;
 
+// Размеры выключателя обслуживания
+constexpr int kSwitchW = 34;
+constexpr int kSwitchH = 16;
+
 } // namespace
 
 // ============================================================
@@ -112,17 +116,9 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
     btnStop_->Enable(false);
     btnStop_->SetToolTip("Остановить выполнение программы.");
 
-    chkService_ = new wxCheckBox(this, wxID_ANY, "Обслуживать печь");
-    chkService_->SetFont(f);
-    chkService_->SetValue(true);
-    chkService_->SetToolTip(
-        "Снять галочку - программа перестанет опрашивать эту печь: не будет "
-        "тревоги о потере связи, печь не попадёт в списки для загрузки программ. "
-        "Плитка останется на месте, настройка сохраняется после перезапуска.");
-    chkService_->Bind(wxEVT_CHECKBOX, &DeviceTile::onServiceToggle, this);
-
     Bind(wxEVT_PAINT,     &DeviceTile::onPaint, this);
     Bind(wxEVT_LEFT_DOWN, &DeviceTile::onLeftDown, this);
+    Bind(wxEVT_MOTION,    &DeviceTile::onMouseMove, this);
     Bind(wxEVT_SIZE,      &DeviceTile::onSize, this);
     btnStop_->Bind(wxEVT_BUTTON, &DeviceTile::onStopBtn, this);
 
@@ -177,7 +173,6 @@ void DeviceTile::setDeviceName(const wxString& name) {
 void DeviceTile::setService(bool on) {
     if (service_ == on) return;
     service_ = on;
-    if (chkService_) chkService_->SetValue(on);
 
     if (!on) {
         // Старые показания не оставляем: печь не опрашивается
@@ -189,14 +184,6 @@ void DeviceTile::setService(bool on) {
         btnStop_->Enable(false);
     }
     Refresh();
-}
-
-void DeviceTile::onServiceToggle(wxCommandEvent&) {
-    wxCommandEvent evt(EVT_TILE_SERVICE_CHANGED);
-    evt.SetInt(deviceId_);
-    evt.SetExtraLong(chkService_ && chkService_->GetValue() ? 1 : 0);
-    evt.SetEventObject(this);
-    wxPostEvent(GetParent(), evt);
 }
 
 // ============================================================
@@ -215,18 +202,27 @@ void DeviceTile::layoutButtons() {
     const int btnW = (W - kBtnPad * 2 - kBtnGap * 2) / 3;
     const int yStop  = H - kBtnPad - kBtnH;
     const int yStart = yStop - kBtnGap - kBtnH;
-    const int yCheck = yStart - kBtnGap - kCheckH;
 
     for (int k = 0; k < 3; ++k)
         btnStart_[k]->SetSize(kBtnPad + k * (btnW + kBtnGap), yStart, btnW, kBtnH);
     btnStop_->SetSize(kBtnPad, yStop, W - kBtnPad * 2, kBtnH);
-    if (chkService_) chkService_->SetSize(kBtnPad, yCheck, W - kBtnPad * 2, kCheckH);
 }
 
 // ============================================================
 //  Обработчики
 // ============================================================
 void DeviceTile::onLeftDown(wxMouseEvent& e) {
+    // Клик по выключателю обслуживания
+    const wxRect sw = switchRect();
+    if (!sw.IsEmpty() && sw.Contains(e.GetPosition())) {
+        wxCommandEvent evt(EVT_TILE_SERVICE_CHANGED);
+        evt.SetInt(deviceId_);
+        evt.SetExtraLong(service_ ? 0 : 1);
+        evt.SetEventObject(this);
+        wxPostEvent(GetParent(), evt);
+        return;
+    }
+
     if (graphRect_.Contains(e.GetPosition())) {
         wxCommandEvent evt(EVT_TILE_TELEMETRY_CLICKED);
         evt.SetInt(deviceId_);
@@ -234,6 +230,63 @@ void DeviceTile::onLeftDown(wxMouseEvent& e) {
         wxPostEvent(GetParent(), evt);
     }
     e.Skip();
+}
+
+void DeviceTile::onMouseMove(wxMouseEvent& e) {
+    const wxRect sw = switchRect();
+    const bool over = !sw.IsEmpty() && sw.Contains(e.GetPosition());
+    if (over != mouseOverSwitch_) {
+        mouseOverSwitch_ = over;
+        SetCursor(over ? wxCursor(wxCURSOR_HAND) : wxCursor(wxCURSOR_ARROW));
+        Refresh();   // подсветить выключатель под курсором
+    }
+    e.Skip();
+}
+
+// Прямоугольник выключателя: нижняя строка панели, слева
+wxRect DeviceTile::switchRect() const {
+    const wxSize sz = GetClientSize();
+    const int W = sz.x, H = sz.y;
+    if (W <= 0 || H <= 0) return wxRect();
+
+    const int yStop  = H - kBtnPad - kBtnH;
+    const int yStart = yStop - kBtnGap - kBtnH;
+    const int yCheck = yStart - kBtnGap - kCheckH;
+    return wxRect(kBtnPad, yCheck + (kCheckH - kSwitchH) / 2, kSwitchW, kSwitchH);
+}
+
+// Выключатель «Обслуживать»: дорожка, кружок и подпись.
+// Рисуется в обоих состояниях — это единственный способ включить печь обратно.
+void DeviceTile::drawServiceSwitch(wxDC& dc) {
+    const wxRect r = switchRect();
+    if (r.IsEmpty() || r.width <= 4) return;
+
+    const int radius = r.height / 2;
+    const bool hovered = mouseOverSwitch_;
+
+    // Дорожка: зелёная включено, серая выключено
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(service_ ? (hovered ? wxColour(40, 160, 40) : kGreen)
+                                 : (hovered ? wxColour(190, 190, 190)
+                                            : wxColour(205, 205, 205))));
+    dc.DrawRoundedRectangle(r, radius);
+
+    // Кружок: справа — включено, слева — выключено
+    const int d = r.height - 4;
+    const int cx = service_ ? r.x + r.width - d / 2 - 2 : r.x + d / 2 + 2;
+    const int cy = r.y + r.height / 2;
+    dc.SetPen(wxPen(service_ ? wxColour(30, 120, 30) : wxColour(165, 165, 165)));
+    dc.SetBrush(*wxWHITE_BRUSH);
+    dc.DrawCircle(wxPoint(cx, cy), d / 2);
+
+    // Подпись справа от выключателя
+    const wxString label = "Обслуживать";
+    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_NORMAL));
+    dc.SetTextForeground(service_ ? wxColour(60, 60, 60)
+                                  : wxColour(145, 145, 145));
+    const wxSize ls = dc.GetTextExtent(label);
+    dc.DrawText(label, r.x + r.width + 6, r.y + (r.height - ls.y) / 2);
 }
 
 void DeviceTile::postStart(int slot) {
@@ -468,6 +521,9 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
     dc.DrawRectangle(0, 0, W, H);
 
+    // Выключатель обслуживания виден всегда: им же печь включают обратно
+    drawServiceSwitch(dc);
+
     // Печь не обслуживается: место на экране сохраняем, но ничего не показываем
     if (!service_) {
         const int pad0 = 6;
@@ -494,7 +550,8 @@ void DeviceTile::onPaint(wxPaintEvent&) {
         dc.DrawLabel(
             "Печь не опрашивается: тревоги о потере связи нет, в списках для "
             "загрузки программ она не предлагается.\n\n"
-            "Поставьте галочку «Обслуживать печь», когда включите её.",
+            "Когда включите печь, передвиньте выключатель «Обслуживать» внизу "
+            "плитки вправо.",
             wxRect(pad0, yy, W - pad0 * 2, H - kButtonsH - yy - pad0),
             wxALIGN_LEFT | wxALIGN_TOP);
         return;
