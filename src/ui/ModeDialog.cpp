@@ -244,6 +244,37 @@ Mode* ModeDialog::selectedMode() {
     return &items_[sel];
 }
 
+int ModeDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
+    return items_[sel].id;
+}
+
+// Выделить запись по id после перезагрузки списка и прокрутить к ней.
+// Строки в list_ идут в том же порядке, что и items_.
+void ModeDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void ModeDialog::onAdd(wxCommandEvent&) {
     if (!canEdit_) return;
     Mode m;
@@ -258,14 +289,21 @@ void ModeDialog::onAdd(wxCommandEvent&) {
     EventLog::write(EventType::ModeCreated,
         wxString::Format("ID %d '%s'", m.id, wxString::FromUTF8(m.name.c_str())));
     reloadList();
+    // Выделяем только что созданный режим
+    selectById(m.id, true);
 }
 
 void ModeDialog::onEdit(wxCommandEvent&) {
     Mode* m = selectedMode();
     if (!canEdit_ || !m) return;
+    const int keepId = m->id;   // id при правке не меняется: по нему и вернёмся
     Mode copy = *m;
     EditModeDialog dlg(this, copy, false);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -278,11 +316,25 @@ void ModeDialog::onEdit(wxCommandEvent&) {
         EventLog::write(EventType::ModeUpdated,
             wxString::Format("ID %d '%s': %s", m->id, wxString::FromUTF8(m->name.c_str()), ch));
     reloadList();
+    // Возвращаемся на ту же строку: режим мог переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void ModeDialog::onHide(wxCommandEvent&) {
     Mode* m = selectedMode();
     if (!canEdit_ || !m) return;
+
+    // Соседняя строка: её выделим после скрытия (следующую, а если скрыли
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(items_.size()))
+            neighborId = items_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = items_[sel - 1].id;
+    }
+
     if (!repo_.hide(m->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -291,6 +343,7 @@ void ModeDialog::onHide(wxCommandEvent&) {
     EventLog::write(EventType::ModeHidden,
         wxString::Format("ID %d '%s'", m->id, wxString::FromUTF8(m->name.c_str())));
     reloadList();
+    selectById(neighborId, true);
 }
 
 void ModeDialog::onRestore(wxCommandEvent&) {
@@ -306,6 +359,8 @@ void ModeDialog::onRestore(wxCommandEvent&) {
     EventLog::write(EventType::ModeRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
+    // Восстановленная запись снова в списке - остаёмся на ней
+    selectById(copy.id, true);
 }
 
 void ModeDialog::onClose(wxCommandEvent&) {
@@ -317,6 +372,7 @@ void ModeDialog::onSelectionChanged(wxListEvent&) {
 }
 
 void ModeDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
     int col = event.GetColumn();
     if (col == sortColumn_) {
         sortAsc_ = !sortAsc_;
@@ -326,7 +382,7 @@ void ModeDialog::onColumnClick(wxListEvent& event) {
     }
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void ModeDialog::onItemActivated(wxListEvent&) {

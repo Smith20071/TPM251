@@ -16,6 +16,8 @@ private:
     void applySort();       // сортировка items_ по sortColumn_/sortAsc_
     void updateButtons();
     Material* selectedMaterial();
+    int  selectedId();                    // id выделенной строки или 0
+    void selectById(int id, bool focus);  // выделить, прокрутить, (опц.) фокус
 
     void onAdd(wxCommandEvent&);
     void onEdit(wxCommandEvent&);

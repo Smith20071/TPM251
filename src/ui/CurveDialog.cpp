@@ -478,6 +478,37 @@ CurvePoint* CurveDialog::selectedPoint() {
     return &filtered_[sel];
 }
 
+int CurveDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return 0;
+    return filtered_[sel].id;
+}
+
+// Выделить точку по id после перезагрузки списка и прокрутить к ней.
+// Строки в list_ идут в том же порядке, что и filtered_.
+void CurveDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < filtered_.size(); ++i) {
+            if (filtered_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 // Поиск дубля: та же марка, режим и температура (кроме изменяемой точки)
 static const CurvePoint* findSameTemp(const std::vector<CurvePoint>& all,
                                       int materialId, int modeId, int temp,
@@ -534,17 +565,24 @@ void CurveDialog::onAdd(wxCommandEvent&) {
             p.temp, p.hardness));
 
     reloadList();
+    // Выделяем только что созданную точку
+    selectById(p.id, true);
 }
 
 void CurveDialog::onEdit(wxCommandEvent&) {
     CurvePoint* p = selectedPoint();
     if (!canEdit_ || !p) return;
 
+    const int keepId = p->id;   // id при правке не меняется: по нему и вернёмся
     const CurvePoint before = *p;
     CurvePoint copy = *p;
 
     EditCurvePointDialog dlg(this, copy, false, materialList_, modeList_, true);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
 
     const CurvePoint* dup = findSameTemp(items_, copy.material_id, copy.mode_id,
                                          copy.temp, copy.id);
@@ -589,11 +627,24 @@ void CurveDialog::onEdit(wxCommandEvent&) {
                 copy.temp, ch));
 
     reloadList();
+    // Возвращаемся на ту же строку: температура могла измениться, id тот же
+    selectById(keepId, true);
 }
 
 void CurveDialog::onRemove(wxCommandEvent&) {
     CurvePoint* p = selectedPoint();
     if (!canEdit_ || !p) return;
+
+    // Соседняя строка: её выделим после удаления (следующую, а если удалили
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(filtered_.size()))
+            neighborId = filtered_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = filtered_[sel - 1].id;
+    }
 
     const int answer = wxMessageBox(
         wxString::Format("Удалить точку «%s / %s, %d °C, %.1f HRC»?\n\n"
@@ -620,6 +671,7 @@ void CurveDialog::onRemove(wxCommandEvent&) {
         wxString::Format("Удалена: ID %d, %s / %s, %d °C", id, mat, mode, temp));
 
     reloadList();
+    selectById(neighborId, true);
 }
 
 void CurveDialog::onClose(wxCommandEvent&) {
@@ -631,7 +683,10 @@ void CurveDialog::onSelectionChanged(wxListEvent&) {
 }
 
 void CurveDialog::onFilterChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
     applyFilter();
+    // Фокус оставляем в списке фильтров: оператор продолжает выбирать
+    selectById(keepId, false);
 }
 
 void CurveDialog::onItemActivated(wxListEvent&) {

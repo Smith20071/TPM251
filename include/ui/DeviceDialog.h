@@ -19,6 +19,8 @@ private:
     void applySort();
     void updateButtons();
     Device* selectedDevice();
+    int  selectedId();                    // id выделенной строки или 0
+    void selectById(int id, bool focus);  // выделить, прокрутить, (опц.) фокус
 
     void onEdit(wxCommandEvent&);
     void onClose(wxCommandEvent&);

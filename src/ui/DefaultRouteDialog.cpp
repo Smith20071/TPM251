@@ -452,6 +452,37 @@ DefaultRoute* DefaultRouteDialog::selectedRoute() {
     return &items_[sel];
 }
 
+int DefaultRouteDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
+    return items_[sel].id;
+}
+
+// Выделить карту по id после перезагрузки списка и прокрутить к ней.
+// Строки в list_ идут в том же порядке, что и items_.
+void DefaultRouteDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 // Имя материала по id — для сообщений журнала
 static wxString partMaterialName(const std::vector<Material>& mats, int id) {
     for (const auto& m : mats)
@@ -489,17 +520,24 @@ void DefaultRouteDialog::onAdd(wxCommandEvent&) {
             partMaterialName(visibleMaterials_, r.material_id)));
 
     reloadList();
+    // Выделяем только что созданную карту
+    selectById(r.id, true);
 }
 
 void DefaultRouteDialog::onEdit(wxCommandEvent&) {
     DefaultRoute* r = selectedRoute();
     if (!canEdit_ || !r) return;
 
+    const int keepId = r->id;   // id при правке не меняется: по нему и вернёмся
     const DefaultRoute before = *r;
     DefaultRoute copy = *r;
 
     EditDefaultRouteDialog dlg(this, copy, false, visibleMaterials_, allDefaults_, true);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
 
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить карту:\n" +
@@ -528,6 +566,8 @@ void DefaultRouteDialog::onEdit(wxCommandEvent&) {
                              wxString::FromUTF8(copy.name), ch));
 
     reloadList();
+    // Возвращаемся на ту же строку: карта могла переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void DefaultRouteDialog::onCopy(wxCommandEvent&) {
@@ -555,11 +595,24 @@ void DefaultRouteDialog::onCopy(wxCommandEvent&) {
             copy.id, wxString::FromUTF8(copy.name), wxString::FromUTF8(r->name)));
 
     reloadList();
+    // Выделяем копию: обычно её и правят следом
+    selectById(copy.id, true);
 }
 
 void DefaultRouteDialog::onHide(wxCommandEvent&) {
     DefaultRoute* r = selectedRoute();
     if (!canEdit_ || !r) return;
+
+    // Соседняя строка: её выделим после скрытия (следующую, а если скрыли
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(items_.size()))
+            neighborId = items_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = items_[sel - 1].id;
+    }
 
     if (!repo_.hide(r->id)) {
         wxMessageBox("Не удалось скрыть карту:\n" +
@@ -574,6 +627,7 @@ void DefaultRouteDialog::onHide(wxCommandEvent&) {
             wxString::FromUTF8(r->material_name)));
 
     reloadList();
+    selectById(neighborId, true);
 }
 
 void DefaultRouteDialog::onRestore(wxCommandEvent&) {
@@ -595,6 +649,8 @@ void DefaultRouteDialog::onRestore(wxCommandEvent&) {
             wxString::FromUTF8(r->material_name)));
 
     reloadList();
+    // Восстановленная карта снова в списке - остаёмся на ней
+    selectById(copy.id, true);
 }
 
 void DefaultRouteDialog::onClose(wxCommandEvent&) {

@@ -422,6 +422,37 @@ Connection* ConnectionDialog::selectedConnection() {
     return &items_[sel];
 }
 
+int ConnectionDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
+    return items_[sel].id;
+}
+
+// Выделить интерфейс по id после перезагрузки списка и прокрутить к нему.
+// Строки в list_ идут в том же порядке, что и items_.
+void ConnectionDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void ConnectionDialog::onAdd(wxCommandEvent&) {
     Connection c;
     c.sort_order = static_cast<int>(items_.size()) + 1;
@@ -440,17 +471,24 @@ void ConnectionDialog::onAdd(wxCommandEvent&) {
         wxString::Format("Добавлен интерфейс: ID %d '%s' (%s)",
             c.id, wxString::FromUTF8(c.name), connectionText(c)));
     reloadList();
+    // Выделяем только что созданный интерфейс
+    selectById(c.id, true);
 }
 
 void ConnectionDialog::onEdit(wxCommandEvent&) {
     Connection* c = selectedConnection();
     if (!c) return;
 
+    const int keepId = c->id;   // id при правке не меняется: по нему и вернёмся
     const Connection before = *c;
     Connection copy = *c;
 
     EditConnectionDialog dlg(this, copy, false);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
 
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить интерфейс:\n" +
@@ -479,11 +517,24 @@ void ConnectionDialog::onEdit(wxCommandEvent&) {
                 copy.id, wxString::FromUTF8(copy.name), ch));
 
     reloadList();
+    // Возвращаемся на ту же строку: канал мог переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void ConnectionDialog::onRemove(wxCommandEvent&) {
     Connection* c = selectedConnection();
     if (!c) return;
+
+    // Соседняя строка: её выделим после удаления (следующую, а если удалили
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(items_.size()))
+            neighborId = items_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = items_[sel - 1].id;
+    }
 
     const int answer = wxMessageBox(
         wxString::Format("Удалить интерфейс «%s» (%s)?",
@@ -504,6 +555,7 @@ void ConnectionDialog::onRemove(wxCommandEvent&) {
     EventLog::write(EventType::ConnectionUpdated,
         wxString::Format("Удалён интерфейс: ID %d '%s'", id, name));
     reloadList();
+    selectById(neighborId, true);
 }
 
 void ConnectionDialog::onClose(wxCommandEvent&) {

@@ -214,6 +214,37 @@ Cooling* CoolingDialog::selectedCooling() {
     return &items_[sel];
 }
 
+int CoolingDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
+    return items_[sel].id;
+}
+
+// Выделить запись по id после перезагрузки списка и прокрутить к ней.
+// Строки в list_ идут в том же порядке, что и items_.
+void CoolingDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void CoolingDialog::onAdd(wxCommandEvent&) {
     if (!canEdit_) return;
     Cooling c;
@@ -228,14 +259,21 @@ void CoolingDialog::onAdd(wxCommandEvent&) {
     EventLog::write(EventType::CoolingCreated,
         wxString::Format("ID %d '%s'", c.id, wxString::FromUTF8(c.name.c_str())));
     reloadList();
+    // Выделяем только что созданную среду
+    selectById(c.id, true);
 }
 
 void CoolingDialog::onEdit(wxCommandEvent&) {
     Cooling* c = selectedCooling();
     if (!canEdit_ || !c) return;
+    const int keepId = c->id;   // id при правке не меняется: по нему и вернёмся
     Cooling copy = *c;
     EditCoolingDialog dlg(this, copy, false);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -251,11 +289,25 @@ void CoolingDialog::onEdit(wxCommandEvent&) {
             wxString::Format("ID %d '%s': %s", c->id, wxString::FromUTF8(c->name.c_str()), ch));
 
     reloadList();
+    // Возвращаемся на ту же строку: среда могла переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void CoolingDialog::onHide(wxCommandEvent&) {
     Cooling* c = selectedCooling();
     if (!canEdit_ || !c) return;
+
+    // Соседняя строка: её выделим после скрытия (следующую, а если скрыли
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(items_.size()))
+            neighborId = items_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = items_[sel - 1].id;
+    }
+
     if (!repo_.hide(c->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -264,6 +316,7 @@ void CoolingDialog::onHide(wxCommandEvent&) {
     EventLog::write(EventType::CoolingHidden,
         wxString::Format("ID %d '%s'", c->id, wxString::FromUTF8(c->name.c_str())));
     reloadList();
+    selectById(neighborId, true);
 }
 
 void CoolingDialog::onRestore(wxCommandEvent&) {
@@ -279,6 +332,8 @@ void CoolingDialog::onRestore(wxCommandEvent&) {
     EventLog::write(EventType::CoolingRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
+    // Восстановленная запись снова в списке - остаёмся на ней
+    selectById(copy.id, true);
 }
 
 void CoolingDialog::onClose(wxCommandEvent&) {
@@ -290,6 +345,7 @@ void CoolingDialog::onSelectionChanged(wxListEvent&) {
 }
 
 void CoolingDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
     int col = event.GetColumn();
     if (col == sortColumn_) {
         sortAsc_ = !sortAsc_;
@@ -299,7 +355,7 @@ void CoolingDialog::onColumnClick(wxListEvent& event) {
     }
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void CoolingDialog::onItemActivated(wxListEvent&) {

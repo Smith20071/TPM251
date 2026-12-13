@@ -314,6 +314,37 @@ Device* DeviceDialog::selectedDevice() {
     return &items_[sel];
 }
 
+int DeviceDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
+    return items_[sel].id;
+}
+
+// Выделить печь по id после перезагрузки списка и прокрутить к ней.
+// Строки в list_ идут в том же порядке, что и items_.
+void DeviceDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void DeviceDialog::onEdit(wxCommandEvent&) {
     Device* d = selectedDevice();
     if (!d) return;
@@ -325,10 +356,15 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
         return;
     }
 
+    const int keepId = d->id;   // id печи не меняется: по нему и вернёмся
     Device copy = *d;
     EditDeviceDialog dlg(this, copy, connections_);
 
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
 
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" +
@@ -352,6 +388,8 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
             d->id);
 
     reloadList();
+    // Возвращаемся на ту же строку: печь могла переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void DeviceDialog::onClose(wxCommandEvent&) {
@@ -363,6 +401,7 @@ void DeviceDialog::onSelectionChanged(wxListEvent&) {
 }
 
 void DeviceDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
     int col = event.GetColumn();
     if (col == sortColumn_) {
         sortAsc_ = !sortAsc_;
@@ -372,7 +411,7 @@ void DeviceDialog::onColumnClick(wxListEvent& event) {
     }
     applySort();
     fillList();
-    updateButtons();
+    selectById(keepId, false);
 }
 
 void DeviceDialog::onItemActivated(wxListEvent&) {

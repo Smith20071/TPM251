@@ -22,6 +22,8 @@ private:
     void reloadList();
     void updateButtons();
     Default* selectedDefault();
+    int  selectedId();                    // id выделенной строки или 0
+    void selectById(int id, bool focus);  // выделить, прокрутить, (опц.) фокус
 
     void onAdd(wxCommandEvent&);
     void onEdit(wxCommandEvent&);

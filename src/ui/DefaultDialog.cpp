@@ -405,6 +405,37 @@ Default* DefaultDialog::selectedDefault() {
     return &items_[sel];
 }
 
+int DefaultDialog::selectedId() {
+    long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
+    return items_[sel].id;
+}
+
+// Выделить шаблон по id после перезагрузки списка и прокрутить к нему.
+// Строки в list_ идут в том же порядке, что и items_.
+void DefaultDialog::selectById(int id, bool focus) {
+    long row = -1;
+    if (id > 0) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        }
+    }
+
+    // Старое выделение снимаем: строки могли сдвинуться или исчезнуть
+    const long old = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old >= 0 && old != row)
+        list_->SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+
+    if (row >= 0) {
+        list_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(row);
+    }
+
+    updateButtons();
+    if (focus) list_->SetFocus();
+}
+
 void DefaultDialog::onAdd(wxCommandEvent&) {
     if (!canEdit_) return;
     Default d;
@@ -419,14 +450,21 @@ void DefaultDialog::onAdd(wxCommandEvent&) {
         wxString::Format("ID %d '%s', шагов: %d",
             d.id, wxString::FromUTF8(d.name.c_str()), static_cast<int>(d.steps.size())));
     reloadList();
+    // Выделяем только что созданный шаблон
+    selectById(d.id, true);
 }
 
 void DefaultDialog::onEdit(wxCommandEvent&) {
     Default* d = selectedDefault();
     if (!canEdit_ || !d) return;
+    const int keepId = d->id;   // id при правке не меняется: по нему и вернёмся
     Default copy = *d;
     EditDefaultDialog dlg(this, copy, false, materials_, modes_, cooling_);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK) {
+        // Отмена: запись та же, список не перезагружали - вернуть только фокус
+        selectById(keepId, true);
+        return;
+    }
     if (!repo_.update(copy)) {
         wxMessageBox("Не удалось сохранить изменения:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -441,11 +479,25 @@ void DefaultDialog::onEdit(wxCommandEvent&) {
         EventLog::write(EventType::DefaultUpdated,
             wxString::Format("ID %d '%s': %s", d->id, wxString::FromUTF8(d->name.c_str()), ch));
     reloadList();
+    // Возвращаемся на ту же строку: шаблон мог переименоваться, id тот же
+    selectById(keepId, true);
 }
 
 void DefaultDialog::onHide(wxCommandEvent&) {
     Default* d = selectedDefault();
     if (!canEdit_ || !d) return;
+
+    // Соседняя строка: её выделим после скрытия (следующую, а если скрыли
+    // последнюю - предыдущую), чтобы не потерять место в списке.
+    const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    int neighborId = 0;
+    if (sel >= 0) {
+        if (sel + 1 < static_cast<long>(items_.size()))
+            neighborId = items_[sel + 1].id;
+        else if (sel > 0)
+            neighborId = items_[sel - 1].id;
+    }
+
     if (!repo_.hide(d->id)) {
         wxMessageBox("Не удалось скрыть запись:\n" + wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
@@ -454,6 +506,7 @@ void DefaultDialog::onHide(wxCommandEvent&) {
     EventLog::write(EventType::DefaultHidden,
         wxString::Format("ID %d '%s'", d->id, wxString::FromUTF8(d->name.c_str())));
     reloadList();
+    selectById(neighborId, true);
 }
 
 void DefaultDialog::onRestore(wxCommandEvent&) {
@@ -469,6 +522,8 @@ void DefaultDialog::onRestore(wxCommandEvent&) {
     EventLog::write(EventType::DefaultRestored,
         wxString::Format("ID %d '%s'", copy.id, wxString::FromUTF8(copy.name.c_str())));
     reloadList();
+    // Восстановленный шаблон снова в списке - остаёмся на нём
+    selectById(copy.id, true);
 }
 
 void DefaultDialog::onClose(wxCommandEvent&) {

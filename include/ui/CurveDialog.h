@@ -28,6 +28,8 @@ private:
     void fillList();
     void updateButtons();
     CurvePoint* selectedPoint();
+    int  selectedId();                    // id выделенной строки или 0
+    void selectById(int id, bool focus);  // выделить, прокрутить, (опц.) фокус
 
     void onAdd(wxCommandEvent&);
     void onEdit(wxCommandEvent&);
