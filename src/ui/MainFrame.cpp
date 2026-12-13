@@ -327,8 +327,11 @@ void MainFrame::onClose(wxCloseEvent& event) {
 
     // Если нажали «Выход» в трее — закрываем по-настоящему
     if (reallyExit_) {
+        Logger::info("onClose: выход из трея, сохраняю геометрию");
         saveWindowGeometry();
+        Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
+        Logger::info("onClose: потоки остановлены, закрываю окно");
         event.Skip();
         return;
     }
@@ -347,26 +350,36 @@ void MainFrame::onClose(wxCloseEvent& event) {
 
     if (trayMode) {
         // Сворачиваем в трей, не закрываем программу
+        Logger::info("onClose: сворачиваю в трей");
         saveWindowGeometry();
+        Logger::info("onClose: геометрия сохранена, скрываю окно");
         Hide();
+        Logger::info("onClose: окно скрыто, отменяю закрытие");
         event.Veto();   // отменить закрытие
 
         // Первый раз — показать уведомление, чтобы пользователь знал
         static bool firstTime = true;
-        if (firstTime) {
+        if (firstTime && trayIcon_) {
             firstTime = false;
+            Logger::info("onClose: показываю уведомление в трее");
             trayIcon_->ShowBalloon(
                 "HeatControl",
                 "Программа свёрнута в трей и продолжает работать.\n"
                 "Двойной клик по иконке — открыть окно.",
                 5000);
+            Logger::info("onClose: уведомление показано");
         }
     } else {
         // Обычное закрытие
+        Logger::info("onClose: обычное закрытие, сохраняю геометрию");
         saveWindowGeometry();
+        Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
+        Logger::info("onClose: потоки остановлены, закрываю окно");
         event.Skip();
     }
+
+    Logger::info("onClose: готово");
 }
 
 void MainFrame::onAbout(wxCommandEvent&) {
