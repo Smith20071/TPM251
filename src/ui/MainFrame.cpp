@@ -458,14 +458,16 @@ void MainFrame::onParts(wxCommandEvent&) {
     CurveRepository    curves(app->db());
     ExclusionRepository exclusions(app->db());
 
-    // Включённые печи — для загрузки отдельного рецепта
+    // Включённые печи — для загрузки отдельного рецепта.
+    // Подключение теперь через интерфейс связи (TCP или RTU), поэтому
+    // старый host здесь не критерий: иначе RTU-печи пропадали из списка.
     std::vector<Device> furnaces;
     {
         DeviceRepository dr(app->db());
         std::vector<Device> all;
         if (dr.listAll(all))
             for (const auto& d : all)
-                if (d.enable && !d.host.empty()) furnaces.push_back(d);
+                if (d.enable) furnaces.push_back(d);
     }
 
     PartDialog dlg(this, repo, materials, modes, cooling, defaults,
@@ -998,14 +1000,15 @@ void MainFrame::onRoutes(wxCommandEvent&) {
     CurveRepository        curves(app->db());
     ExclusionRepository    exclusions(app->db());
 
-    // Включённые печи — для кнопок «Загрузить карту» (список и карточка карты)
+    // Включённые печи — для кнопок «Загрузить карту» (список и карточка карты).
+    // Как и на плитках: критерий один — галочка «Включено».
     std::vector<Device> furnaces;
     {
         DeviceRepository dr(app->db());
         std::vector<Device> all;
         if (dr.listAll(all)) {
             for (const auto& d : all)
-                if (d.enable && !d.host.empty()) furnaces.push_back(d);
+                if (d.enable) furnaces.push_back(d);
         }
     }
 
