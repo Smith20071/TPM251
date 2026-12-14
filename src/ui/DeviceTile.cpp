@@ -157,6 +157,8 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
     Bind(wxEVT_LEFT_DOWN, &DeviceTile::onLeftDown, this);
     Bind(wxEVT_MOTION,    &DeviceTile::onMouseMove, this);
     Bind(wxEVT_SIZE,      &DeviceTile::onSize, this);
+    blinkTimer_.SetOwner(this);
+    Bind(wxEVT_TIMER,     &DeviceTile::onBlinkTimer, this);
     btnStop_->Bind(wxEVT_BUTTON, &DeviceTile::onStopBtn, this);
 
     layoutButtons();
@@ -207,6 +209,28 @@ void DeviceTile::setDeviceName(const wxString& name) {
     Refresh();
 }
 
+void DeviceTile::setLinkRecovery(bool active, bool expired, int totalSec,
+                                 const wxDateTime& since) {
+    linkActive_   = active;
+    linkExpired_  = expired;
+    linkTotalSec_ = totalSec > 0 ? totalSec : 0;
+    linkSince_    = since;
+
+    if (active && !expired) {
+        blinkOn_ = true;
+        if (!blinkTimer_.IsRunning()) blinkTimer_.Start(250);
+    } else {
+        blinkTimer_.Stop();
+        blinkOn_ = true;
+    }
+    Refresh();
+}
+
+void DeviceTile::onBlinkTimer(wxTimerEvent&) {
+    blinkOn_ = !blinkOn_;   // мигание надписи «Соединение...»
+    Refresh();
+}
+
 void DeviceTile::setService(bool on) {
     if (service_ == on) return;
     service_ = on;
@@ -219,6 +243,7 @@ void DeviceTile::setService(bool on) {
         history_.clear();
         for (int k = 0; k < 3; ++k) btnStart_[k]->Enable(false);
         btnStop_->Enable(false);
+        setLinkRecovery(false, false, 0, wxDateTime());
     }
     Refresh();
 }
@@ -357,9 +382,10 @@ void DeviceTile::drawStatusBadge(wxDC& dc, int x, int y, int r) {
                        (wxDateTime::Now() - last).GetSeconds() < 15;
 
     wxColour c;
-    if (!state_.connected) c = kGray;
-    else if (fresh)        c = kGreen;
-    else                   c = kYellow;
+    if (!state_.connected)
+        c = (linkActive_ && !linkExpired_) ? kYellow : kGray;
+    else if (fresh) c = kGreen;
+    else            c = kYellow;
 
     dc.SetPen(*wxTRANSPARENT_PEN);
     dc.SetBrush(wxBrush(c));
@@ -617,11 +643,13 @@ void DeviceTile::renderTile(wxDC& dc) {
     const wxSize ts = dc.GetTextExtent(tempStr);
     const int tempX = centerX - ts.x / 2;
 
-    // Статус справа
+    // Статус справа: пока идёт восстановление, пишем «Соединение...»
     dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
-    const wxString mtext = state_.connected ? modeText(state_.mode)
-                                            : wxString("Нет связи");
+    wxString mtext;
+    if (state_.connected)                  mtext = modeText(state_.mode);
+    else if (linkActive_ && !linkExpired_) mtext = "Соединение...";
+    else                                   mtext = "Нет связи";
     const wxSize ms = dc.GetTextExtent(mtext);
 
     // Имя слева — обрезаем под свободное место до центра
@@ -636,7 +664,10 @@ void DeviceTile::renderTile(wxDC& dc) {
     dc.DrawText(title, pad, y);
     const wxSize nameSz = dc.GetTextExtent(title);
 
-    dc.SetTextForeground(state_.connected ? modeColor(state_.mode) : kGray);
+    wxColour statusColour = kGray;
+    if (state_.connected)                  statusColour = modeColor(state_.mode);
+    else if (linkActive_ && !linkExpired_) statusColour = kYellow;
+    dc.SetTextForeground(statusColour);
     dc.DrawText(mtext, W - pad - ms.x, y);
     drawStatusBadge(dc, W - pad - ms.x - 9, y + ms.y / 2, 4);
 
@@ -736,7 +767,56 @@ void DeviceTile::renderTile(wxDC& dc) {
         dc.DrawText(t, W - pad - tsz.x, bandTop + (kBandH - tsz.y) / 2);
     }
 
-    if (!state_.error.empty()) {
+    // Полоска восстановления связи: ползёт вправо, поверх мигает надпись.
+    // Время вышло — полоска залита красным (и звучит сигнал).
+    if (linkActive_ && (W - pad - timeW - 8) - switchEndX > 60) {
+        const int barLeft  = switchEndX;
+        const int barRight = W - pad - timeW - 8;
+        const int barH     = 12;
+        const int barY     = bandTop + (kBandH - barH) / 2;
+
+        const wxRect bar(barLeft, barY, barRight - barLeft, barH);
+        dc.SetPen(wxPen(wxColour(185, 185, 185)));
+        dc.SetBrush(*wxWHITE_BRUSH);
+        dc.DrawRoundedRectangle(bar, 3);
+
+        double frac = 0.0;
+        if (linkTotalSec_ > 0 && linkSince_.IsValid()) {
+            frac = (wxDateTime::Now() - linkSince_).GetSeconds().ToDouble()
+                   / linkTotalSec_;
+        }
+        if (linkExpired_ || linkTotalSec_ == 0) frac = 1.0;
+        if (frac < 0.0) frac = 0.0;
+        if (frac > 1.0) frac = 1.0;
+
+        const int fillW = static_cast<int>(frac * (bar.width - 2));
+        if (fillW > 0) {
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(linkExpired_ ? kRed : wxColour(90, 170, 90)));
+            dc.DrawRoundedRectangle(bar.x + 1, bar.y + 1, fillW, bar.height - 2, 2);
+        }
+
+        const wxString barText = linkExpired_ ? "Нет связи" : "Соединение...";
+        if (linkExpired_ || blinkOn_) {
+            dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                              wxFONTWEIGHT_BOLD));
+            const wxSize tsz = dc.GetTextExtent(barText);
+            const int tx = bar.x + (bar.width - tsz.x) / 2;
+            const int ty = bar.y + (bar.height - tsz.y) / 2;
+
+            if (linkExpired_) {
+                dc.SetTextForeground(*wxWHITE);
+                dc.DrawText(barText, tx, ty);
+            } else {
+                // Белый «ореол»: надпись читается и на залитой части, и на пустой
+                dc.SetTextForeground(*wxWHITE);
+                dc.DrawText(barText, tx - 1, ty);
+                dc.DrawText(barText, tx + 1, ty);
+                dc.SetTextForeground(wxColour(40, 40, 40));
+                dc.DrawText(barText, tx, ty);
+            }
+        }
+    } else if (!state_.error.empty()) {
         dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_ITALIC,
                           wxFONTWEIGHT_NORMAL));
         dc.SetTextForeground(kRed);

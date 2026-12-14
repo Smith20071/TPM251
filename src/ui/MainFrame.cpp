@@ -310,6 +310,11 @@ void MainFrame::refreshDashboard() {
 
     // Сигналим о потере связи только по печам, которые реально опрашиваются
     enabledDeviceIds_ = polledIds;
+
+    // Время восстановления связи — своё у каждой печи
+    recoverySec_.clear();
+    for (const auto& d : devs)
+        if (d.enable) recoverySec_[d.id] = d.recovery_sec;
 }
 
 // ============================================================
@@ -743,7 +748,9 @@ void MainFrame::onTileServiceChanged(wxCommandEvent& event) {
 
     // Печь выключили - её потеря связи больше не событие
     offlineSince_.erase(id);
+    linkAlarmed_.erase(id);
     linkAlarmMuted_.erase(id);
+    if (dashboard_) dashboard_->setLinkRecovery(id, false, false, 0, wxDateTime());
     if (alarmPlaying_ && alarmDeviceId_ == id) stopAlarm();
 
     // Перезапуск опроса без этой печи (или с ней) и обновление плиток
@@ -760,13 +767,31 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
     }
 
     // ---- Слежение за связью и снятие сигнала, когда причина ушла ----
+    const auto secIt = recoverySec_.find(st.id);
+    const int recoverySec = (secIt != recoverySec_.end()) ? secIt->second : 30;
+
     if (st.connected) {
+        const bool wasOffline = offlineSince_.count(st.id) > 0;
         offlineSince_.erase(st.id);
+
+        // Журнал сразу: первая связь после запуска или восстановление после потери
+        if (!everConnected_.count(st.id)) {
+            everConnected_.insert(st.id);
+            EventLog::write(EventType::DeviceLinkEstablished,
+                "Связь установлена", st.id);
+        } else if (wasOffline) {
+            EventLog::write(EventType::DeviceReconnected,
+                "Связь восстановлена", st.id);
+        }
+
+        // Время ожидания кончилось само — полоску убираем
+        if (dashboard_)
+            dashboard_->setLinkRecovery(st.id, false, false, 0, wxDateTime());
+
+        linkAlarmed_.erase(st.id);
 
         if (alarmPlaying_ && alarmIsError_ && alarmDeviceId_ == st.id) {
             if (alarmKind_ == AlarmKind::LinkLoss) {
-                // Связь вернулась — глушим сирену, писать в журнал не нужно:
-                // восстановление связи уже отмечает поток канала.
                 stopAlarm();
             } else if (alarmKind_ == AlarmKind::FurnaceAlarm && st.mode != 2) {
                 // Прибор вышел из аварии
@@ -777,8 +802,27 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
         // Связь есть — «заглушка» оператора больше не нужна
         linkAlarmMuted_.erase(st.id);
     } else {
-        if (offlineSince_.find(st.id) == offlineSince_.end())
-            offlineSince_[st.id] = wxDateTime::Now();
+        if (offlineSince_.find(st.id) == offlineSince_.end()) {
+            const wxDateTime now = wxDateTime::Now();
+            offlineSince_[st.id] = now;
+
+            // В журнал — сразу, не дожидаясь времени восстановления
+            const bool hadLink = everConnected_.count(st.id) > 0;
+            EventLog::write(EventType::DeviceDisconnected,
+                hadLink ? "Связь потеряна" : "Связь не установлена при запуске",
+                st.id);
+
+            SetStatusText(wxString::Format("Печь %d: %s", st.id,
+                hadLink ? "потеряна связь" : "нет связи"), 2);
+
+            // Полоска восстановления на плитке
+            if (dashboard_) {
+                if (recoverySec > 0)
+                    dashboard_->setLinkRecovery(st.id, true, false, recoverySec, now);
+                else
+                    dashboard_->setLinkRecovery(st.id, true, true, 0, now);
+            }
+        }
     }
 
     updateStatusBar();
@@ -787,8 +831,6 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
 // Раз в 2 секунды: если печь пропала надолго — поднять сигнал.
 // Короткие провалы WiFi (меньше порога) сирену не включают.
 void MainFrame::onLinkTick(wxTimerEvent&) {
-    const int kLinkAlarmSec = 15;
-
     const wxDateTime now = wxDateTime::Now();
     std::vector<int> gone;
 
@@ -802,12 +844,21 @@ void MainFrame::onLinkTick(wxTimerEvent&) {
             continue;
         }
 
-        if ((now - it.second).GetSeconds() < kLinkAlarmSec) continue;
+        // Ждём столько, сколько задано для этой печи
+        const auto secIt = recoverySec_.find(id);
+        const int need = (secIt != recoverySec_.end()) ? secIt->second : 30;
+        if ((now - it.second).GetSeconds() < need) continue;
+
+        // Время вышло: полоска заливается красным, сигнал — один раз на потерю
+        if (linkAlarmed_.count(id)) continue;
+        linkAlarmed_.insert(id);
+        if (dashboard_)
+            dashboard_->setLinkRecovery(id, true, true, need, it.second);
+
         if (linkAlarmMuted_.count(id)) continue;   // оператор уже снял сигнал
         if (alarmPlaying_) continue;               // не перебиваем текущий сигнал
 
         startAlarm(AlarmKind::LinkLoss, id);
-        break;
     }
 
     for (int id : gone) offlineSince_.erase(id);

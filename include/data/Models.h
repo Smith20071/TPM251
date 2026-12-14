@@ -226,6 +226,7 @@ struct Device {
     int         connection_id = 0;   // канал связи (0 = не настроен)
     bool        enable = false;      // печь есть в системе (настройки, админ)
     bool        service = true;      // разрешено обслуживание (галочка на плитке)
+    int         recovery_sec = 30;   // сколько ждать связи перед тревогой
     int         sort_order = 0;
     std::string notes;
     int         last_part_id = 0;    // последний выбранный рецепт (0 = нет)

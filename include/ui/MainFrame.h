@@ -121,4 +121,11 @@ private:
     std::set<int> linkAlarmMuted_;
     // Кого вообще опрашиваем (включённые печи) — чтобы не сигналить по выключенным
     std::vector<int> enabledDeviceIds_;
+
+    // Время восстановления связи по печам (devices.recovery_sec), секунды
+    std::map<int, int> recoverySec_;
+    // По каким печам сигнал уже поднят — чтобы не поднимать его повторно
+    std::set<int> linkAlarmed_;
+    // По каким печам связь вообще была — для «Связь установлена» при запуске
+    std::set<int> everConnected_;
 };

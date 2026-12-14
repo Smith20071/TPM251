@@ -119,6 +119,13 @@ void DashboardPanel::setServiceState(int deviceId, bool on) {
     if (t) t->setService(on);
 }
 
+void DashboardPanel::setLinkRecovery(int deviceId, bool active, bool expired,
+                                     int totalSec, const wxDateTime& since) {
+    if (deviceId < 1 || deviceId > 8) return;
+    auto* t = tiles_[deviceId - 1];
+    if (t) t->setLinkRecovery(active, expired, totalSec, since);
+}
+
 // ============================================================
 //  Проброс событий плиток наверх (в MainFrame)
 // ============================================================

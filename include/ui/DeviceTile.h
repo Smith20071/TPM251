@@ -25,6 +25,11 @@ public:
     void setService(bool on);
     bool serviceOn() const { return service_; }
 
+    // Полоска восстановления связи в нижней полосе плитки:
+    // active — идёт ожидание, expired — время вышло (полоска красная).
+    void setLinkRecovery(bool active, bool expired, int totalSec,
+                         const wxDateTime& since);
+
     // Отрисовать плитку в произвольный DC (в размере клиентской области).
     // Нужно для проверок без показа окна: см. scratch/render_tile.cpp.
     void renderTile(wxDC& dc);
@@ -36,6 +41,7 @@ private:
     void onLeftDown(wxMouseEvent&);
     void onMouseMove(wxMouseEvent&);
     void onStopBtn(wxCommandEvent&);
+    void onBlinkTimer(wxTimerEvent&);
     void onSize(wxSizeEvent&);
 
     void postStart(int slot);
@@ -63,6 +69,14 @@ private:
     // false — печь не обслуживается: не опрашивается, плитка остаётся на месте
     bool service_ = true;
     bool mouseOverSwitch_ = false;
+
+    // Восстановление связи: прогресс-полоска и мигающая надпись
+    bool       linkActive_   = false;
+    bool       linkExpired_  = false;
+    int        linkTotalSec_ = 0;
+    wxDateTime linkSince_;
+    bool       blinkOn_ = true;
+    wxTimer    blinkTimer_;
 
     wxRect graphRect_;
 

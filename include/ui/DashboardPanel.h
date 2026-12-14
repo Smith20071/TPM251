@@ -34,6 +34,10 @@ public:
     // Разрешить/запретить обслуживание печи (галочка на плитке)
     void setServiceState(int deviceId, bool on);
 
+    // Полоска восстановления связи на плитке
+    void setLinkRecovery(int deviceId, bool active, bool expired,
+                         int totalSec, const wxDateTime& since);
+
 private:
     void createTiles();
     void rebuildGrid(const std::vector<int>& ids);

@@ -31,7 +31,7 @@ private:
     void createControls() {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
-        wxFlexGridSizer* grid = new wxFlexGridSizer(4, 2, 8, 8);
+        wxFlexGridSizer* grid = new wxFlexGridSizer(5, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
 
         // --- Имя ---
@@ -64,6 +64,19 @@ private:
         addrCtrl_->SetToolTip("Modbus-адрес ТРМ251 на линии. Обычно 16 (заводской), "
                               "но на одной линии адреса не должны повторяться.");
         grid->Add(addrCtrl_, 0);
+
+        // --- Время восстановления связи ---
+        grid->Add(new wxStaticText(this, wxID_ANY, "Восстановление связи, с:"),
+                  0, wxALIGN_CENTER_VERTICAL);
+        recoveryCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                                       wxDefaultPosition, wxSize(90, -1),
+                                       wxSP_ARROW_KEYS, 0, 600, 30);
+        recoveryCtrl_->SetToolTip(
+            "Сколько секунд ждать связи, прежде чем поднимать тревогу. "
+            "На плитке в это время идёт полоска «Соединение...». "
+            "0 - тревога сразу, без ожидания. Для печи по Wi-Fi ставьте "
+            "больше (например, 40), для линии RS485 хватает 15-20.");
+        grid->Add(recoveryCtrl_, 0);
 
         // --- Примечание ---
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
@@ -107,6 +120,7 @@ private:
         nameCtrl_->SetValue(wxString::FromUTF8(d.name));
         notesCtrl_->SetValue(wxString::FromUTF8(d.notes));
         addrCtrl_->SetValue(d.addr > 0 ? d.addr : 16);
+        recoveryCtrl_->SetValue(d.recovery_sec);
         enableCheck_->SetValue(d.enable);
 
         channelChoice_->SetSelection(0);
@@ -154,6 +168,7 @@ private:
         d_.name          = name.utf8_string();
         d_.connection_id = connectionId;
         d_.addr          = addrCtrl_->GetValue();
+        d_.recovery_sec  = recoveryCtrl_->GetValue();
         d_.enable        = enable;
         d_.notes         = notesCtrl_->GetValue().utf8_string();
 
@@ -166,6 +181,7 @@ private:
     wxTextCtrl* nameCtrl_ = nullptr;
     wxChoice*   channelChoice_ = nullptr;
     wxSpinCtrl* addrCtrl_ = nullptr;
+    wxSpinCtrl* recoveryCtrl_ = nullptr;
     wxTextCtrl* notesCtrl_ = nullptr;
     wxCheckBox* enableCheck_ = nullptr;
 };
@@ -198,6 +214,7 @@ void DeviceDialog::createControls() {
     list_->AppendColumn("Имя",        wxLIST_FORMAT_LEFT, 160);
     list_->AppendColumn("Интерфейс",  wxLIST_FORMAT_LEFT, 220);
     list_->AppendColumn("Адрес",      wxLIST_FORMAT_RIGHT, 70);
+    list_->AppendColumn("Восст., с",  wxLIST_FORMAT_RIGHT, 80);
     list_->AppendColumn("Вкл",        wxLIST_FORMAT_CENTER, 60);
     list_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 280);
 
@@ -249,8 +266,10 @@ void DeviceDialog::applySort() {
         case 2: cmp = connectionName(a.connection_id).compare(
                       connectionName(b.connection_id)); break;
         case 3: cmp = (a.addr < b.addr) ? -1 : (a.addr > b.addr ? 1 : 0); break;
-        case 4: cmp = (a.enable < b.enable) ? -1 : (a.enable > b.enable ? 1 : 0); break;
-        case 5: cmp = a.notes.compare(b.notes); break;
+        case 4: cmp = (a.recovery_sec < b.recovery_sec) ? -1
+                      : (a.recovery_sec > b.recovery_sec ? 1 : 0); break;
+        case 5: cmp = (a.enable < b.enable) ? -1 : (a.enable > b.enable ? 1 : 0); break;
+        case 6: cmp = a.notes.compare(b.notes); break;
         default: cmp = 0; break;
         }
         return sortAsc_ ? (cmp < 0) : (cmp > 0);
@@ -260,8 +279,9 @@ void DeviceDialog::applySort() {
 void DeviceDialog::fillList() {
     list_->DeleteAllItems();
 
-    wxString cols[] = { "№", "Имя", "Интерфейс", "Адрес", "Вкл", "Примечание" };
-    for (int i = 0; i < 6; ++i) {
+    wxString cols[] = { "№", "Имя", "Интерфейс", "Адрес", "Восст., с",
+                        "Вкл", "Примечание" };
+    for (int i = 0; i < 7; ++i) {
         wxString title = cols[i];
         if (i == sortColumn_) {
             title += " ";
@@ -281,8 +301,9 @@ void DeviceDialog::fillList() {
         list_->SetItem(id, 2, connectionName(d.connection_id) +
                               connectionState(d.connection_id));
         list_->SetItem(id, 3, wxString::Format("%d", d.addr));
-        list_->SetItem(id, 4, d.enable ? "да" : "");
-        list_->SetItem(id, 5, wxString::FromUTF8(d.notes));
+        list_->SetItem(id, 4, wxString::Format("%d", d.recovery_sec));
+        list_->SetItem(id, 5, d.enable ? "да" : "");
+        list_->SetItem(id, 6, wxString::FromUTF8(d.notes));
 
         if (!d.enable) list_->SetItemTextColour(id, wxColour(150, 150, 150));
         ++row;

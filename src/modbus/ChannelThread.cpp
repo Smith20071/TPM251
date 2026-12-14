@@ -3,6 +3,7 @@
 #include "modbus/ModbusRtuClient.h"
 #include "modbus/ModbusTcpClient.h"
 #include <wx/event.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -195,7 +196,17 @@ void ChannelThread::markAllDisconnected(const std::string& error) {
 }
 
 void ChannelThread::waitInterval() {
-    const int totalMs = pollIntervalSec_ * 1000;
+    // Пока хоть одна печь не на связи — пробуем чаще: идёт восстановление
+    int effectiveSec = pollIntervalSec_;
+    for (const auto& w : workers_) {
+        std::lock_guard<std::mutex> lock(w->stateMutex);
+        if (!w->state.connected) {
+            effectiveSec = std::min(pollIntervalSec_, 2);
+            break;
+        }
+    }
+
+    const int totalMs = effectiveSec * 1000;
     const int stepMs  = 100;
     for (int waited = 0; waited < totalMs; waited += stepMs) {
         if (stopFlag_ || TestDestroy()) return;
@@ -239,12 +250,6 @@ void ChannelThread::pollWorker(Worker& w) {
     if (!client_->readHoldingRegisters(0x0003, 15, regs) || regs.size() < 15) {
         const std::string err = client_->lastError();
 
-        bool wasConnected = false;
-        {
-            std::lock_guard<std::mutex> lock(w.stateMutex);
-            wasConnected = w.state.connected;
-        }
-
         client_->disconnect();
         const std::string utf8Err = asUtf8("ошибка опроса: " + err);
         updateState(w, [&utf8Err](DeviceState& s) {
@@ -253,7 +258,6 @@ void ChannelThread::pollWorker(Worker& w) {
         });
         publishState(w);
 
-        if (wasConnected) publishError(w.device.id, "Потеря связи с печью");
         return;
     }
 
