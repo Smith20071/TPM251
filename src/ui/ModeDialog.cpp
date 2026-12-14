@@ -1,5 +1,7 @@
 #include "ui/ModeDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -13,12 +15,14 @@ public:
     EditModeDialog(wxWindow* parent, Mode& m, bool isNew)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новый режим" : "Редактирование режима",
-                   wxDefaultPosition, wxSize(460, 340))
+                   wxDefaultPosition, wxSize(460, 340),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , m_(m)
     {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
         wxFlexGridSizer* grid = new wxFlexGridSizer(4, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
+        grid->AddGrowableRow(3, 1);   // «Примечание» тянется вместе с окном
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Название:"),
                   0, wxALIGN_CENTER_VERTICAL);
@@ -45,10 +49,9 @@ public:
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(m_.notes),
-                                    wxDefaultPosition, wxSize(-1, 80),
-                                    wxTE_MULTILINE);
-        grid->Add(notesCtrl_, 1, wxEXPAND);
+        notesField_ = new NotesField(this, wxSize(-1, 140));
+        notesField_->setNote(wxString::FromUTF8(m_.notes));
+        grid->Add(notesField_, 1, wxEXPAND);
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
@@ -68,7 +71,8 @@ public:
         }
 
         nameCtrl_->SetFocus();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_mode",
+                            wxSize(460, 340), wxSize(440, 320));
     }
 
 private:
@@ -83,7 +87,7 @@ private:
         m_.name       = name.utf8_string();
         m_.sort_order = sortCtrl_->GetValue();
         m_.extra_tab  = extraTabCtrl_->GetValue() ? 1 : 0;
-        m_.notes      = notesCtrl_->GetValue().utf8_string();
+        m_.notes      = notesField_->note().utf8_string();
         EndModal(wxID_OK);
     }
 
@@ -91,7 +95,7 @@ private:
     wxTextCtrl* nameCtrl_;
     wxSpinCtrl* sortCtrl_;
     wxCheckBox* extraTabCtrl_;
-    wxTextCtrl* notesCtrl_;
+    NotesField* notesField_ = nullptr;
 };
 
 } // namespace
@@ -108,6 +112,8 @@ ModeDialog::ModeDialog(wxWindow* parent, ModeRepository& repo, bool canEdit)
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.modes",
+                        wxSize(700, 500), wxSize(520, 340));
 }
 
 void ModeDialog::createControls() {

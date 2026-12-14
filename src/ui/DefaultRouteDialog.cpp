@@ -1,5 +1,7 @@
 #include "ui/DefaultRouteDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 
@@ -29,7 +31,8 @@ public:
     {
         createControls();
         fillFromRoute(r_);
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_default_route",
+                            wxSize(760, 660), wxSize(640, 520));
     }
 
 private:
@@ -103,10 +106,8 @@ private:
 
         wxStaticBoxSizer* noteBox =
             new wxStaticBoxSizer(wxVERTICAL, this, "Примечание");
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 70),
-                                    wxTE_MULTILINE);
-        noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
+        notesField_ = new NotesField(this, wxSize(-1, 120));
+        noteBox->Add(notesField_, 1, wxEXPAND | wxALL, 6);
         v->Add(noteBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         if (canEdit_) {
@@ -126,7 +127,7 @@ private:
             // Просмотр: текст можно выделить и скопировать, менять нельзя
             nameCtrl_->SetEditable(false);
             purposeCtrl_->SetEditable(false);
-            notesCtrl_->SetEditable(false);
+            notesField_->setReadOnly(true);
             materialChoice_->Enable(false);
             hardMin_->Enable(false);
             hardMax_->Enable(false);
@@ -153,7 +154,7 @@ private:
     void fillFromRoute(const DefaultRoute& r) {
         nameCtrl_->SetValue(wxString::FromUTF8(r.name));
         purposeCtrl_->SetValue(wxString::FromUTF8(r.purpose));
-        notesCtrl_->SetValue(wxString::FromUTF8(r.notes));
+        notesField_->setNote(wxString::FromUTF8(r.notes));
         hardMin_->SetValue(r.hard_min);
         hardMax_->SetValue(r.hard_max);
 
@@ -275,7 +276,7 @@ private:
         r_.op2_id      = currentOpId(1);
         r_.op3_id      = currentOpId(2);
         r_.purpose     = purposeCtrl_->GetValue().utf8_string();
-        r_.notes       = notesCtrl_->GetValue().utf8_string();
+        r_.notes       = notesField_->note().utf8_string();
 
         EndModal(wxID_OK);
     }
@@ -293,7 +294,7 @@ private:
     std::vector<int> opIds_[3];
     wxStaticText* warnLabel_ = nullptr;
     wxTextCtrl*   purposeCtrl_ = nullptr;
-    wxTextCtrl*   notesCtrl_ = nullptr;
+    NotesField*   notesField_ = nullptr;
 };
 
 } // namespace
@@ -324,6 +325,8 @@ DefaultRouteDialog::DefaultRouteDialog(wxWindow* parent,
 
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.default_routes",
+                        wxSize(1100, 600), wxSize(760, 420));
 }
 
 void DefaultRouteDialog::createControls() {

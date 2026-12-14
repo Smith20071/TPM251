@@ -1,4 +1,5 @@
 #include "ui/SelectDefaultRouteDialog.h"
+#include "utils/WindowState.h"
 #include <algorithm>
 #include <cmath>
 
@@ -33,7 +34,8 @@ SelectDefaultRouteDialog::SelectDefaultRouteDialog(wxWindow* parent,
     sortAsc_    = true;
 
     reloadList();
-    CentreOnParent();
+    WindowState::attach(this, "dlg.select_default_route",
+                        wxSize(1000, 600), wxSize(700, 420));
 
     if (items_.empty()) {
         wxMessageBox(

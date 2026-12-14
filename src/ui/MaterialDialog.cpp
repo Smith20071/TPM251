@@ -1,5 +1,8 @@
 #include "ui/MaterialDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/NotesMarkup.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -13,12 +16,14 @@ public:
     EditMaterialDialog(wxWindow* parent, Material& m, bool isNew)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новый материал" : "Редактирование материала",
-                   wxDefaultPosition, wxSize(500, 380))
+                   wxDefaultPosition, wxSize(500, 520),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , m_(m)
     {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
         wxFlexGridSizer* grid = new wxFlexGridSizer(6, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
+        grid->AddGrowableRow(4, 1);   // строка «Примечание» тянется при растяжении
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Название:"),
                   0, wxALIGN_CENTER_VERTICAL);
@@ -48,11 +53,15 @@ public:
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(m_.notes),
-                                    wxDefaultPosition, wxSize(-1, 80),
-                                    wxTE_MULTILINE);
-        notesCtrl_->SetToolTip("Свободный текст: особенности, заменители, ограничения.");
-        grid->Add(notesCtrl_, 1, wxEXPAND);
+
+        // Примечание показывается готовым текстом: разметка ссылок уже
+        // превращена в подписи, клик открывает адрес. Кнопок в обычном
+        // режиме нет — примечание правят редко. Правка включается двойным
+        // кликом по полю, и только тогда появляются «Вставить ссылку...»,
+        // «Сохранить» и «Отмена».
+        notesField_ = new NotesField(this, wxSize(-1, 150));
+        notesField_->setNote(wxString::FromUTF8(m_.notes));
+        grid->Add(notesField_, 1, wxEXPAND);
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
@@ -60,7 +69,8 @@ public:
 
         Bind(wxEVT_BUTTON, &EditMaterialDialog::onOk, this, wxID_OK);
         nameCtrl_->SetFocus();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_material",
+                            wxSize(500, 520), wxSize(470, 430));
     }
 
 private:
@@ -76,7 +86,7 @@ private:
         m_.gost       = gostCtrl_->GetValue().Trim().Trim(false).utf8_string();
         m_.group_name = groupCtrl_->GetValue().Trim().Trim(false).utf8_string();
         m_.sort_order = sortCtrl_->GetValue();
-        m_.notes      = notesCtrl_->GetValue().utf8_string();
+        m_.notes      = notesField_->note().utf8_string();
         EndModal(wxID_OK);
     }
 
@@ -85,7 +95,7 @@ private:
     wxTextCtrl* gostCtrl_;
     wxTextCtrl* groupCtrl_;
     wxSpinCtrl* sortCtrl_;
-    wxTextCtrl* notesCtrl_;
+    NotesField* notesField_ = nullptr;
 };
 
 } // namespace
@@ -102,6 +112,8 @@ MaterialDialog::MaterialDialog(wxWindow* parent, MaterialRepository& repo, bool 
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.materials",
+                        wxSize(700, 500), wxSize(520, 340));
 }
 
 void MaterialDialog::createControls() {

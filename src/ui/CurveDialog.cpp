@@ -1,5 +1,7 @@
 #include "ui/CurveDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -28,7 +30,8 @@ public:
     {
         createControls();
         fillFromPoint(p_);
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_curve",
+                            wxSize(620, 620), wxSize(560, 520));
     }
 
 private:
@@ -121,10 +124,8 @@ private:
 
         wxStaticBoxSizer* noteBox =
             new wxStaticBoxSizer(wxVERTICAL, this, "Примечание");
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 60),
-                                    wxTE_MULTILINE);
-        noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
+        notesField_ = new NotesField(this, wxSize(-1, 120));
+        noteBox->Add(notesField_, 1, wxEXPAND | wxALL, 6);
         v->Add(noteBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         if (canEdit_) {
@@ -139,7 +140,7 @@ private:
             v->Add(h, 0, wxEXPAND | wxALL, 8);
 
             quenchCtrl_->SetEditable(false);
-            notesCtrl_->SetEditable(false);
+            notesField_->setReadOnly(true);
             materialChoice_->Enable(false);
             modeChoice_->Enable(false);
             tempCtrl_->Enable(false);
@@ -172,7 +173,7 @@ private:
         holdCtrl_->SetValue(p.hold_h);
         sectionCtrl_->SetValue(p.section_mm);
         quenchCtrl_->SetValue(wxString::FromUTF8(p.quench));
-        notesCtrl_->SetValue(wxString::FromUTF8(p.notes));
+        notesField_->setNote(wxString::FromUTF8(p.notes));
     }
 
     int currentMaterialId() const {
@@ -241,7 +242,7 @@ private:
         p_.hold_h      = holdCtrl_->GetValue();
         p_.section_mm  = sectionCtrl_->GetValue();
         p_.quench      = quenchCtrl_->GetValue().utf8_string();
-        p_.notes       = notesCtrl_->GetValue().utf8_string();
+        p_.notes       = notesField_->note().utf8_string();
 
         EndModal(wxID_OK);
     }
@@ -260,7 +261,7 @@ private:
     wxSpinCtrlDouble* holdCtrl_ = nullptr;
     wxSpinCtrl*       sectionCtrl_ = nullptr;
     wxTextCtrl*       quenchCtrl_ = nullptr;
-    wxTextCtrl*       notesCtrl_ = nullptr;
+    NotesField*       notesField_ = nullptr;
 };
 
 } // namespace
@@ -286,6 +287,8 @@ CurveDialog::CurveDialog(wxWindow* parent,
 
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.curves",
+                        wxSize(1200, 640), wxSize(760, 420));
 }
 
 void CurveDialog::createControls() {

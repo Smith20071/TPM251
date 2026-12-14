@@ -1,5 +1,6 @@
 #include "ui/ExclusionDialog.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/combobox.h>
 #include <algorithm>
@@ -29,7 +30,8 @@ public:
     {
         createControls();
         fillFromExclusion(e_);
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_exclusion",
+                            wxSize(700, 620), wxSize(600, 520));
     }
 
 private:
@@ -262,6 +264,8 @@ ExclusionDialog::ExclusionDialog(wxWindow* parent,
 
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.exclusions",
+                        wxSize(1240, 560), wxSize(760, 420));
 }
 
 void ExclusionDialog::createControls() {

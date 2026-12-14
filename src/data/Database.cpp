@@ -8,7 +8,8 @@
 #include <vector>
 
 // ============================================================
-//  Встроенная схема (зеркало docs/schema.sql)
+//  Встроенная схема базы (единственный источник истины: docs/schema.sql
+//  был рудиментом раннего этапа и удалён)
 //  Версия 2.5 - карты маршрутов (скелет + рецепты), extra_tab в modes
 // ============================================================
 static const char* SCHEMA_SQL = R"SQL(
@@ -242,6 +243,16 @@ CREATE TABLE app_settings (
 );
 
 INSERT INTO app_settings (id) VALUES (1);
+
+-- Размер и положение окон интерфейса (у каждого окна — своя строка)
+CREATE TABLE window_sizes (
+    name       TEXT PRIMARY KEY,
+    x          INTEGER NOT NULL DEFAULT -1,
+    y          INTEGER NOT NULL DEFAULT -1,
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 -- Log
 CREATE TABLE log (
@@ -671,6 +682,17 @@ bool Database::initSchema() {
     if (tableExists(db_, "parts") && !columnExists(db_, "parts", "hidden")) {
         if (!exec("ALTER TABLE parts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")) return false;
     }
+
+    // 2b-геометрия. Размеры и положение окон: таблица появилась позже
+    //     остальных, поэтому создаём её и в старых базах.
+    if (!exec("CREATE TABLE IF NOT EXISTS window_sizes ("
+              "  name TEXT PRIMARY KEY,"
+              "  x INTEGER NOT NULL DEFAULT -1,"
+              "  y INTEGER NOT NULL DEFAULT -1,"
+              "  width INTEGER NOT NULL,"
+              "  height INTEGER NOT NULL,"
+              "  updated_at TEXT NOT NULL DEFAULT (datetime('now'))"
+              ")")) return false;
 
     // 2c. Мягкая миграция полей справочников (шаблоны, точки отпуска, запреты).
     {

@@ -1,4 +1,5 @@
 #include "ui/TelemetryDialog.h"
+#include "utils/WindowState.h"
 #include "ui/SelectRunDialog.h"
 #include "data/SettingsRepository.h"
 #include "app/App.h"
@@ -437,7 +438,8 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
     Bind(wxEVT_TIMER, &TelemetryDialog::onTimer, this);
     timer_->Start(2000);
 
-    CentreOnParent();
+    WindowState::attach(this, "dlg.telemetry",
+                        wxSize(1200, 750), wxSize(800, 500));
 }
 
 TelemetryDialog::~TelemetryDialog() {

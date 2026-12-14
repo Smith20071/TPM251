@@ -7,6 +7,7 @@
 #include "services/EventLog.h"
 #include "services/TelemetryLog.h"
 #include "utils/Logger.h"
+#include "utils/WindowState.h"
 #include <wx/stdpaths.h>
 #include <wx/filename.h>
 
@@ -68,6 +69,9 @@ bool App::OnInit() {
         return false;
     }
     Logger::info("Схема инициализирована");
+
+    // Геометрия окон: размеры и положение хранятся в базе
+    WindowState::init(db_.get());
 
     EventLog::init(db_.get());
     TelemetryLog::init(db_.get());

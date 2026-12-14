@@ -45,8 +45,6 @@ private:
     void createCentralPanel();
     void applyPermissions();
     void refreshDashboard();
-    void loadWindowGeometry();
-    void saveWindowGeometry();
 
     void onExit(wxCommandEvent& event);
     void onClose(wxCloseEvent& event);

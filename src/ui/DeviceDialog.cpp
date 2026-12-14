@@ -1,5 +1,7 @@
 #include "ui/DeviceDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -16,7 +18,8 @@ public:
                      const std::vector<Connection>& connections)
         : wxDialog(parent, wxID_ANY,
                    wxString::Format("Редактирование: %s", wxString::FromUTF8(d.name)),
-                   wxDefaultPosition, wxSize(560, 440))
+                   wxDefaultPosition, wxSize(560, 480),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , d_(d)
         , connections_(connections)
     {
@@ -24,7 +27,8 @@ public:
         fillFromDevice(d_);
         updateControlsState();
         nameCtrl_->SetFocus();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_device",
+                            wxSize(560, 480), wxSize(470, 400));
     }
 
 private:
@@ -33,6 +37,7 @@ private:
 
         wxFlexGridSizer* grid = new wxFlexGridSizer(5, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
+        grid->AddGrowableRow(4, 1);   // «Примечание» тянется вместе с окном
 
         // --- Имя ---
         grid->Add(new wxStaticText(this, wxID_ANY, "Имя:"),
@@ -81,11 +86,8 @@ private:
         // --- Примечание ---
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 80),
-                                    wxTE_MULTILINE);
-        notesCtrl_->SetToolTip("Свободный текст: модель печи, её расположение, особенности.");
-        grid->Add(notesCtrl_, 1, wxEXPAND);
+        notesField_ = new NotesField(this, wxSize(-1, 140));
+        grid->Add(notesField_, 1, wxEXPAND);
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
 
@@ -118,7 +120,7 @@ private:
 
     void fillFromDevice(const Device& d) {
         nameCtrl_->SetValue(wxString::FromUTF8(d.name));
-        notesCtrl_->SetValue(wxString::FromUTF8(d.notes));
+        notesField_->setNote(wxString::FromUTF8(d.notes));
         addrCtrl_->SetValue(d.addr > 0 ? d.addr : 16);
         recoveryCtrl_->SetValue(d.recovery_sec);
         enableCheck_->SetValue(d.enable);
@@ -170,7 +172,7 @@ private:
         d_.addr          = addrCtrl_->GetValue();
         d_.recovery_sec  = recoveryCtrl_->GetValue();
         d_.enable        = enable;
-        d_.notes         = notesCtrl_->GetValue().utf8_string();
+        d_.notes         = notesField_->note().utf8_string();
 
         EndModal(wxID_OK);
     }
@@ -182,7 +184,7 @@ private:
     wxChoice*   channelChoice_ = nullptr;
     wxSpinCtrl* addrCtrl_ = nullptr;
     wxSpinCtrl* recoveryCtrl_ = nullptr;
-    wxTextCtrl* notesCtrl_ = nullptr;
+    NotesField* notesField_ = nullptr;
     wxCheckBox* enableCheck_ = nullptr;
 };
 
@@ -202,6 +204,8 @@ DeviceDialog::DeviceDialog(wxWindow* parent,
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.devices",
+                        wxSize(900, 500), wxSize(640, 360));
 }
 
 void DeviceDialog::createControls() {

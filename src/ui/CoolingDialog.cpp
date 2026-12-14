@@ -1,5 +1,7 @@
 #include "services/EventLog.h"
 #include "ui/CoolingDialog.h"
+#include "ui/NotesView.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -13,12 +15,14 @@ public:
     EditCoolingDialog(wxWindow* parent, Cooling& c, bool isNew)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новая среда охлаждения" : "Редактирование среды охлаждения",
-                   wxDefaultPosition, wxSize(420, 280))
+                   wxDefaultPosition, wxSize(420, 300),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , c_(c)
     {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
         wxFlexGridSizer* grid = new wxFlexGridSizer(3, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
+        grid->AddGrowableRow(2, 1);   // «Примечание» тянется вместе с окном
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Название:"),
                   0, wxALIGN_CENTER_VERTICAL);
@@ -34,10 +38,9 @@ public:
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(c_.notes),
-                                    wxDefaultPosition, wxSize(-1, 80),
-                                    wxTE_MULTILINE);
-        grid->Add(notesCtrl_, 1, wxEXPAND);
+        notesField_ = new NotesField(this, wxSize(-1, 140));
+        notesField_->setNote(wxString::FromUTF8(c_.notes));
+        grid->Add(notesField_, 1, wxEXPAND);
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
@@ -45,7 +48,8 @@ public:
 
         Bind(wxEVT_BUTTON, &EditCoolingDialog::onOk, this, wxID_OK);
         nameCtrl_->SetFocus();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_cooling",
+                            wxSize(420, 300), wxSize(400, 270));
     }
 
 private:
@@ -59,14 +63,14 @@ private:
         }
         c_.name       = name.utf8_string();
         c_.sort_order = sortCtrl_->GetValue();
-        c_.notes      = notesCtrl_->GetValue().utf8_string();
+        c_.notes      = notesField_->note().utf8_string();
         EndModal(wxID_OK);
     }
 
     Cooling&    c_;
     wxTextCtrl* nameCtrl_;
     wxSpinCtrl* sortCtrl_;
-    wxTextCtrl* notesCtrl_;
+    NotesField* notesField_ = nullptr;
 };
 
 } // namespace
@@ -83,6 +87,8 @@ CoolingDialog::CoolingDialog(wxWindow* parent, CoolingRepository& repo, bool can
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.cooling",
+                        wxSize(700, 500), wxSize(520, 340));
 }
 
 void CoolingDialog::createControls() {

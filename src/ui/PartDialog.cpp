@@ -1,9 +1,11 @@
 #include "ui/PartDialog.h"
+#include "ui/NotesView.h"
 #include "ui/SelectDefaultDialog.h"
 #include "services/EventLog.h"
 #include "data/CurveRepository.h"
 #include "data/ExclusionRepository.h"
 #include "utils/Logger.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/notebook.h>
@@ -24,6 +26,20 @@ int calcStepTime(int minVal, double coeff, double thickness) {
     if (coeff <= 0.0)     return minVal;
     int calc = static_cast<int>(std::round(coeff * thickness));
     return std::max(minVal, calc);
+}
+
+// Какую печь показать выбранной: первую, с которой сейчас есть связь.
+// Если связи нет ни с одной, остаётся первая по порядку (как было раньше):
+// печь всё равно можно выбрать вручную, а «нет связи» видно по ошибке при
+// отправке.
+int pickFurnaceIndex(const std::vector<Device>& furnaces, DeviceManager* devices) {
+    if (furnaces.empty()) return -1;
+    if (devices) {
+        for (size_t i = 0; i < furnaces.size(); ++i)
+            if (devices->getState(furnaces[i].id).connected)
+                return static_cast<int>(i);
+    }
+    return 0;
 }
 
 // ============================================================
@@ -206,7 +222,8 @@ public:
             thicknessCtrl_->SetValue(presetThickness_);
 
         updatePointsTab();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_part",
+                            wxSize(880, 720), wxSize(760, 620));
 
         if (selectNameFirst) {
             nameCtrl_->SelectAll();
@@ -264,11 +281,8 @@ private:
 
         top->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                  0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 60),
-                                    wxTE_MULTILINE);
-        notesCtrl_->SetToolTip("Свободный текст: особенности детали, результаты прошлых запусков.");
-        top->Add(notesCtrl_, 1, wxEXPAND);
+        notesField_ = new NotesField(this, wxSize(-1, 120));
+        top->Add(notesField_, 1, wxEXPAND);
 
         v->Add(top, 0, wxEXPAND | wxALL, 12);
 
@@ -343,7 +357,8 @@ private:
         furnaceChoice_ = new wxChoice(this, wxID_ANY);
         for (const auto& d : furnaces_)
             furnaceChoice_->Append(wxString::FromUTF8(d.name));
-        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        const int furnacePick = pickFurnaceIndex(furnaces_, devices_);
+        if (furnacePick >= 0) furnaceChoice_->SetSelection(furnacePick);
         sendRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 
         sendRow->Add(new wxStaticText(this, wxID_ANY, "Программа ТРМ251:"),
@@ -541,7 +556,7 @@ private:
 
     void fillFromPart(const Part& p) {
         nameCtrl_->SetValue(wxString::FromUTF8(p.name));
-        notesCtrl_->SetValue(wxString::FromUTF8(p.notes));
+        notesField_->setNote(wxString::FromUTF8(p.notes));
         thicknessCtrl_->SetValue(p.thickness);
 
         for (size_t i = 0; i < materials_.size(); ++i)
@@ -648,12 +663,12 @@ private:
 
         bool notesCopied = false;
         if (!defNotesTrim.IsEmpty()) {
-            wxString current = notesCtrl_->GetValue();
+            wxString current = notesField_->note();
             wxString currentTrim = current;
             currentTrim.Trim().Trim(false);
 
             if (currentTrim.IsEmpty()) {
-                notesCtrl_->SetValue(defNotes);
+                notesField_->setNote(defNotes);
                 notesCopied = true;
             } else if (current != defNotes) {
                 int answer = wxMessageBox(
@@ -662,7 +677,7 @@ private:
                     "Загрузка из справочника",
                     wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
                 if (answer == wxYES) {
-                    notesCtrl_->SetValue(defNotes);
+                    notesField_->setNote(defNotes);
                     notesCopied = true;
                 }
             }
@@ -719,7 +734,7 @@ private:
         p_.cooling_name = cooling_[ci].name;
 
         p_.thickness = thicknessCtrl_->GetValue();
-        p_.notes     = notesCtrl_->GetValue().utf8_string();
+        p_.notes     = notesField_->note().utf8_string();
 
         p_.steps.clear();
         int next_number = 1;
@@ -859,7 +874,7 @@ private:
     wxChoice*         modeChoice_;
     wxChoice*         coolingChoice_;
     wxSpinCtrlDouble* thicknessCtrl_;
-    wxTextCtrl*       notesCtrl_;
+    NotesField*       notesField_ = nullptr;
 
     wxSpinCtrl* tempCtrl_[kMaxSteps];
     wxSpinCtrl* rateCtrl_[kMaxSteps];
@@ -978,7 +993,8 @@ PartDialog::PartDialog(wxWindow* parent,
         });
     }
 
-    CentreOnParent();
+    WindowState::attach(this, "dlg.parts",
+                        wxSize(1080, 620), wxSize(820, 460));
 }
 
 void PartDialog::createControls() {
@@ -1036,7 +1052,8 @@ void PartDialog::createControls() {
         furnaceChoice_ = new wxChoice(this, wxID_ANY);
         for (const auto& d : furnaces_)
             furnaceChoice_->Append(wxString::FromUTF8(d.name));
-        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        const int furnacePick = pickFurnaceIndex(furnaces_, devices_);
+        if (furnacePick >= 0) furnaceChoice_->SetSelection(furnacePick);
         furnaceChoice_->SetToolTip("В какую печь загрузить рецепт. В списке только включённые печи.");
         loadRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
 

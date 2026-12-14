@@ -1,4 +1,5 @@
 #include "ui/SelectDefaultDialog.h"
+#include "utils/WindowState.h"
 
 SelectDefaultDialog::SelectDefaultDialog(wxWindow* parent,
                                          DefaultRepository&  repo,
@@ -16,7 +17,8 @@ SelectDefaultDialog::SelectDefaultDialog(wxWindow* parent,
     , initialModeId_(initialModeId)
 {
     createControls();
-    CentreOnParent();
+    WindowState::attach(this, "dlg.select_default",
+                        wxSize(700, 500), wxSize(560, 380));
 }
 
 void SelectDefaultDialog::createControls() {

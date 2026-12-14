@@ -1,8 +1,10 @@
 #include "ui/RouteDialog.h"
 #include "ui/PartDialog.h"
+#include "ui/NotesView.h"
 #include "ui/SelectDefaultRouteDialog.h"
 #include "services/EventLog.h"
 #include "utils/Logger.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/grid.h>
@@ -14,6 +16,20 @@
 //  Вспомогательный диалог: просмотр полного текста примечания
 // ============================================================
 namespace {
+
+// Какую печь показать выбранной: первую, с которой сейчас есть связь.
+// Если связи нет ни с одной, остаётся первая по порядку (как было раньше):
+// печь всё равно можно выбрать вручную, а «нет связи» видно по ошибке при
+// отправке карты.
+int pickFurnaceIndex(const std::vector<Device>& furnaces, DeviceManager* devices) {
+    if (furnaces.empty()) return -1;
+    if (devices) {
+        for (size_t i = 0; i < furnaces.size(); ++i)
+            if (devices->getState(furnaces[i].id).connected)
+                return static_cast<int>(i);
+    }
+    return 0;
+}
 
 class NoteViewDialog : public wxDialog {
 public:
@@ -183,7 +199,8 @@ public:
 
         createControls();
         fillFromRoute(r_);
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_route",
+                            wxSize(940, 700), wxSize(760, 560));
     }
 
 private:
@@ -259,10 +276,8 @@ private:
 
         // --- Примечание карты ---
         wxStaticBoxSizer* noteBox = new wxStaticBoxSizer(wxVERTICAL, this, "Примечание карты");
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 90),
-                                    wxTE_MULTILINE | wxTE_RICH2);
-        noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
+        notesField_ = new NotesField(this, wxSize(-1, 120));
+        noteBox->Add(notesField_, 1, wxEXPAND | wxALL, 6);
         v->Add(noteBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         // --- Отправка карты в прибор ---
@@ -273,7 +288,8 @@ private:
         furnaceChoice_ = new wxChoice(this, wxID_ANY);
         for (const auto& d : furnaces_)
             furnaceChoice_->Append(wxString::FromUTF8(d.name));
-        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        const int furnacePick = pickFurnaceIndex(furnaces_, devices_);
+        if (furnacePick >= 0) furnaceChoice_->SetSelection(furnacePick);
         sendRow->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 
         btnSend_ = new wxButton(this, wxID_ANY, "Загрузить карту");
@@ -348,7 +364,7 @@ private:
 
     void fillFromRoute(const Route& r) {
         nameCtrl_->SetValue(wxString::FromUTF8(r.name));
-        notesCtrl_->SetValue(wxString::FromUTF8(r.notes));
+        notesField_->setNote(wxString::FromUTF8(r.notes));
         hardTargetCtrl_->SetValue(r.hard_target);
         thicknessCtrl_->SetValue(r.thickness);
 
@@ -633,7 +649,7 @@ private:
         r_.material_id = currentMaterialId();
         r_.hard_target = hardTargetCtrl_->GetValue();
         r_.thickness   = thicknessCtrl_->GetValue();
-        r_.notes       = notesCtrl_->GetValue().utf8_string();
+        r_.notes       = notesField_->note().utf8_string();
 
         // Раскладываем по позициям: номер строки = номер программы
         int modes[3] = {0, 0, 0};
@@ -695,7 +711,7 @@ private:
     wxButton*         btnAddOp_;
     wxButton*         btnDeleteOp_;
     wxButton*         btnFromCatalog_;
-    wxTextCtrl*       notesCtrl_;
+    NotesField*       notesField_ = nullptr;
     wxChoice*         furnaceChoice_;
     wxButton*         btnSend_;
 
@@ -741,6 +757,8 @@ RouteDialog::RouteDialog(wxWindow* parent,
 
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.routes",
+                        wxSize(1000, 600), wxSize(820, 460));
 }
 
 void RouteDialog::createControls() {

@@ -630,18 +630,36 @@ void DeviceTile::renderTile(wxDC& dc) {
     const int pad = 6;
     int y = pad;
 
-    // ===== Бант 1: три независимые колонки =====
-    // слева имя, по центру температура (сверху, на своём месте),
-    // справа статус. Ширина боковых надписей на центр не влияет.
-    const int centerX = W / 2;
+    // ===== Строка 1: имя печи во всю ширину плитки =====
+    // На узкой плитке (220-260 px) имя рядом с температурой не помещается:
+    // «842.5 °C» занимает почти всю ширину, и от «Печь 4 (TCP-2)» остаётся
+    // «3. Пе». Поэтому имя — отдельная строка, а температура и состояние
+    // переехали строкой ниже.
+    wxString title = wxString::Format("%d. ", deviceId_);
+    title += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
 
-    // Температура — мерим первой, чтобы знать, сколько места осталось бокам
+    dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_BOLD));
+    dc.SetTextForeground(wxColour(30, 30, 30));
+
+    const int titleAvail = W - pad * 2;
+    wxString shownTitle = title;
+    while (shownTitle.length() > 1 && dc.GetTextExtent(shownTitle).x > titleAvail)
+        shownTitle = shownTitle.Left(shownTitle.length() - 1);
+    if (shownTitle.length() < title.length())
+        shownTitle = shownTitle.Left(shownTitle.length() - 1) + "...";
+
+    dc.DrawText(shownTitle, pad, y);
+    const wxSize nameSz = dc.GetTextExtent(shownTitle);
+    y += nameSz.y + 3;
+
+    // ===== Строка 2: температура слева, состояние справа =====
     dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
     const wxString tempStr = state_.connected
         ? wxString::Format("%.1f °C", state_.temperature) : wxString("-");
     const wxSize ts = dc.GetTextExtent(tempStr);
-    const int tempX = centerX - ts.x / 2;
+    const int tempX = pad;
 
     // Статус справа: пока идёт восстановление, пишем «Соединение...»
     dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
@@ -652,33 +670,23 @@ void DeviceTile::renderTile(wxDC& dc) {
     else                                   mtext = "Нет связи";
     const wxSize ms = dc.GetTextExtent(mtext);
 
-    // Имя слева — обрезаем под свободное место до центра
-    wxString title = wxString::Format("%d. ", deviceId_);
-    title += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
-    int leftAvail = tempX - pad - 8;
-    if (leftAvail < 40) leftAvail = 40;
-    while (title.length() > 3 && dc.GetTextExtent(title).x > leftAvail)
-        title = title.Left(title.length() - 1);
-
-    dc.SetTextForeground(wxColour(30, 30, 30));
-    dc.DrawText(title, pad, y);
-    const wxSize nameSz = dc.GetTextExtent(title);
-
+    // Состояние — по центру строки температуры, чтобы не липло к верху
+    const int statusY = y + (ts.y - ms.y) / 2;
     wxColour statusColour = kGray;
     if (state_.connected)                  statusColour = modeColor(state_.mode);
     else if (linkActive_ && !linkExpired_) statusColour = kYellow;
     dc.SetTextForeground(statusColour);
-    dc.DrawText(mtext, W - pad - ms.x, y);
-    drawStatusBadge(dc, W - pad - ms.x - 9, y + ms.y / 2, 4);
+    dc.DrawText(mtext, W - pad - ms.x, statusY);
+    drawStatusBadge(dc, W - pad - ms.x - 9, statusY + ms.y / 2, 4);
 
     dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
     dc.SetTextForeground(state_.connected ? tempColour(state_.temperature) : kGray);
     dc.DrawText(tempStr, tempX, y);
 
-    y += std::max(ts.y, std::max(nameSz.y, ms.y)) + 2;
+    y += ts.y + 2;
 
-    // --- Строка 2: шаг под именем, мощность под статусом ---
+    // --- Строка 3: шаг слева, мощность справа ---
     // Мощность меряем заранее: строка шага не должна на неё налезать
     wxString powerText;
     int powerW = 0;

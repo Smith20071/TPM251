@@ -1,4 +1,5 @@
 #include "ui/ImportDefaultsDialog.h"
+#include "utils/WindowState.h"
 #include "services/EventLog.h"
 #include <wx/filedlg.h>
 #include <wx/filename.h>
@@ -22,7 +23,8 @@ ImportDefaultsDialog::ImportDefaultsDialog(wxWindow* parent,
         loadPreview();
     }
 
-    CentreOnParent();
+    WindowState::attach(this, "dlg.import_defaults",
+                        wxSize(800, 600), wxSize(640, 460));
 }
 
 void ImportDefaultsDialog::createControls() {

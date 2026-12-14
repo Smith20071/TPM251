@@ -1,4 +1,5 @@
 #include "ui/SelectRunDialog.h"
+#include "utils/WindowState.h"
 #include "data/Database.h"
 #include <sqlite3.h>
 #include <wx/statline.h>
@@ -17,7 +18,8 @@ SelectRunDialog::SelectRunDialog(wxWindow* parent,
 {
     createControls();
     reloadList();
-    CentreOnParent();
+    WindowState::attach(this, "dlg.select_run",
+                        wxSize(900, 600), wxSize(700, 420));
 }
 
 void SelectRunDialog::createControls() {

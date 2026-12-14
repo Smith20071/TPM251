@@ -28,6 +28,7 @@
 #include "services/ReferenceImporter.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
+#include "utils/WindowState.h"
 #include "app/App.h"
 #include "ui/AppIcon.xpm"
 #include <wx/notifmsg.h>
@@ -111,8 +112,8 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(EVT_TILE_STOP_CLICKED,      &MainFrame::onTileStop,      this);
     Bind(EVT_TILE_SERVICE_CHANGED,   &MainFrame::onTileServiceChanged, this);
 
-    // Применить сохранённую геометрию окна
-    loadWindowGeometry();
+    // Геометрия окна: размер и положение в базе, как у остальных окон
+    WindowState::attach(this, "main", wxSize(1200, 800), wxSize(900, 600));
 
     // Иконка в трее
     trayIcon_ = new wxTaskBarIcon(wxTBI_DEFAULT_TYPE);
@@ -332,8 +333,7 @@ void MainFrame::onClose(wxCloseEvent& event) {
 
     // Если нажали «Выход» в трее — закрываем по-настоящему
     if (reallyExit_) {
-        Logger::info("onClose: выход из трея, сохраняю геометрию");
-        saveWindowGeometry();
+        Logger::info("onClose: выход из трея");
         Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
         Logger::info("onClose: потоки остановлены, закрываю окно");
@@ -356,8 +356,6 @@ void MainFrame::onClose(wxCloseEvent& event) {
     if (trayMode) {
         // Сворачиваем в трей, не закрываем программу
         Logger::info("onClose: сворачиваю в трей");
-        saveWindowGeometry();
-        Logger::info("onClose: геометрия сохранена, скрываю окно");
         Hide();
         Logger::info("onClose: окно скрыто, отменяю закрытие");
         event.Veto();   // отменить закрытие
@@ -376,8 +374,7 @@ void MainFrame::onClose(wxCloseEvent& event) {
         }
     } else {
         // Обычное закрытие
-        Logger::info("onClose: обычное закрытие, сохраняю геометрию");
-        saveWindowGeometry();
+        Logger::info("onClose: обычное закрытие");
         Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
         Logger::info("onClose: потоки остановлены, закрываю окно");
@@ -779,9 +776,13 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
             everConnected_.insert(st.id);
             EventLog::write(EventType::DeviceLinkEstablished,
                 "Связь установлена", st.id);
+            // Панель сообщений не должна держать «потеряна связь» после
+            // возврата: перезаписываем её тем же событием, что ушло в журнал
+            SetStatusText(wxString::Format("Печь %d: связь установлена", st.id), 2);
         } else if (wasOffline) {
             EventLog::write(EventType::DeviceReconnected,
                 "Связь восстановлена", st.id);
+            SetStatusText(wxString::Format("Печь %d: связь восстановлена", st.id), 2);
         }
 
         // Время ожидания кончилось само — полоску убираем
@@ -891,64 +892,6 @@ void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
         SetStatusText(wxString::Format("Печь %d: %s",
             res.deviceId, wxString::FromUTF8(res.message)), 2);
     }
-}
-
-// ============================================================
-//  Геометрия окна: сохранение и восстановление
-// ============================================================
-void MainFrame::loadWindowGeometry() {
-    App* app = dynamic_cast<App*>(wxTheApp);
-    if (!app) return;
-
-    SettingsRepository sr(app->db());
-    AppSettings cfg;
-    if (!sr.load(cfg)) return;
-
-    if (cfg.window_width  > 200 && cfg.window_height > 200 &&
-        cfg.window_width  < 5000 && cfg.window_height < 5000) {
-        SetSize(cfg.window_width, cfg.window_height);
-    }
-
-    if (cfg.window_x >= 0 && cfg.window_y >= 0) {
-        // Проверка: не уехало ли окно за пределы экрана
-        // (например, если монитор отключили)
-        wxRect win(cfg.window_x, cfg.window_y,
-                   cfg.window_width, cfg.window_height);
-        bool visible = false;
-        for (unsigned int i = 0; i < wxDisplay::GetCount(); ++i) {
-            wxRect screen = wxDisplay(i).GetClientArea();
-            if (win.Intersects(screen)) { visible = true; break; }
-        }
-        if (visible) {
-            SetPosition(wxPoint(cfg.window_x, cfg.window_y));
-        } else {
-            Centre();
-        }
-    } else {
-        Centre();
-    }
-}
-
-void MainFrame::saveWindowGeometry() {
-    App* app = dynamic_cast<App*>(wxTheApp);
-    if (!app) return;
-
-    SettingsRepository sr(app->db());
-    AppSettings cfg;
-    if (!sr.load(cfg)) return;
-
-    wxRect r = GetRect();
-    // Если окно развёрнуто — сохраняем «восстановленный» размер,
-    // чтобы при следующем запуске оно не открывалось развёрнутым
-    if (IsMaximized()) {
-        r = GetScreenRect();   // fallback: размер экрана
-    }
-
-    cfg.window_x      = r.x;
-    cfg.window_y      = r.y;
-    cfg.window_width  = r.width;
-    cfg.window_height = r.height;
-    sr.save(cfg);
 }
 
 void MainFrame::onImportDefaults(wxCommandEvent&) {

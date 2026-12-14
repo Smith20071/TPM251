@@ -1,5 +1,7 @@
 #include "ui/UserDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <algorithm>
 
 // ============================================================
@@ -12,13 +14,15 @@ public:
     EditUserDialog(wxWindow* parent, User& u, bool isNew, bool isSelf)
         : wxDialog(parent, wxID_ANY,
                    isNew ? "Новый пользователь" : "Редактирование пользователя",
-                   wxDefaultPosition, wxSize(440, 300))
+                   wxDefaultPosition, wxSize(440, 320),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , u_(u)
         , isSelf_(isSelf)
     {
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
         wxFlexGridSizer* grid = new wxFlexGridSizer(3, 2, 8, 8);
         grid->AddGrowableCol(1, 1);
+        grid->AddGrowableRow(2, 1);   // «Примечание» тянется вместе с окном
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Имя:"),
                   0, wxALIGN_CENTER_VERTICAL);
@@ -34,10 +38,9 @@ public:
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(u_.notes),
-                                    wxDefaultPosition, wxSize(-1, 80),
-                                    wxTE_MULTILINE);
-        grid->Add(notesCtrl_, 1, wxEXPAND);
+        notesField_ = new NotesField(this, wxSize(-1, 120));
+        notesField_->setNote(wxString::FromUTF8(u_.notes));
+        grid->Add(notesField_, 1, wxEXPAND);
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
 
@@ -57,7 +60,8 @@ public:
 
         Bind(wxEVT_BUTTON, &EditUserDialog::onOk, this, wxID_OK);
         nameCtrl_->SetFocus();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_user",
+                            wxSize(440, 320), wxSize(420, 280));
     }
 
 private:
@@ -71,7 +75,7 @@ private:
         }
         u_.name     = name.utf8_string();
         u_.is_admin = isAdminCheck_->GetValue();
-        u_.notes    = notesCtrl_->GetValue().utf8_string();
+        u_.notes    = notesField_->note().utf8_string();
         EndModal(wxID_OK);
     }
 
@@ -79,7 +83,7 @@ private:
     bool        isSelf_;
     wxTextCtrl* nameCtrl_;
     wxCheckBox* isAdminCheck_;
-    wxTextCtrl* notesCtrl_;
+    NotesField* notesField_ = nullptr;
 };
 
 // ============================================================
@@ -162,6 +166,8 @@ UserDialog::UserDialog(wxWindow* parent, UserRepository& repo,
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.users",
+                        wxSize(720, 500), wxSize(560, 360));
 }
 
 void UserDialog::createControls() {

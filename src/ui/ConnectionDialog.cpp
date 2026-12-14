@@ -1,5 +1,7 @@
 #include "ui/ConnectionDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/msw/registry.h>
@@ -50,7 +52,8 @@ public:
         createControls();
         fillFrom(c_);
         updateTypePanels();
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_connection",
+                            wxSize(560, 600), wxSize(520, 520));
     }
 
 private:
@@ -166,10 +169,8 @@ private:
 
         wxStaticBoxSizer* noteBox =
             new wxStaticBoxSizer(wxVERTICAL, this, "Примечание");
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 60),
-                                    wxTE_MULTILINE);
-        noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
+        notesField_ = new NotesField(this, wxSize(-1, 120));
+        noteBox->Add(notesField_, 1, wxEXPAND | wxALL, 6);
         v->Add(noteBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
@@ -216,7 +217,7 @@ private:
 
         timeoutCtrl_->SetValue(c.timeout_ms > 0 ? c.timeout_ms : 1000);
         enableCheck_->SetValue(c.enable);
-        notesCtrl_->SetValue(wxString::FromUTF8(c.notes));
+        notesField_->setNote(wxString::FromUTF8(c.notes));
     }
 
     static int selectedBaud(const wxChoice* choice) {
@@ -275,7 +276,7 @@ private:
         c_.name       = name.utf8_string();
         c_.timeout_ms = timeoutCtrl_->GetValue();
         c_.enable     = enableCheck_->GetValue();
-        c_.notes      = notesCtrl_->GetValue().utf8_string();
+        c_.notes      = notesField_->note().utf8_string();
 
         EndModal(wxID_OK);
     }
@@ -298,7 +299,7 @@ private:
 
     wxSpinCtrl*  timeoutCtrl_ = nullptr;
     wxCheckBox*  enableCheck_ = nullptr;
-    wxTextCtrl*  notesCtrl_ = nullptr;
+    NotesField*  notesField_ = nullptr;
 };
 
 } // namespace
@@ -314,6 +315,8 @@ ConnectionDialog::ConnectionDialog(wxWindow* parent, ConnectionRepository& repo)
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.connections",
+                        wxSize(900, 480), wxSize(640, 360));
 }
 
 void ConnectionDialog::createControls() {

@@ -1,6 +1,8 @@
 #include "utils/HelpManager.h"
 #include "ui/DefaultDialog.h"
+#include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/grid.h>
@@ -30,7 +32,8 @@ public:
 
         createControls();
         fillFromDefault(d_);
-        CentreOnParent();
+        WindowState::attach(this, "dlg.edit_default",
+                            wxSize(950, 800), wxSize(760, 620));
 
         HelpManager::bindF1(this, "dictionaries/defaults");
     }
@@ -129,10 +132,8 @@ private:
 
         // --- Примечание ---
         wxStaticBoxSizer* noteBox = new wxStaticBoxSizer(wxVERTICAL, this, "Примечание (из справочника)");
-        notesCtrl_ = new wxTextCtrl(this, wxID_ANY, "",
-                                    wxDefaultPosition, wxSize(-1, 150),
-                                    wxTE_MULTILINE | wxTE_RICH2);
-        noteBox->Add(notesCtrl_, 1, wxEXPAND | wxALL, 6);
+        notesField_ = new NotesField(this, wxSize(-1, 150));
+        noteBox->Add(notesField_, 1, wxEXPAND | wxALL, 6);
         v->Add(noteBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
@@ -161,7 +162,7 @@ private:
 
     void fillFromDefault(const Default& d) {
         nameCtrl_->SetValue(wxString::FromUTF8(d.name));
-        notesCtrl_->SetValue(wxString::FromUTF8(d.notes));
+        notesField_->setNote(wxString::FromUTF8(d.notes));
 
         for (size_t i = 0; i < materials_.size(); ++i)
             if (materials_[i].id == d.material_id) { materialChoice_->SetSelection(i); break; }
@@ -237,7 +238,7 @@ private:
         d_.cooling_id   = cooling_[ci].id;
         d_.cooling_name = cooling_[ci].name;
 
-        d_.notes = notesCtrl_->GetValue().utf8_string();
+        d_.notes = notesField_->note().utf8_string();
 
         d_.steps.clear();
         int next_number = 1;
@@ -288,7 +289,7 @@ private:
     wxChoice*         materialChoice_;
     wxChoice*         modeChoice_;
     wxChoice*         coolingChoice_;
-    wxTextCtrl*       notesCtrl_;
+    NotesField*       notesField_ = nullptr;
     wxStaticText*     gostText_;
     wxStaticText*     groupText_;
     
@@ -317,6 +318,8 @@ DefaultDialog::DefaultDialog(wxWindow* parent,
 {
     createControls();
     reloadList();
+    WindowState::attach(this, "dlg.defaults",
+                        wxSize(1000, 600), wxSize(700, 420));
 }
 
 void DefaultDialog::createControls() {
