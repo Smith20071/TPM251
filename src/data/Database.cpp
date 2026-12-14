@@ -283,6 +283,15 @@ Database::~Database() { close(); }
 bool Database::open(const std::string& path) {
     close();
     path_ = path;
+
+    // База пишется и из UI, и из потока канала: при THREADSAFE=0 SQLite
+    // не имеет мьютексов и страницы повреждаются (проверено на практике)
+    if (sqlite3_threadsafe() == 0) {
+        Logger::error("SQLite собран с SQLITE_THREADSAFE=0! "
+                      "Возможна порча базы при записи из потоков - пересоберите "
+                      "third_party/sqlite с -DSQLITE_THREADSAFE=1");
+    }
+
     int rc = sqlite3_open(path.c_str(), &db_);
     if (rc != SQLITE_OK) {
         last_error_ = db_ ? sqlite3_errmsg(db_) : "cannot allocate database handle";

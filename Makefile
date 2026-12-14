@@ -61,9 +61,12 @@ $(BUILD_DIR)/%.o: %.cpp
 	@if not exist "$(@D)" mkdir "$(@D)"
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c $< -o $@
 
+# База пишется и из UI, и из потока канала (телеметрия), поэтому SQLite
+# нужен в режиме serialized (THREADSAFE=1, это и есть значение по умолчанию).
+# С THREADSAFE=0 мьютексов нет и страницы базы повреждаются.
 $(BUILD_DIR)/%.o: %.c
 	@if not exist "$(@D)" mkdir "$(@D)"
-	gcc -O2 -DNDEBUG -DSQLITE_THREADSAFE=0 -MMD -MP $(CPPFLAGS) -c $< -o $@
+	gcc -O2 -DNDEBUG -DSQLITE_THREADSAFE=1 -MMD -MP $(CPPFLAGS) -c $< -o $@
 
 # Очистка удаляет объектники, .d и .exe, но НЕ трогает build/data/
 clean:
