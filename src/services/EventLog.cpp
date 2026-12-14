@@ -76,7 +76,8 @@ bool EventLog::list(int limit, std::vector<LogEntry>& out) {
     }
     sqlite3_bind_int(stmt, 1, limit);
 
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         LogEntry e;
         e.id = sqlite3_column_int(stmt, 0);
 
@@ -104,8 +105,13 @@ bool EventLog::list(int limit, std::vector<LogEntry>& out) {
 
         out.push_back(std::move(e));
     }
+    // Ошибку чтения (например, повреждённая база) надо показать, а не
+    // молча отдать пустой список: иначе журнал выглядит «пустым»
+    const bool ok = (rc == SQLITE_DONE);
+    if (!ok) last_error_ = sqlite3_errmsg(db_->handle());
+
     sqlite3_finalize(stmt);
-    return true;
+    return ok;
 }
 
 // ============================================================
