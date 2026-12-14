@@ -2,6 +2,10 @@
 #include "utils/Sha256.h"
 #include "utils/Logger.h"
 #include <wx/string.h>
+#include <cstdio>
+#include <ctime>
+#include <utility>
+#include <vector>
 
 // ============================================================
 //  Встроенная схема (зеркало docs/schema.sql)
@@ -121,7 +125,7 @@ CREATE TABLE curves (
     section_mm  INTEGER NOT NULL DEFAULT 0,
     quench      TEXT    NOT NULL DEFAULT '',
     src         INTEGER NOT NULL DEFAULT 0,
-    src_name    TEXT    NOT NULL DEFAULT 'Пользовательская',
+    src_name    TEXT    NOT NULL DEFAULT '',
     status      TEXT    NOT NULL DEFAULT 'active',
     notes       TEXT
 );
@@ -217,15 +221,6 @@ CREATE TABLE devices (
     updated_at   TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
-INSERT INTO devices (id, name, sort_order, enable) VALUES (1, 'Печь 1', 1, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (2, 'Печь 2', 2, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (3, 'Печь 3', 3, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (4, 'Печь 4', 4, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (5, 'Печь 5', 5, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (6, 'Печь 6', 6, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (7, 'Печь 7', 7, 0);
-INSERT INTO devices (id, name, sort_order, enable) VALUES (8, 'Печь 8', 8, 0);
-
 -- App settings
 CREATE TABLE app_settings (
     id                 INTEGER PRIMARY KEY CHECK(id = 1),
@@ -287,6 +282,7 @@ Database::~Database() { close(); }
 
 bool Database::open(const std::string& path) {
     close();
+    path_ = path;
     int rc = sqlite3_open(path.c_str(), &db_);
     if (rc != SQLITE_OK) {
         last_error_ = db_ ? sqlite3_errmsg(db_) : "cannot allocate database handle";
@@ -296,7 +292,123 @@ bool Database::open(const std::string& path) {
     char* err = nullptr;
     sqlite3_exec(db_, "PRAGMA foreign_keys = ON", nullptr, nullptr, &err);
     if (err) sqlite3_free(err);
+    // Ждать освобождения базы, а не падать сразу: авария могла оставить журнал,
+    // и первому обращению нужно время на откат.
+    sqlite3_busy_timeout(db_, 5000);
     return true;
+}
+
+namespace {
+
+std::string nowStamp() {
+    const std::time_t t = std::time(nullptr);
+    std::tm tmv{};
+    localtime_s(&tmv, &t);
+    char buf[32] = {0};
+    std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", &tmv);
+    return std::string(buf);
+}
+
+// Проверка, что строка — корректный UTF-8 (в базе всё хранится в UTF-8,
+// а строки из exe приходят в CP1251)
+bool isValidUtf8(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t n = 0;
+        if (c < 0x80) n = 1;
+        else if ((c & 0xE0) == 0xC0) n = 2;
+        else if ((c & 0xF0) == 0xE0) n = 3;
+        else if ((c & 0xF8) == 0xF0) n = 4;
+        else return false;
+        if (i + n > s.size()) return false;
+        for (size_t k = 1; k < n; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+        i += n;
+    }
+    return true;
+}
+
+} // namespace
+
+bool Database::quickCheck(std::string& problems, bool& busy) {
+    problems.clear();
+    busy = false;
+    if (!db_) { problems = "database is not open"; return false; }
+
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "PRAGMA quick_check", -1, &st, nullptr) != SQLITE_OK) {
+        problems = sqlite3_errmsg(db_);
+        busy = (sqlite3_errcode(db_) == SQLITE_BUSY ||
+                sqlite3_errcode(db_) == SQLITE_LOCKED);
+        return false;
+    }
+
+    bool ok = true;
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        const unsigned char* t = sqlite3_column_text(st, 0);
+        const std::string line = t ? reinterpret_cast<const char*>(t) : "";
+        if (line != "ok") {
+            ok = false;
+            if (!problems.empty()) problems += "; ";
+            problems += line;
+        }
+    }
+    if (rc != SQLITE_DONE) {
+        ok = false;
+        busy = (rc == SQLITE_BUSY || rc == SQLITE_LOCKED);
+        const char* e = sqlite3_errmsg(db_);
+        if (!problems.empty()) problems += "; ";
+        problems += e ? e : "ошибка чтения";
+    }
+    sqlite3_finalize(st);
+    return ok;
+}
+
+int Database::openChecked(const std::string& path, std::string& report) {
+    report.clear();
+
+    if (!open(path)) {
+        // Файл не открылся (например, это не база данных) — отложить и создать новую
+        const std::string broken = path + ".broken-" + nowStamp();
+        const bool moved = (std::rename(path.c_str(), broken.c_str()) == 0);
+        if (!open(path)) return -1;
+        report = moved ? ("база не открылась, старая сохранена как " + broken)
+                       : "база не открылась, создать новую не удалось";
+        return 2;
+    }
+
+    std::string problems;
+    bool busy = false;
+    if (quickCheck(problems, busy)) return 0;
+
+    // База занята другим процессом — это не порча, файл не трогаем
+    if (busy) { report = "база занята другим процессом: " + problems; return 0; }
+
+    report = "проверка целостности: " + problems;
+
+    // 1. Индексы — частый след аварийного завершения
+    if (exec("REINDEX") && quickCheck(problems, busy)) {
+        report += "; индексы перестроены";
+        return 1;
+    }
+
+    // 2. Полная пересборка файла
+    if (exec("VACUUM") && quickCheck(problems, busy)) {
+        report += "; база пересобрана";
+        return 1;
+    }
+
+    // 3. Не помогло — откладываем повреждённый файл и начинаем с новой базы
+    const std::string broken = path + ".broken-" + nowStamp();
+    close();
+    const bool moved = (std::rename(path.c_str(), broken.c_str()) == 0);
+    if (!open(path)) return -1;
+    report += moved ? ("; восстановить не удалось, старая база сохранена как " + broken +
+                       ", создана новая")
+                    : "; восстановить не удалось, создана новая база";
+    return 2;
 }
 
 void Database::close() {
@@ -523,6 +635,25 @@ bool Database::initSchema() {
     // 2. Если нет - создаём схему целиком
     if (!exists) {
         if (!exec(SCHEMA_SQL)) return false;
+
+        // Печи 1..8: имена кладём в UTF-8 (в SQL-схеме кириллицу держать нельзя -
+        // строки в exe в CP1251, и в базу попали бы неверные байты)
+        static const wxCSConv cp1251(wxT("CP1251"));
+        for (int i = 1; i <= 8; ++i) {
+            sqlite3_stmt* ins = nullptr;
+            if (sqlite3_prepare_v2(db_,
+                    "INSERT INTO devices (id, name, sort_order, enable) VALUES (?,?,?,0)",
+                    -1, &ins, nullptr) == SQLITE_OK) {
+                wxString nmW(wxString("Печь ", cp1251));
+                nmW << i;
+                const std::string nm = nmW.utf8_string();
+                sqlite3_bind_int (ins, 1, i);
+                sqlite3_bind_text(ins, 2, nm.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int (ins, 3, i);
+                sqlite3_step(ins);
+                sqlite3_finalize(ins);
+            }
+        }
     }
 
     // 2b. Мягкая миграция: в базах прежних версий у рецептов нет hidden.
@@ -685,6 +816,38 @@ bool Database::initSchema() {
             std::string sql = "INSERT INTO users (name, password, is_admin) VALUES ('admin', '"
                             + adminHash + "', 1)";
             if (!exec(sql)) return false;
+        }
+    }
+
+    // 5. Имена печей из баз прежних версий могли попасть в CP1251
+    //    (стартовое заполнение) - переводим такие строки в UTF-8
+    {
+        struct Fix { int id; std::string name; };
+        std::vector<Fix> brokenNames;
+        static const wxCSConv cp1251(wxT("CP1251"));
+
+        sqlite3_stmt* sel = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT id, name FROM devices", -1, &sel, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(sel) == SQLITE_ROW) {
+                const unsigned char* t = sqlite3_column_text(sel, 1);
+                const std::string name = t ? reinterpret_cast<const char*>(t) : "";
+                if (!name.empty() && !isValidUtf8(name))
+                    brokenNames.push_back({ sqlite3_column_int(sel, 0),
+                                            wxString(name.c_str(), cp1251).utf8_string() });
+            }
+            sqlite3_finalize(sel);
+        }
+
+        for (const auto& f : brokenNames) {
+            sqlite3_stmt* up = nullptr;
+            if (sqlite3_prepare_v2(db_, "UPDATE devices SET name=? WHERE id=?",
+                                   -1, &up, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(up, 1, f.name.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int (up, 2, f.id);
+                sqlite3_step(up);
+                sqlite3_finalize(up);
+            }
+            Logger::info(wxString::Format("Имя печи %d переведено из CP1251 в UTF-8", f.id).ToStdString());
         }
     }
 

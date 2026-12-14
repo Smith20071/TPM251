@@ -35,9 +35,12 @@ bool App::OnInit() {
     Logger::info("=== Запуск приложения ===");
     Logger::info("Путь к БД: " + dbPath.ToStdString());
 
-    // Открытие БД
+    // Открытие БД с проверкой целостности и восстановлением после аварии
     db_ = std::make_unique<Database>();
-    if (!db_->open(dbPath.ToStdString())) {
+    std::string dbReport;
+    const int dbState = db_->openChecked(dbPath.ToStdString(), dbReport);
+
+    if (dbState < 0) {
         Logger::error("Не удалось открыть БД: " + db_->lastError());
         wxMessageBox(wxString::Format("Не удалось открыть БД:\n%s\n\nОшибка: %s",
                         dbPath, db_->lastError()),
@@ -45,6 +48,17 @@ bool App::OnInit() {
         return false;
     }
     Logger::info("БД открыта");
+
+    if (dbState > 0) {
+        Logger::info("База восстановлена: " + dbReport);
+        wxMessageBox(
+            wxString(dbState == 1
+                        ? "Проверка базы данных нашла повреждения, они устранены.\n\n"
+                        : "База данных была повреждена, восстановить её не удалось.\n"
+                          "Создана новая база, старая сохранена рядом.\n\n")
+            + wxString(dbReport.c_str()),
+            "База данных", wxOK | wxICON_WARNING);
+    }
 
     if (!db_->initSchema()) {
         Logger::error("Не удалось создать схему: " + db_->lastError());
