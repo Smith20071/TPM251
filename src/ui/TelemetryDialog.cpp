@@ -425,12 +425,28 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
     , deviceId_(deviceId)
     , deviceName_(deviceName)
 {
-    // Диапазон по умолчанию: последние 10 минут
+    // По умолчанию — последний час: иначе оператор видел только свежий
+    // хвост и думал, что истории нет. Масштаб при открытии подхватываем
+    // из настроек, если он больше старого значения по умолчанию (10 мин).
+    int windowMin = 60;
+    if (App* app = dynamic_cast<App*>(wxTheApp)) {
+        SettingsRepository sr(app->db());
+        AppSettings cfg;
+        if (sr.load(cfg) && cfg.telemetry_scale > 10)
+            windowMin = cfg.telemetry_scale;
+    }
+
+    int scaleIndex = 0;
+    for (int i = 0; i < kScaleCount; ++i)
+        if (kScaleMinutes[i] == windowMin) { scaleIndex = i; break; }
+    windowMinutes_ = kScaleMinutes[scaleIndex];
+
     rangeTo_   = wxDateTime::Now();
-    rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(10);
-    windowMinutes_ = 10;
+    rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(
+                     windowMinutes_ > 60 ? windowMinutes_ : 60);
 
     createControls();
+    scaleChoice_->SetSelection(scaleIndex);
     setRangeControls(rangeFrom_, rangeTo_);
     applyRange();
 
@@ -577,6 +593,12 @@ bool TelemetryDialog::isLiveRange() const {
     return (now - rangeTo_).GetSeconds() < 60;
 }
 
+wxDateTime TelemetryDialog::viewFrom() const {
+    wxDateTime from = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
+    if (from < rangeFrom_) from = rangeFrom_;
+    return from;
+}
+
 void TelemetryDialog::applyRange() {
     rangeFrom_ = getRangeFrom();
     rangeTo_   = getRangeTo();
@@ -641,7 +663,7 @@ void TelemetryDialog::rebuildView() {
                   return a.created_at < b.created_at;
               });
 
-    wxDateTime from = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
+    wxDateTime from = viewFrom();
     wxDateTime to   = rangeTo_;
 
     std::vector<TelemetryPoint> filtered;
@@ -725,7 +747,7 @@ void TelemetryDialog::rebuildOverview() {
         overview_ = data_;
         if (overviewPanel_) {
             overviewPanel_->setData(&overview_, fullStart, fullEnd,
-                                    rangeTo_ - wxTimeSpan::Minutes(windowMinutes_),
+                                    viewFrom(),
                                     rangeTo_);
         }
         return;
@@ -773,7 +795,7 @@ void TelemetryDialog::rebuildOverview() {
 
     if (overviewPanel_) {
         overviewPanel_->setData(&overview_, fullStart, fullEnd,
-                                rangeTo_ - wxTimeSpan::Minutes(windowMinutes_),
+                                viewFrom(),
                                 rangeTo_);
     }
 }
@@ -811,7 +833,7 @@ void TelemetryDialog::onScaleChanged(wxCommandEvent&) {
         wxDateTime fullStart = parseIso(data_.front().created_at);
         wxDateTime fullEnd   = parseIso(data_.back().created_at);
         overviewPanel_->setData(&overview_, fullStart, fullEnd,
-                                rangeTo_ - wxTimeSpan::Minutes(windowMinutes_),
+                                viewFrom(),
                                 rangeTo_);
     }
     updateNavigation();
@@ -840,7 +862,8 @@ void TelemetryDialog::onRunsClicked(wxCommandEvent&) {
 
 void TelemetryDialog::onNowClicked(wxCommandEvent&) {
     rangeTo_   = wxDateTime::Now();
-    rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(10);
+    // Окно — текущий масштаб, а не жёсткие 10 минут
+    rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
     setRangeControls(rangeFrom_, rangeTo_);
     applyRange();
 }

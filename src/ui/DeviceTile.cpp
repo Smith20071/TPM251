@@ -128,8 +128,9 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     // Плитка должна помещаться и при восьми печах: ниже нижняя панель
-    // (полоса «выключатель + время» и два ряда кнопок) занимает 76 px.
-    SetMinSize(wxSize(220, 300));
+    // (полоса «выключатель + время» и два ряда кнопок) занимает 76 px,
+    // плюс таблица шагов из трёх строк с крупной уставкой.
+    SetMinSize(wxSize(220, 370));
 
     wxFont f = GetFont();
     f.SetPointSize(8);
@@ -206,6 +207,29 @@ void DeviceTile::setState(const DeviceState& state) {
 
 void DeviceTile::setDeviceName(const wxString& name) {
     deviceName_ = name;
+    Refresh();
+}
+
+void DeviceTile::preloadHistory(
+        const std::vector<std::pair<wxDateTime, double>>& points) {
+    history_.clear();
+
+    for (const auto& p : points)
+        if (p.first.IsValid())
+            history_.push_back(p);
+
+    std::sort(history_.begin(), history_.end(),
+              [](const std::pair<wxDateTime, double>& a,
+                 const std::pair<wxDateTime, double>& b) {
+                  return a.first < b.first;
+              });
+
+    // Оставляем только окно графика
+    const wxDateTime cutoff =
+        wxDateTime::Now() - wxTimeSpan::Minutes(kHistoryMinutes);
+    while (!history_.empty() && history_.front().first < cutoff)
+        history_.pop_front();
+
     Refresh();
 }
 
@@ -392,16 +416,55 @@ void DeviceTile::drawStatusBadge(wxDC& dc, int x, int y, int r) {
     dc.DrawCircle(x, y, r);
 }
 
-// Программы: ● ПРГ 1 [860][840][820][--][--]
-// Пять клеток — пять шагов прибора. Пустой шаг (уставка 0) — серая клетка,
-// текущий шаг — зелёная. Лампа — есть ли в слоте хоть один шаг.
-// Рамка: зелёная — выполняется, синяя — завершена, серая — выбрана.
+// Программы и шаги прибора — таблицей, как на панели ТРМ251:
+//
+//   ПРГ  Ш1      Ш2     Ш3     Ш4   Ш5
+//   1    860     840    600     -    -
+//        30/40   5/25   20/30
+//
+// В клетке уставка крупно, ниже — время нагрева и выдержки помельче.
+// Пустой шаг — серая клетка, текущий — зелёная, выбранная программа — рамка.
 int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
     const int y0 = y;
-    const int boxH = 17;
+
+    // На широкой плитке (1x1) таблица не растягивается на всю ширину:
+    // клетки по 100+ px смотрятся нелепо. Прижата к левому краю, как и
+    // остальные строки плитки.
+    if (w > 620) {
+        w = 620;
+    }
+
+    const int labelW = 22;
+    const int cellsW = w - labelW;
+    const int cellW  = cellsW / 5;
+
+    // Высота строки — по фактическим размерам шрифтов: при масштабе экрана
+    // 125-150 % фиксированные 34 px не хватало, уставка и времена
+    // накладывались друг на друга
+    dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_BOLD));
+    const int tempH = dc.GetTextExtent("1000").y;
+
+    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_NORMAL));
+    const int smallH  = dc.GetTextExtent("60/60").y;
+    const int headerH = smallH + 4;
+    const int rowH    = tempH + smallH + 9;
+
+    // Заголовок таблицы
+    dc.SetTextForeground(wxColour(125, 125, 125));
+    auto centerHeader = [&](const wxString& t, int left, int width) {
+        const wxSize ts = dc.GetTextExtent(t);
+        dc.DrawText(t, left + (width - ts.x) / 2, y);
+    };
+    centerHeader("ПРГ", x, labelW);
+    for (int i = 0; i < 5; ++i)
+        centerHeader(wxString::Format("Ш%d", i + 1),
+                     x + labelW + i * cellW, cellW);
+    y += headerH;
 
     for (int k = 0; k < 3; ++k) {
-        const int yy = y + k * kRowH;
+        const int yy = y + k * rowH;
         const auto& steps = state_.slotSteps[k];
         const bool loaded   = state_.connected && state_.slotLoaded(k + 1);
         const bool selected = state_.connected && state_.program == k + 1;
@@ -412,7 +475,7 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
         if (finished) {
             dc.SetPen(*wxTRANSPARENT_PEN);
             dc.SetBrush(wxBrush(wxColour(233, 239, 252)));
-            dc.DrawRoundedRectangle(x - 2, yy, w + 4, kRowH - 2, 4);
+            dc.DrawRoundedRectangle(x - 2, yy, w + 4, rowH - 2, 4);
         }
 
         // Рамка: выполняется — зелёная, завершена — синяя, выбрана — серая
@@ -422,70 +485,70 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
                                              : wxColour(150, 150, 150);
             dc.SetPen(wxPen(frame, (running || finished) ? 2 : 1));
             dc.SetBrush(*wxTRANSPARENT_BRUSH);
-            dc.DrawRoundedRectangle(x - 2, yy, w + 4, kRowH - 2, 4);
+            dc.DrawRoundedRectangle(x - 2, yy, w + 4, rowH - 2, 4);
         }
 
-        // Лампа: есть ли шаги в слоте
-        dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(loaded ? kGreen : wxColour(205, 205, 205)));
-        dc.DrawCircle(x + 5, yy + kRowH / 2 - 1, 3);
-
-        // ПРГ N — крупнее, примерно половина размера температуры
-        dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+        // Номер программы
+        dc.SetFont(wxFont(9, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_BOLD));
-        dc.SetTextForeground(loaded ? wxColour(20, 20, 20) : wxColour(165, 165, 165));
-        const wxString prg = wxString::Format("ПРГ %d", k + 1);
-        dc.DrawText(prg, x + 13, yy + 2);
-        const int labelW = dc.GetTextExtent(prg).x;
+        dc.SetTextForeground(loaded ? wxColour(40, 40, 40) : wxColour(165, 165, 165));
+        dc.DrawText(wxString::Format("%d", k + 1), x + 5, yy + (rowH - 12) / 2);
 
-        // Пять клеток шагов
-        const int boxesX = x + 13 + labelW + 6;
-        const int boxesW = (x + w) - boxesX;
-        if (boxesW > 40) {
-            const int gap = 2;
-            const int boxW = (boxesW - gap * 4) / 5;
-            const int by = yy + (kRowH - boxH) / 2;
+        // Клетки шагов
+        for (int i = 0; i < 5; ++i) {
+            const int bx = x + labelW + i * cellW;
+            const int bw = cellW - 2;
+            const int by = yy + 1;
+            const int bh = rowH - 3;
 
-            for (int i = 0; i < 5; ++i) {
-                const int bx = boxesX + i * (boxW + gap);
-
-                // Шаг с таким номером (у пустых шагов temp == 0)
-                int temp = 0;
-                for (const auto& s : steps)
-                    if (s.number == i + 1) { temp = s.temp; break; }
-
-                const bool cur = running && temp > 0 && state_.step == i + 1;
-
-                wxColour fill = wxColour(238, 238, 238);
-                wxColour border = wxColour(214, 214, 214);
-                wxColour text = wxColour(180, 180, 180);
-                if (temp > 0) {
-                    fill = *wxWHITE;
-                    border = wxColour(185, 185, 185);
-                    text = wxColour(45, 45, 45);
-                }
-                if (cur) {
-                    fill = kGreen;
-                    border = kGreen;
-                    text = *wxWHITE;
+            int temp = 0, rate = 0, hold = 0;
+            for (const auto& s : steps)
+                if (s.number == i + 1) {
+                    temp = s.temp; rate = s.rate_min; hold = s.hold_min;
+                    break;
                 }
 
-                dc.SetPen(wxPen(border));
-                dc.SetBrush(wxBrush(fill));
-                dc.DrawRoundedRectangle(bx, by, boxW, boxH, 3);
+            const bool cur = running && temp > 0 && state_.step == i + 1;
 
-                if (temp > 0) {
-                    dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                                      cur ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL));
-                    dc.SetTextForeground(text);
-                    const wxString t = wxString::Format("%d", temp);
-                    const wxSize ts = dc.GetTextExtent(t);
-                    dc.DrawText(t, bx + (boxW - ts.x) / 2, by + (boxH - ts.y) / 2);
-                }
+            wxColour fill   = wxColour(236, 236, 236);
+            wxColour border = wxColour(214, 214, 214);
+            wxColour textCol = wxColour(190, 190, 190);
+
+            if (temp > 0) {
+                fill    = *wxWHITE;
+                border  = wxColour(190, 190, 190);
+                textCol = wxColour(40, 40, 40);
+            }
+            if (cur) {
+                fill    = kGreen;
+                border  = kGreen;
+                textCol = *wxWHITE;
+            }
+
+            dc.SetPen(wxPen(border));
+            dc.SetBrush(wxBrush(fill));
+            dc.DrawRoundedRectangle(bx, by, bw, bh, 3);
+
+            if (temp > 0) {
+                // Уставка — крупно, как «Мощность 64 %»
+                dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                                  wxFONTWEIGHT_BOLD));
+                const wxString t1 = wxString::Format("%d", temp);
+                const wxSize s1 = dc.GetTextExtent(t1);
+                dc.SetTextForeground(textCol);
+                dc.DrawText(t1, bx + (bw - s1.x) / 2, by + 2);
+
+                // Нагрев и выдержка — мельче
+                dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                                  wxFONTWEIGHT_NORMAL));
+                const wxString t2 = wxString::Format("%d/%d", rate, hold);
+                const wxSize s2 = dc.GetTextExtent(t2);
+                dc.SetTextForeground(cur ? *wxWHITE : wxColour(105, 105, 105));
+                dc.DrawText(t2, bx + (bw - s2.x) / 2, by + bh - smallH - 2);
             }
         }
     }
-    y += 3 * kRowH;
+    y += 3 * rowH;
 
     return y - y0;
 }
@@ -630,38 +693,11 @@ void DeviceTile::renderTile(wxDC& dc) {
     const int pad = 6;
     int y = pad;
 
-    // ===== Строка 1: имя печи во всю ширину плитки =====
-    // На узкой плитке (220-260 px) имя рядом с температурой не помещается:
-    // «842.5 °C» занимает почти всю ширину, и от «Печь 4 (TCP-2)» остаётся
-    // «3. Пе». Поэтому имя — отдельная строка, а температура и состояние
-    // переехали строкой ниже.
+    // ===== Строка 1: имя печи слева, состояние справа =====
     wxString title = wxString::Format("%d. ", deviceId_);
     title += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
 
-    dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                      wxFONTWEIGHT_BOLD));
-    dc.SetTextForeground(wxColour(30, 30, 30));
-
-    const int titleAvail = W - pad * 2;
-    wxString shownTitle = title;
-    while (shownTitle.length() > 1 && dc.GetTextExtent(shownTitle).x > titleAvail)
-        shownTitle = shownTitle.Left(shownTitle.length() - 1);
-    if (shownTitle.length() < title.length())
-        shownTitle = shownTitle.Left(shownTitle.length() - 1) + "...";
-
-    dc.DrawText(shownTitle, pad, y);
-    const wxSize nameSz = dc.GetTextExtent(shownTitle);
-    y += nameSz.y + 3;
-
-    // ===== Строка 2: температура слева, состояние справа =====
-    dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                      wxFONTWEIGHT_BOLD));
-    const wxString tempStr = state_.connected
-        ? wxString::Format("%.1f °C", state_.temperature) : wxString("-");
-    const wxSize ts = dc.GetTextExtent(tempStr);
-    const int tempX = pad;
-
-    // Статус справа: пока идёт восстановление, пишем «Соединение...»
+    // Статус меряем первым: имя обрезается под оставшееся место
     dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
     wxString mtext;
@@ -670,19 +706,40 @@ void DeviceTile::renderTile(wxDC& dc) {
     else                                   mtext = "Нет связи";
     const wxSize ms = dc.GetTextExtent(mtext);
 
-    // Состояние — по центру строки температуры, чтобы не липло к верху
-    const int statusY = y + (ts.y - ms.y) / 2;
+    dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_BOLD));
+    dc.SetTextForeground(wxColour(30, 30, 30));
+
+    const int titleAvail = W - pad * 2 - ms.x - 10;
+    wxString shownTitle = title;
+    while (shownTitle.length() > 1 && dc.GetTextExtent(shownTitle).x > titleAvail)
+        shownTitle = shownTitle.Left(shownTitle.length() - 1);
+    if (shownTitle.length() < title.length())
+        shownTitle = shownTitle.Left(shownTitle.length() - 1) + "...";
+
+    dc.DrawText(shownTitle, pad, y);
+    const wxSize nameSz = dc.GetTextExtent(shownTitle);
+
     wxColour statusColour = kGray;
     if (state_.connected)                  statusColour = modeColor(state_.mode);
     else if (linkActive_ && !linkExpired_) statusColour = kYellow;
+    dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                      wxFONTWEIGHT_BOLD));
     dc.SetTextForeground(statusColour);
+    const int statusY = y + (nameSz.y - ms.y) / 2;
     dc.DrawText(mtext, W - pad - ms.x, statusY);
     drawStatusBadge(dc, W - pad - ms.x - 9, statusY + ms.y / 2, 4);
 
+    y += std::max(nameSz.y, ms.y) + 3;
+
+    // ===== Строка 2: температура по центру =====
     dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
+    const wxString tempStr = state_.connected
+        ? wxString::Format("%.1f °C", state_.temperature) : wxString("-");
+    const wxSize ts = dc.GetTextExtent(tempStr);
     dc.SetTextForeground(state_.connected ? tempColour(state_.temperature) : kGray);
-    dc.DrawText(tempStr, tempX, y);
+    dc.DrawText(tempStr, (W - ts.x) / 2, y);
 
     y += ts.y + 2;
 

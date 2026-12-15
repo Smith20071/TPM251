@@ -46,6 +46,10 @@ private:
     wxDateTime getRangeFrom() const;
     wxDateTime getRangeTo() const;
 
+    // Начало видимого окна: не выходит за загруженный диапазон,
+    // иначе при коротком диапазоне график показывал только правый край
+    wxDateTime viewFrom() const;
+
     TelemetryRepository& repo_;
     Database&            db_;
     int                  deviceId_;

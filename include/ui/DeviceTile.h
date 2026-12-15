@@ -21,6 +21,11 @@ public:
 
     void setState(const DeviceState& state);
     void setDeviceName(const wxString& name);
+
+    // Заполнить историю графика из базы при старте программы: иначе
+    // линия начинается с момента запуска, хотя печь работала часами
+    void preloadHistory(const std::vector<std::pair<wxDateTime, double>>& points);
+
     // Разрешить/запретить обслуживание (галочка «Обслуживать печь»)
     void setService(bool on);
     bool serviceOn() const { return service_; }
@@ -81,5 +86,4 @@ private:
     wxRect graphRect_;
 
     static constexpr int kHistoryMinutes = 60;   // окно 1 час
-    static constexpr int kRowH = 23;             // высота строки программы
 };

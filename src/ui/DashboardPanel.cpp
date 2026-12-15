@@ -113,6 +113,14 @@ void DashboardPanel::setDeviceName(int deviceId, const wxString& name) {
     if (t) t->setDeviceName(name);
 }
 
+void DashboardPanel::preloadHistory(
+        int deviceId,
+        const std::vector<std::pair<wxDateTime, double>>& points) {
+    if (deviceId < 1 || deviceId > 8) return;
+    auto* t = tiles_[deviceId - 1];
+    if (t) t->preloadHistory(points);
+}
+
 void DashboardPanel::setServiceState(int deviceId, bool on) {
     if (deviceId < 1 || deviceId > 8) return;
     auto* t = tiles_[deviceId - 1];

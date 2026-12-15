@@ -309,6 +309,34 @@ void MainFrame::refreshDashboard() {
     }
     dashboard_->refresh(tileIds);
 
+    // Графики плиток: подтянуть последний час из базы. Иначе после запуска
+    // программы линия начинается с нуля, хотя печь уже работала часами.
+    {
+        TelemetryRepository telemetry(app->db());
+        const wxDateTime now = wxDateTime::Now();
+        const std::string from =
+            (now - wxTimeSpan::Minutes(60)).Format("%Y-%m-%d %H:%M:%S").ToStdString();
+        const std::string to = now.Format("%Y-%m-%d %H:%M:%S").ToStdString();
+
+        for (int id : tileIds) {
+            std::vector<TelemetryPoint> points;
+            if (!telemetry.loadRange(id, from, to, 5000, points)) {
+                Logger::error("refreshDashboard: телеметрия печи " +
+                              std::to_string(id) + ": " + telemetry.lastError());
+                continue;
+            }
+
+            std::vector<std::pair<wxDateTime, double>> history;
+            history.reserve(points.size());
+            for (const auto& p : points) {
+                wxDateTime t;
+                t.ParseFormat(wxString::FromUTF8(p.created_at), "%Y-%m-%d %H:%M:%S");
+                if (t.IsValid()) history.push_back(std::make_pair(t, p.temp));
+            }
+            dashboard_->preloadHistory(id, history);
+        }
+    }
+
     // Сигналим о потере связи только по печам, которые реально опрашиваются
     enabledDeviceIds_ = polledIds;
 

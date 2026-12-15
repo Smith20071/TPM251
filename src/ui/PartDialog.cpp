@@ -10,6 +10,8 @@
 #include <wx/statbox.h>
 #include <wx/notebook.h>
 #include <wx/dcbuffer.h>
+#include <wx/listbox.h>
+#include <wx/stopwatch.h>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -168,6 +170,189 @@ private:
     std::vector<CurvePoint> points_;
     std::vector<Exclusion>  zones_;
     int mark_ = 0;
+};
+
+// ============================================================
+//  «Шаги из печи»: выбрать печь и программу (слот), посмотреть,
+//  сколько шагов в каждом слоте, при необходимости перечитать
+//  программы из прибора.
+// ============================================================
+class StepsFromFurnaceDialog : public wxDialog {
+public:
+    StepsFromFurnaceDialog(wxWindow* parent, DeviceManager* devices,
+                           const std::vector<Device>& furnaces)
+        : wxDialog(parent, wxID_ANY, "Шаги из печи",
+                   wxDefaultPosition, wxSize(600, 400),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+        , devices_(devices)
+        , furnaces_(furnaces)
+    {
+        wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+
+        wxBoxSizer* row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(this, wxID_ANY, "Печь:"), 0,
+                 wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+        furnaceChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& d : furnaces_)
+            furnaceChoice_->Append(
+                wxString::Format("%d. %s", d.id, wxString::FromUTF8(d.name)));
+        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        row->Add(furnaceChoice_, 1, wxALIGN_CENTER_VERTICAL);
+        v->Add(row, 0, wxEXPAND | wxALL, 12);
+
+        v->Add(new wxStaticText(this, wxID_ANY, "Программа (слот прибора):"),
+               0, wxLEFT | wxRIGHT, 12);
+
+        slotList_ = new wxListBox(this, wxID_ANY, wxDefaultPosition,
+                                  wxSize(-1, 110));
+        v->Add(slotList_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 12);
+
+        wxBoxSizer* btns = new wxBoxSizer(wxHORIZONTAL);
+        btnRead_ = new wxButton(this, wxID_ANY, "Прочитать из печи");
+        btnRead_->SetToolTip("Перечитать все три программы из прибора.");
+        btns->Add(btnRead_, 0, wxRIGHT, 6);
+        btns->AddStretchSpacer();
+        btns->Add(new wxButton(this, wxID_CANCEL, "Отмена"), 0, wxRIGHT, 6);
+        btns->Add(new wxButton(this, wxID_OK, "Взять шаги"), 0);
+        v->Add(btns, 0, wxEXPAND | wxALL, 12);
+
+        SetSizer(v);
+
+        Bind(wxEVT_CHOICE,  &StepsFromFurnaceDialog::onFurnaceChanged, this,
+             furnaceChoice_->GetId());
+        Bind(wxEVT_LISTBOX, &StepsFromFurnaceDialog::onSlotChanged, this,
+             slotList_->GetId());
+        Bind(wxEVT_BUTTON,  &StepsFromFurnaceDialog::onRead, this,
+             btnRead_->GetId());
+        Bind(wxEVT_BUTTON,  &StepsFromFurnaceDialog::onOk, this, wxID_OK);
+
+        refresh();
+        updateOk();
+        CentreOnParent();
+    }
+
+    int deviceId() const { return currentDeviceId(); }
+    int selectedSlot() const { return slotList_->GetSelection() + 1; }
+
+    std::vector<Step> steps() const {
+        const int slot = slotList_->GetSelection();
+        if (slot < 0 || slot >= static_cast<int>(steps_.size())) return {};
+        return steps_[slot];
+    }
+
+private:
+    int currentDeviceId() const {
+        const int sel = furnaceChoice_->GetSelection();
+        if (sel < 0 || sel >= static_cast<int>(furnaces_.size())) return 0;
+        return furnaces_[sel].id;
+    }
+
+    void refresh() {
+        const DeviceState st = devices_
+            ? devices_->getState(currentDeviceId())
+            : DeviceState();
+
+        steps_.assign(3, std::vector<Step>());
+        const int keep = slotList_->GetSelection();
+
+        slotList_->Clear();
+        for (int k = 0; k < 3; ++k) {
+            steps_[k] = st.slotSteps[k];
+
+            int n = 0;
+            wxString first;
+            for (const auto& s : steps_[k])
+                if (s.temp > 0) {
+                    if (n == 0)
+                        first = wxString::Format("%d/%d/%d",
+                                                 s.temp, s.rate_min, s.hold_min);
+                    ++n;
+                }
+
+            wxString text = wxString::Format("ПРГ %d — ", k + 1);
+            if (!st.connected)
+                text += "печь не на связи";
+            else if (n == 0)
+                text += "шагов нет (слот пуст или не прочитан)";
+            else
+                text += wxString::Format("шагов: %d, первый %s%s", n, first,
+                                         n > 1 ? ", ..." : "");
+
+            slotList_->Append(text);
+        }
+
+        if (keep >= 0 && keep < static_cast<int>(slotList_->GetCount()))
+            slotList_->SetSelection(keep);
+        else if (slotList_->GetCount() > 0)
+            slotList_->SetSelection(0);
+    }
+
+    void updateOk() {
+        wxWindow* ok = FindWindow(wxID_OK);
+        if (!ok) return;
+
+        const int slot = slotList_->GetSelection();
+        bool has = false;
+        if (slot >= 0 && slot < static_cast<int>(steps_.size()))
+            for (const auto& s : steps_[slot])
+                if (s.temp > 0) { has = true; break; }
+
+        ok->Enable(has);
+    }
+
+    void onFurnaceChanged(wxCommandEvent&) {
+        refresh();
+        updateOk();
+    }
+
+    void onSlotChanged(wxCommandEvent&) {
+        updateOk();
+    }
+
+    void onRead(wxCommandEvent&) {
+        const int id = currentDeviceId();
+        if (id <= 0 || !devices_) return;
+
+        DeviceCommand cmd;
+        cmd.type = CommandType::ReadConfig;
+        devices_->sendCommand(id, cmd);
+
+        // Ждём, пока поток канала прочитает программы. Модальное окно,
+        // поэтому прокручиваем очередь событий, чтобы окно не «залипало».
+        wxBusyCursor busy;
+        wxStopWatch sw;
+        while (sw.Time() < 2500) {
+            wxYield();
+            wxMilliSleep(50);
+        }
+
+        refresh();
+        updateOk();
+    }
+
+    void onOk(wxCommandEvent&) {
+        const int slot = slotList_->GetSelection();
+        bool has = false;
+        if (slot >= 0 && slot < static_cast<int>(steps_.size()))
+            for (const auto& s : steps_[slot])
+                if (s.temp > 0) { has = true; break; }
+
+        if (!has) {
+            wxMessageBox("В выбранной программе нет шагов.", "Шаги из печи",
+                         wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        EndModal(wxID_OK);
+    }
+
+    DeviceManager*                 devices_ = nullptr;
+    std::vector<Device>            furnaces_;
+    std::vector<std::vector<Step>> steps_;
+
+    wxChoice*  furnaceChoice_ = nullptr;
+    wxListBox* slotList_ = nullptr;
+    wxButton*  btnRead_ = nullptr;
 };
 
 class EditPartDialog : public wxDialog {
@@ -334,7 +519,19 @@ private:
         btnLoadFromDefaults_->SetToolTip(
             "Открывает список шаблонов для выбранных материала и режима. "
             "Времена шагов рассчитываются по толщине детали.");
-        loadRow->Add(btnLoadFromDefaults_, 0);
+        loadRow->Add(btnLoadFromDefaults_, 0, wxRIGHT, 6);
+
+        // Шаги можно взять не только из справочника, но и из прибора
+        if (devices_ && !furnaces_.empty()) {
+            btnFromFurnace_ = new wxButton(stepsPage_, wxID_ANY, "Из печи...");
+            btnFromFurnace_->SetToolTip(
+                "Прочитать шаги из программы прибора и заполнить ими таблицу. "
+                "Материал, режим и среда не меняются.");
+            loadRow->Add(btnFromFurnace_, 0);
+            Bind(wxEVT_BUTTON, &EditPartDialog::onFromFurnace, this,
+                 btnFromFurnace_->GetId());
+        }
+
         loadRow->AddStretchSpacer();
         stepsSizer->Add(loadRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
@@ -699,6 +896,41 @@ private:
         wxMessageBox(msg, "Загрузка из справочника", wxOK | wxICON_INFORMATION, this);
     }
 
+    void onFromFurnace(wxCommandEvent&) {
+        if (!devices_ || furnaces_.empty()) return;
+
+        StepsFromFurnaceDialog dlg(this, devices_, furnaces_);
+        if (dlg.ShowModal() != wxID_OK) return;
+
+        const std::vector<Step> steps = dlg.steps();
+        if (steps.empty()) return;
+
+        bool hasAny = false;
+        for (int i = 0; i < kMaxSteps; ++i)
+            if (tempCtrl_[i]->GetValue() > 0) hasAny = true;
+
+        if (hasAny) {
+            const int answer = wxMessageBox(
+                "В таблице шагов уже есть значения. Заменить их шагами из печи?",
+                "Шаги из печи", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
+            if (answer != wxYES) return;
+        }
+
+        for (int i = 0; i < kMaxSteps; ++i) {
+            const Step* found = nullptr;
+            for (const auto& s : steps)
+                if (s.number == i + 1) { found = &s; break; }
+
+            tempCtrl_[i]->SetValue(found ? found->temp : 0);
+            rateCtrl_[i]->SetValue(found ? found->rate_min : 0);
+            holdCtrl_[i]->SetValue(found ? found->hold_min : 0);
+        }
+
+        Logger::info(wxString::Format(
+            "Шаги взяты из печи %d, программа %d",
+            dlg.deviceId(), dlg.selectedSlot()).ToStdString());
+    }
+
     bool collectToPart() {
         wxString name = nameCtrl_->GetValue().Trim().Trim(false);
         if (name.IsEmpty()) {
@@ -881,6 +1113,7 @@ private:
     wxSpinCtrl* holdCtrl_[kMaxSteps];
 
     wxButton* btnLoadFromDefaults_;
+    wxButton* btnFromFurnace_ = nullptr;
 
     // Загрузка в печь из карточки
     wxChoice* furnaceChoice_ = nullptr;

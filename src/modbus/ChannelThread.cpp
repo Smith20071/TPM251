@@ -3,6 +3,7 @@
 #include "modbus/ModbusRtuClient.h"
 #include "modbus/ModbusTcpClient.h"
 #include <wx/event.h>
+#include <wx/datetime.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -186,6 +187,8 @@ void ChannelThread::publishError(int deviceId, const wxString& text) {
 
 void ChannelThread::markAllDisconnected(const std::string& error) {
     for (auto& w : workers_) {
+        // После переподключения программы читаем заново
+        w->slotsFullAttempted = false;
         const std::string utf8 = asUtf8(error);
         updateState(*w, [&utf8](DeviceState& s) {
             s.connected = false;
@@ -196,6 +199,17 @@ void ChannelThread::markAllDisconnected(const std::string& error) {
 }
 
 void ChannelThread::waitInterval() {
+    // Есть команда в очереди — не спим полный интервал: иначе «Старт»,
+    // «Стоп» и «Прочитать из печи» выполняются только через несколько
+    // секунд, и интерфейс кажется зависшим
+    for (const auto& w : workers_) {
+        std::lock_guard<std::mutex> lock(w->cmdMutex);
+        if (!w->commands.empty()) {
+            wxMilliSleep(100);
+            return;
+        }
+    }
+
     // Пока хоть одна печь не на связи — пробуем чаще: идёт восстановление
     int effectiveSec = pollIntervalSec_;
     for (const auto& w : workers_) {
@@ -280,13 +294,22 @@ void ChannelThread::pollWorker(Worker& w) {
     // должен видеть, что готово к запуску), в «Работе» — только активную,
     // чтобы не грузить линию.
     const bool idle = (mode == 0 || mode == 3);
+
+    // При подключении читаем все три программы, даже если печь уже в работе:
+    // иначе на плитке виден только активный слот, а «сколько загружено
+    // в остальные» неизвестно. Если прибор не отдаёт неактивные слоты во
+    // время работы, попытка одна — повтор только при переподключении или
+    // по команде «Прочитать».
+    const bool readAll = idle || !w.slotsFullAttempted;
+
     std::vector<Step> slots[3];
     bool slotsRead[3] = { false, false, false };
     std::string slotErr;
 
-    if (idle) {
+    if (readAll) {
         for (int k = 0; k < 3; ++k)
             slotsRead[k] = readSlot(k + 1, slots[k]);
+        w.slotsFullAttempted = true;
     } else if (program >= 1 && program <= 3) {
         slotsRead[program - 1] = readSlot(program, slots[program - 1]);
     }

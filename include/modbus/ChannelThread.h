@@ -53,6 +53,12 @@ private:
         std::queue<DeviceCommand> commands;
         int  prevMode = 0;
         bool firstPoll = true;
+
+        // Все три программы прочитаны после подключения. Если прибор
+        // не отдаёт неактивные слоты в «Работе», повторять попытку каждый
+        // опрос не будем — только при следующем подключении или по команде.
+        bool slotsFullAttempted = false;
+
     };
 
     std::unique_ptr<IModbusClient> makeClient() const;

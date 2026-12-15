@@ -31,6 +31,10 @@ public:
     // Установить имя печи (из DeviceRepository)
     void setDeviceName(int deviceId, const wxString& name);
 
+    // Заполнить график плитки историей из базы
+    void preloadHistory(int deviceId,
+                        const std::vector<std::pair<wxDateTime, double>>& points);
+
     // Разрешить/запретить обслуживание печи (галочка на плитке)
     void setServiceState(int deviceId, bool on);
 
