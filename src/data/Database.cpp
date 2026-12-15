@@ -694,6 +694,19 @@ bool Database::initSchema() {
               "  updated_at TEXT NOT NULL DEFAULT (datetime('now'))"
               ")")) return false;
 
+    // 2b-уставка. Прибор хранит уставку в десятых долях градуса
+    // (8967 = 896.7 °C), а до исправления в телеметрию писались сырые
+    // регистры. Правим один раз: значений выше 2000 °C у печи быть не может.
+    {
+        if (!exec("UPDATE telemetry SET setpoint = setpoint / 10.0 "
+                  "WHERE setpoint IS NOT NULL AND setpoint > 2000"))
+            return false;
+        if (sqlite3_changes(db_) > 0)
+            Logger::info(wxString::Format(
+                "Телеметрия: уставка исправлена в %d записях (десятые доли)",
+                sqlite3_changes(db_)).ToStdString());
+    }
+
     // 2c. Мягкая миграция полей справочников (шаблоны, точки отпуска, запреты).
     {
         struct { const char* table; const char* column; const char* ddl; } cols[] = {

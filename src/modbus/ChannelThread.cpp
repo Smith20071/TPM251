@@ -340,7 +340,9 @@ void ChannelThread::pollWorker(Worker& w) {
     updateState(w, [&](DeviceState& s) {
         s.connected   = true;
         s.temperature = temp;
-        s.setpoint    = static_cast<double>(setpoint);
+        // Регистр уставки — в десятых долях градуса: 8967 = 896.7 °C.
+        // Без деления на 10 график телеметрии уезжал до 10000 °C.
+        s.setpoint    = setpoint / 10.0;
         s.output      = output;
         s.program     = program;
         s.step        = step;
