@@ -2,6 +2,7 @@
 #include "utils/WindowState.h"
 
 #include <wx/dirdlg.h>
+#include <wx/filedlg.h>
 #include <wx/filename.h>
 #include <wx/statbox.h>
 
@@ -17,9 +18,8 @@ ImportReferencesDialog::ImportReferencesDialog(wxWindow* parent,
     , importer_(importer)
     , folder_(defaultFolder)
 {
-    if (!folder_.IsEmpty() && wxFileName::DirExists(folder_)) {
-        // Папка уже задана — сразу показываем сводку
-    } else {
+    if (folder_.IsEmpty() || (!wxFileName::DirExists(folder_) &&
+                              !wxFileName::FileExists(folder_))) {
         folder_.clear();
     }
 
@@ -38,18 +38,23 @@ void ImportReferencesDialog::createControls() {
 
     // --- Папка комплекта ---
     wxBoxSizer* folderRow = new wxBoxSizer(wxHORIZONTAL);
-    folderRow->Add(new wxStaticText(this, wxID_ANY, "Папка комплекта:"),
+    folderRow->Add(new wxStaticText(this, wxID_ANY, "Папка или архив:"),
                    0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
     pathCtrl_ = new wxTextCtrl(this, wxID_ANY, folder_,
                                wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
-    pathCtrl_->SetToolTip("Папка, в которой лежат восемь CSV: materials, modes, cooling, "
-                          "templates, template_steps, cards, points, zones.");
+    pathCtrl_->SetToolTip("Папка или ZIP-архив с восемью CSV: materials, modes, cooling, "
+                          "templates, template_steps, cards, points, zones.\n"
+                          "Архив создаётся кнопкой «Экспорт справочников...».");
     folderRow->Add(pathCtrl_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
     btnBrowse_ = new wxButton(this, wxID_ANY, "Обзор...");
     btnBrowse_->SetToolTip("Выбрать папку с комплектом справочников.");
-    folderRow->Add(btnBrowse_, 0, wxALIGN_CENTER_VERTICAL);
+    folderRow->Add(btnBrowse_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+    btnArchive_ = new wxButton(this, wxID_ANY, "Архив...");
+    btnArchive_->SetToolTip("Выбрать ZIP-архив с комплектом справочников.");
+    folderRow->Add(btnArchive_, 0, wxALIGN_CENTER_VERTICAL);
 
     v->Add(folderRow, 0, wxEXPAND | wxALL, 8);
 
@@ -102,6 +107,7 @@ void ImportReferencesDialog::createControls() {
     SetSizer(v);
 
     Bind(wxEVT_BUTTON, &ImportReferencesDialog::onBrowse, this, btnBrowse_->GetId());
+    Bind(wxEVT_BUTTON, &ImportReferencesDialog::onArchive, this, btnArchive_->GetId());
     Bind(wxEVT_BUTTON, &ImportReferencesDialog::onCheck,  this, btnCheck_->GetId());
     Bind(wxEVT_BUTTON, &ImportReferencesDialog::onImport, this, btnImport_->GetId());
     Bind(wxEVT_BUTTON, &ImportReferencesDialog::onClose,  this, wxID_CANCEL);
@@ -113,6 +119,19 @@ void ImportReferencesDialog::createControls() {
 void ImportReferencesDialog::onBrowse(wxCommandEvent&) {
     wxDirDialog dlg(this, "Выберите папку с комплектом справочников",
                     folder_, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    folder_ = dlg.GetPath();
+    pathCtrl_->SetValue(folder_);
+    btnCheck_->Enable(true);
+    runValidation();
+}
+
+void ImportReferencesDialog::onArchive(wxCommandEvent&) {
+    wxFileDialog dlg(this, "Выберите архив с комплектом справочников",
+                     wxEmptyString, wxEmptyString,
+                     "Архив комплекта (*.zip)|*.zip|Все файлы (*.*)|*.*",
+                     wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dlg.ShowModal() != wxID_OK) return;
 
     folder_ = dlg.GetPath();
@@ -195,7 +214,7 @@ void ImportReferencesDialog::onImport(wxCommandEvent&) {
 
     int answer = wxMessageBox(
         wxString::Format(
-            "Загрузить весь комплект из папки:\n%s\n\n"
+            "Загрузить весь комплект из папки или архива:\n%s\n\n"
             "Режим: %s\n\n"
             "Импорт выполняется одной транзакцией: если что-то не сойдётся, "
             "база останется как была.",

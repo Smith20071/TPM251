@@ -258,37 +258,58 @@ inline bool loadTable(const std::string& path,
         }
     }
 
-    std::string line;
-    std::string buf = content;
-    size_t pos = 0;
+    // Разбор всего файла разом, а не по строкам: примечания часто
+    // многострочные, и поле в кавычках может содержать перевод строки.
+    std::string field;
+    std::vector<std::string> cells;
+    bool inQuotes = false;
     bool haveHeader = false;
 
-    auto nextLine = [&]() -> bool {
-        if (pos >= buf.size()) return false;
-        size_t end = buf.find('\n', pos);
-        if (end == std::string::npos) {
-            line = buf.substr(pos);
-            pos = buf.size();
-        } else {
-            line = buf.substr(pos, end - pos);
-            pos = end + 1;
+    auto finishField = [&]() {
+        cells.push_back(trim(field));
+        field.clear();
+    };
+    auto finishRow = [&]() {
+        finishField();
+
+        bool any = false;
+        for (const auto& c : cells)
+            if (!c.empty()) { any = true; break; }
+
+        if (any) {
+            if (!haveHeader) {
+                haveHeader = true;
+                header = cells;
+            } else {
+                rows.push_back(cells);
+            }
         }
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        return true;
+        cells.clear();
     };
 
-    while (nextLine()) {
-        if (trim(line).empty()) continue;
-        auto cells = parseLine(line, delimiter);
-        for (auto& c : cells) c = trim(c);
-
-        if (!haveHeader) {
-            haveHeader = true;
-            header = cells;
-            continue;
+    for (size_t i = 0; i < content.size(); ++i) {
+        const char c = content[i];
+        if (inQuotes) {
+            if (c == '"') {
+                if (i + 1 < content.size() && content[i + 1] == '"') {
+                    field.push_back('"');
+                    ++i;
+                } else {
+                    inQuotes = false;
+                }
+            } else {
+                field.push_back(c);
+            }
+        } else {
+            if (c == '"')          inQuotes = true;
+            else if (c == delimiter) finishField();
+            else if (c == '\n')      finishRow();
+            else if (c == '\r')      { /* перевод строки CRLF */ }
+            else                     field.push_back(c);
         }
-        rows.push_back(std::move(cells));
     }
+    if (!field.empty() || !cells.empty())
+        finishRow();
 
     if (!haveHeader) {
         error = "файл пустой";

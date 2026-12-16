@@ -2,10 +2,18 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 
 #include <sqlite3.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
+#include <wx/utils.h>
+#include <wx/wfstream.h>
+#include <wx/zipstrm.h>
 
 #include "services/CsvUtil.h"
+#include "services/ArchiveUtil.h"
 #include "utils/Logger.h"
 
 // ============================================================
@@ -120,7 +128,30 @@ bool ReferenceImporter::loadAll(const std::string& folder, RefImportReport& out)
     points_.clear();
     zones_.clear();
 
-    const std::string dir = folder + "\\";
+    // Вход — папка или ZIP-архив с теми же файлами
+    std::string dir = folder + "\\";
+    archiveutil::TempDir tempArchive;
+    {
+        const wxString in = wxString::FromUTF8(folder.c_str());
+        if (!wxFileName::DirExists(in)) {
+            if (!wxFileName::FileExists(in)) {
+                lastError_ = wxString("Не найдена папка или архив комплекта: " +
+                                      in).utf8_string();
+                addProblem(out, wxString::FromUTF8(lastError_));
+                return false;
+            }
+
+            std::string err;
+            if (!tempArchive.unpack(folder, err)) {
+                lastError_ = wxString("Архив не распакован: " + wxString::FromUTF8(err))
+                                 .utf8_string();
+                addProblem(out, wxString::FromUTF8(lastError_));
+                return false;
+            }
+            dir = tempArchive.path().utf8_string() + "\\";
+        }
+    }
+
     std::vector<std::string> header, cells, missing;
 
     // --- materials.csv ---
@@ -389,6 +420,7 @@ bool ReferenceImporter::loadAll(const std::string& folder, RefImportReport& out)
             missing.push_back("zones.csv (" + err + ")");
         } else {
             const int cMat  = csvutil::findCol(header, {"материал", "марка", "маркастали"});
+            const int cMode = csvutil::findCol(header, {"режим", "операция"});
             const int cFrom = csvutil::findCol(header, {"температураот", "от", "tот"});
             const int cTo   = csvutil::findCol(header, {"температурадо", "до", "tдо"});
             const int cKind = csvutil::findCol(header, {"тип"});
@@ -405,6 +437,7 @@ bool ReferenceImporter::loadAll(const std::string& folder, RefImportReport& out)
                     ZoneRow z;
                     z.line = line;
                     z.material = (cMat  < (int)r.size()) ? r[cMat]  : "";
+                    if (cMode >= 0 && cMode < (int)r.size()) z.mode = r[cMode];
                     z.tFrom    = (cFrom < (int)r.size()) ? csvutil::toInt(r[cFrom]) : 0;
                     z.tTo      = (cTo   < (int)r.size()) ? csvutil::toInt(r[cTo])   : 0;
                     if (z.material.empty() || z.tFrom <= 0 || z.tTo <= 0) continue;
@@ -725,6 +758,20 @@ bool ReferenceImporter::process(bool write, RefDuplicate dup, RefImportReport& o
                 wxString::FromUTF8(z.material), z.tFrom, z.tTo, z.line));
             continue;
         }
+        int modid = 0;
+        if (!z.mode.empty()) {
+            auto mit = modeIds.find(z.mode);
+            if (mit == modeIds.end()) {
+                out.zones.skipped++;
+                addProblem(out, wxString::Format(
+                    "Предупреждение %s / %s / %d-%d °C (строка %d) пропущено: нет режима",
+                    wxString::FromUTF8(z.material), wxString::FromUTF8(z.mode),
+                    z.tFrom, z.tTo, z.line));
+                continue;
+            }
+            modid = mit->second;
+        }
+
         if (!write) { out.zones.created++; continue; }
 
         const int mid = matIds[z.material];
@@ -733,15 +780,18 @@ bool ReferenceImporter::process(bool write, RefDuplicate dup, RefImportReport& o
 
         if (id > 0) {
             if (dup == RefDuplicate::Skip) { out.zones.skipped++; continue; }
-            Stmt s(db, "UPDATE exclusions SET kind=?, warning=?, trust=?, source=? WHERE id=?");
-            s.text(1, z.kind); s.text(2, z.action); s.text(3, z.trust);
-            s.text(4, z.source); s.i32(5, id);
+            Stmt s(db, "UPDATE exclusions SET mode_id=?, kind=?, warning=?, trust=?, source=? WHERE id=?");
+            if (modid > 0) s.i32(1, modid); else s.null(1);
+            s.text(2, z.kind); s.text(3, z.action); s.text(4, z.trust);
+            s.text(5, z.source); s.i32(6, id);
             if (!s.done()) { db_.exec("ROLLBACK"); lastError_ = sqlite3_errmsg(db); return false; }
             out.zones.updated++;
         } else {
             Stmt s(db, "INSERT INTO exclusions (material_id, mode_id, temp_from, temp_to, "
                        "kind, warning, trust, source) VALUES (?,?,?,?,?,?,?,?)");
-            s.i32(1, mid); s.null(2); s.i32(3, z.tFrom); s.i32(4, z.tTo);
+            s.i32(1, mid);
+            if (modid > 0) s.i32(2, modid); else s.null(2);
+            s.i32(3, z.tFrom); s.i32(4, z.tTo);
             s.text(5, z.kind); s.text(6, z.action); s.text(7, z.trust); s.text(8, z.source);
             if (!s.done()) { db_.exec("ROLLBACK"); lastError_ = sqlite3_errmsg(db); return false; }
             out.zones.created++;

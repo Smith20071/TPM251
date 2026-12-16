@@ -32,7 +32,8 @@ public:
                CurveRepository*     curves = nullptr,
                ExclusionRepository* exclusions = nullptr,
                DeviceManager*       devices = nullptr,
-               const std::vector<Device>& furnaces = std::vector<Device>());
+               const std::vector<Device>& furnaces = std::vector<Device>(),
+               bool exportMode = false);   // режим «Экспорт рецептов»: только фильтр и выгрузка
 
     // Результат (валиден после ShowModal() == wxID_OK)
     const Part& selectedPart() const { return selectedPart_; }
@@ -62,6 +63,7 @@ private:
     void onFilterText(wxCommandEvent&);
     void onNotesDblClick(wxListEvent&);
     void onLoadClicked(wxCommandEvent&);
+    void onExport(wxCommandEvent&);
 
     PartRepository&     repo_;
     MaterialRepository& materials_;
@@ -70,6 +72,7 @@ private:
     DefaultRepository&  defaults_;
 
     bool allowLoad_;
+    bool exportMode_ = false;
     int  presetSlot_;
     int  presetMaterialId_;
     int  presetModeId_;
@@ -99,6 +102,7 @@ private:
     wxButton*     btnRemove_;
     wxButton*     btnLoad_;
     wxButton*     btnClose_;
+    wxButton*     btnExport_ = nullptr;
 
     int  sortColumn_ = 0;
     bool sortAsc_    = true;

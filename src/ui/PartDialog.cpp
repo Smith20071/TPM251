@@ -2,6 +2,7 @@
 #include "ui/NotesView.h"
 #include "ui/SelectDefaultDialog.h"
 #include "services/EventLog.h"
+#include "services/RecipeExporter.h"
 #include "data/CurveRepository.h"
 #include "data/ExclusionRepository.h"
 #include "utils/Logger.h"
@@ -12,6 +13,8 @@
 #include <wx/dcbuffer.h>
 #include <wx/listbox.h>
 #include <wx/stopwatch.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -1157,7 +1160,8 @@ PartDialog::PartDialog(wxWindow* parent,
                        CurveRepository*     curves,
                        ExclusionRepository* exclusions,
                        DeviceManager*       devices,
-                       const std::vector<Device>& furnaces)
+                       const std::vector<Device>& furnaces,
+                       bool exportMode)
     : wxDialog(parent, wxID_ANY,
                allowLoad ? "Загрузка рецепта в печь" : "Выбор рецепта",
                wxDefaultPosition, wxSize(1080, 620),
@@ -1167,7 +1171,8 @@ PartDialog::PartDialog(wxWindow* parent,
     , modes_(modes)
     , cooling_(cooling)
     , defaults_(defaults)
-    , allowLoad_(allowLoad)
+    , allowLoad_(allowLoad && !exportMode)
+    , exportMode_(exportMode)
     , presetSlot_(presetSlot)
     , presetMaterialId_(presetMaterialId)
     , presetModeId_(presetModeId)
@@ -1343,12 +1348,26 @@ void PartDialog::createControls() {
 
     // В режиме выбора (рецепт для операции карты) кнопка «Выбрать» остаётся
     // здесь: строки с выбором печи и программы в этом режиме нет.
-    if (!allowLoad_) {
+    if (exportMode_) {
+        btnAdd_->Hide();
+        btnCopy_->Hide();
+        btnEdit_->Hide();
+        btnRemove_->Hide();
+
+        btnExport_ = new wxButton(this, wxID_ANY, "Экспорт...");
+        btnExport_->SetToolTip("Выгрузить в ZIP-архив рецепты, которые сейчас видны "
+                               "в списке (с учётом фильтров), вместе с шагами.");
+        h->Add(btnExport_, 0, wxRIGHT, 6);
+    }
+
+    // В режиме выбора (рецепт для операции карты) кнопка «Выбрать» остаётся
+    // здесь: строки с выбором печи и программы в этом режиме нет.
+    if (!allowLoad_ && !exportMode_) {
         btnLoad_ = new wxButton(this, wxID_OK, "Выбрать");
         h->Add(btnLoad_, 0, wxRIGHT, 6);
     }
 
-    btnClose_ = new wxButton(this, wxID_CANCEL, "Отмена");
+    btnClose_ = new wxButton(this, wxID_CANCEL, exportMode_ ? "Закрыть" : "Отмена");
     h->Add(btnClose_, 0);
 
     v->Add(h, 0, wxEXPAND | wxALL, 8);
@@ -1360,6 +1379,8 @@ void PartDialog::createControls() {
     Bind(wxEVT_BUTTON, &PartDialog::onRemove,  this, btnRemove_->GetId());
     Bind(wxEVT_BUTTON, &PartDialog::onLoadClicked, this, wxID_OK);
     Bind(wxEVT_BUTTON, &PartDialog::onClose,   this, wxID_CANCEL);
+    if (btnExport_)
+        Bind(wxEVT_BUTTON, &PartDialog::onExport, this, btnExport_->GetId());
     Bind(wxEVT_TEXT,   &PartDialog::onFilterText,    this, nameFilter_->GetId());
     Bind(wxEVT_CHOICE, &PartDialog::onFilterChanged, this, materialFilter_->GetId());
     Bind(wxEVT_CHOICE, &PartDialog::onFilterChanged, this, modeFilter_->GetId());
@@ -1445,7 +1466,8 @@ void PartDialog::updateButtons() {
     btnEdit_->Enable(p != nullptr);
     btnRemove_->Enable(p != nullptr);
     btnCopy_->Enable(p != nullptr);
-    btnLoad_->Enable(p != nullptr);
+    if (btnLoad_) btnLoad_->Enable(p != nullptr);
+    if (btnExport_) btnExport_->Enable(!filtered_.empty());
 }
 
 Part* PartDialog::selectedPartPtr() {
@@ -1552,6 +1574,46 @@ void PartDialog::onLoadClicked(wxCommandEvent&) {
     }
 
     EndModal(wxID_OK);
+}
+
+void PartDialog::onExport(wxCommandEvent&) {
+    if (filtered_.empty()) {
+        wxMessageBox("Фильтр не выбрал ни одного рецепта — выгружать нечего.",
+                     "Экспорт рецептов", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    const wxString defName = wxString::Format("Рецепты_%s.zip",
+        wxDateTime::Now().Format("%Y-%m-%d"));
+    wxFileDialog dlg(this, "Экспорт рецептов", wxEmptyString, defName,
+                     "Архив рецептов (*.zip)|*.zip",
+                     wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    wxString path = dlg.GetPath();
+    if (!path.Lower().EndsWith(".zip")) path += ".zip";
+
+    wxBusyCursor busy;
+    RecipeExporter exporter;
+    RecipeExportReport rep;
+    if (!exporter.run(path.utf8_string(), filtered_, rep)) {
+        wxMessageBox("Не удалось сохранить архив:\n" +
+                         wxString::FromUTF8(exporter.lastError()),
+                     "Экспорт рецептов", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    wxMessageBox(wxString::Format(
+        "Выгружено рецептов: %d\nШагов: %d\n\nФайл:\n%s",
+        rep.recipes, rep.steps, path),
+        "Экспорт рецептов", wxOK | wxICON_INFORMATION, this);
+
+    EventLog::write(EventType::ExportRecipes,
+        wxString::Format("Экспорт рецептов: %s (%d рецептов, %d шагов)",
+                         path, rep.recipes, rep.steps));
+    Logger::info(wxString::Format(
+        "Экспорт рецептов: %s, рецептов %d, шагов %d",
+        path, rep.recipes, rep.steps).ToStdString());
 }
 
 void PartDialog::onNotesDblClick(wxListEvent&) {

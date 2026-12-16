@@ -33,7 +33,15 @@ private:
         ID_Settings,
         ID_Devices,
         ID_Connections,
-        ID_ImportDefaults,
+    ID_ImportDefaults,
+    ID_ExportReferences,
+    ID_ExportTelemetry,
+    ID_ExportRecipes,
+    ID_ImportRecipes,
+    ID_ExportRoutes,
+    ID_ImportRoutes,
+    ID_ExportSettings,
+    ID_ImportSettings,
         ID_HelpContents,        // <-- должен быть здесь
         ID_TrayOpen,      // новый
         ID_TrayExit,      // новый
@@ -69,6 +77,14 @@ private:
     void onDeviceProgramFinished(wxThreadEvent& event);
     void onLog(wxCommandEvent& event);
     void onImportDefaults(wxCommandEvent& event);   // новый обработчик
+    void onExportReferences(wxCommandEvent& event);
+    void onExportTelemetry(wxCommandEvent& event);
+    void onExportRecipes(wxCommandEvent& event);
+    void onImportRecipes(wxCommandEvent& event);
+    void onExportRoutes(wxCommandEvent& event);
+    void onImportRoutes(wxCommandEvent& event);
+    void onExportSettings(wxCommandEvent& event);
+    void onImportSettings(wxCommandEvent& event);
 
     void onTileTelemetry(wxCommandEvent& event);
     void onTileStart(wxCommandEvent& event);

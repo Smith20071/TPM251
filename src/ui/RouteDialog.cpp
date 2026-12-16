@@ -3,6 +3,7 @@
 #include "ui/NotesView.h"
 #include "ui/SelectDefaultRouteDialog.h"
 #include "services/EventLog.h"
+#include "services/RouteExporter.h"
 #include "utils/Logger.h"
 #include "utils/WindowState.h"
 #include <wx/spinctrl.h>
@@ -10,6 +11,8 @@
 #include <wx/grid.h>
 #include <wx/combobox.h>
 #include <wx/textctrl.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <algorithm>
 
 // ============================================================
@@ -737,7 +740,8 @@ RouteDialog::RouteDialog(wxWindow* parent,
                          DeviceManager*          devices,
                          const std::vector<Device>& furnaces,
                          CurveRepository*        curves,
-                         ExclusionRepository*    exclusions)
+                         ExclusionRepository*    exclusions,
+                         bool exportMode)
     : wxDialog(parent, wxID_ANY, "Технологические карты",
                wxDefaultPosition, wxSize(1000, 600),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
@@ -752,6 +756,7 @@ RouteDialog::RouteDialog(wxWindow* parent,
     , furnaces_(furnaces)
     , curves_(curves)
     , exclusions_(exclusions)
+    , exportMode_(exportMode)
 {
     materials.listVisible(visibleMaterials_);
 
@@ -819,6 +824,14 @@ void RouteDialog::createControls() {
     btnLoad_   = new wxButton(this, wxID_ANY, "Загрузить карту");
     btnClose_  = new wxButton(this, wxID_CANCEL, "Закрыть");
 
+    if (exportMode_) {
+        btnAdd_->Hide();
+        btnEdit_->Hide();
+        btnCopy_->Hide();
+        btnRemove_->Hide();
+        btnLoad_->Hide();
+    }
+
     btnCopy_->SetToolTip("Создать копию выбранной карты: удобно для похожих деталей. "
                          "Имя получит суффикс «_копия».");
 
@@ -828,16 +841,23 @@ void RouteDialog::createControls() {
     h->Add(btnRemove_, 0, wxRIGHT, 6);
     h->AddStretchSpacer();
 
-    // Загрузка карты целиком: операция 1 -> программа 1 и так далее
-    h->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
-           0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
-    furnaceChoice_ = new wxChoice(this, wxID_ANY);
-    for (const auto& d : furnaces_)
-        furnaceChoice_->Append(wxString::FromUTF8(d.name));
-    if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
-    h->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+    if (!exportMode_) {
+        // Загрузка карты целиком: операция 1 -> программа 1 и так далее
+        h->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+               0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+        furnaceChoice_ = new wxChoice(this, wxID_ANY);
+        for (const auto& d : furnaces_)
+            furnaceChoice_->Append(wxString::FromUTF8(d.name));
+        if (!furnaces_.empty()) furnaceChoice_->SetSelection(0);
+        h->Add(furnaceChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 
-    h->Add(btnLoad_,   0, wxRIGHT, 20);
+        h->Add(btnLoad_,   0, wxRIGHT, 20);
+    } else {
+        btnExport_ = new wxButton(this, wxID_ANY, "Экспорт...");
+        btnExport_->SetToolTip("Выгрузить в ZIP-архив карты, которые сейчас видны "
+                               "в списке (с учётом фильтров).");
+        h->Add(btnExport_, 0, wxRIGHT, 20);
+    }
     h->Add(btnClose_,  0);
 
     v->Add(h, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
@@ -848,6 +868,8 @@ void RouteDialog::createControls() {
     Bind(wxEVT_BUTTON, &RouteDialog::onCopy,    this, btnCopy_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onRemove,  this, btnRemove_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onLoadRoute, this, btnLoad_->GetId());
+    if (btnExport_)
+        Bind(wxEVT_BUTTON, &RouteDialog::onExport, this, btnExport_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onClose,   this, wxID_CANCEL);
     Bind(wxEVT_LIST_ITEM_SELECTED,   &RouteDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_DESELECTED, &RouteDialog::onSelectionChanged, this, list_->GetId());
@@ -970,16 +992,19 @@ void RouteDialog::updateButtons() {
 
     // Загрузка карты: нужна выбранная карта и хотя бы одна включённая печь
     const bool canLoad = r != nullptr && devices_ != nullptr && !furnaces_.empty();
-    btnLoad_->Enable(canLoad);
-    if (devices_ == nullptr || furnaces_.empty()) {
-        btnLoad_->SetToolTip(
-            "Нет включённых печей. Включите печь в меню Настройки -> Устройства.");
-    } else {
-        btnLoad_->SetToolTip(
-            "Записать все операции карты в прибор: операция 1 -> программа 1, "
-            "операция 2 -> программа 2, операция 3 -> программа 3. "
-            "Если операций меньше трёх, лишние программы прибора обнуляются.");
+    if (btnLoad_) {
+        btnLoad_->Enable(canLoad);
+        if (devices_ == nullptr || furnaces_.empty()) {
+            btnLoad_->SetToolTip(
+                "Нет включённых печей. Включите печь в меню Настройки -> Устройства.");
+        } else {
+            btnLoad_->SetToolTip(
+                "Записать все операции карты в прибор: операция 1 -> программа 1, "
+                "операция 2 -> программа 2, операция 3 -> программа 3. "
+                "Если операций меньше трёх, лишние программы прибора обнуляются.");
+        }
     }
+    if (btnExport_) btnExport_->Enable(!filtered_.empty());
 }
 
 Route* RouteDialog::selectedRoute() {
@@ -1138,6 +1163,45 @@ void RouteDialog::onLoadRoute(wxCommandEvent&) {
                        wxString::FromUTF8(r->name), "Загрузка карты", sent, cleared);
 }
 
+void RouteDialog::onExport(wxCommandEvent&) {
+    if (filtered_.empty()) {
+        wxMessageBox("Фильтр не выбрал ни одной карты — выгружать нечего.",
+                     "Экспорт технологических карт", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    const wxString defName = wxString::Format("Карты_%s.zip",
+        wxDateTime::Now().Format("%Y-%m-%d"));
+    wxFileDialog dlg(this, "Экспорт технологических карт", wxEmptyString, defName,
+                     "Архив карт (*.zip)|*.zip",
+                     wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    wxString path = dlg.GetPath();
+    if (!path.Lower().EndsWith(".zip")) path += ".zip";
+
+    wxBusyCursor busy;
+    RouteExporter exporter;
+    RouteExportReport rep;
+    if (!exporter.run(path.utf8_string(), filtered_, parts_, rep)) {
+        wxMessageBox("Не удалось сохранить архив:\n" +
+                         wxString::FromUTF8(exporter.lastError()),
+                     "Экспорт технологических карт", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    wxMessageBox(wxString::Format("Выгружено карт: %d\n\nФайл:\n%s",
+                                  rep.routes, path),
+                 "Экспорт технологических карт", wxOK | wxICON_INFORMATION, this);
+
+    EventLog::write(EventType::ExportRoutes,
+        wxString::Format("Экспорт технологических карт: %s (%d карт)",
+                         path, rep.routes));
+    Logger::info(wxString::Format(
+        "Экспорт технологических карт: %s, карт %d",
+        path, rep.routes).ToStdString());
+}
+
 void RouteDialog::onClose(wxCommandEvent&) {
     EndModal(wxID_OK);
 }
@@ -1175,6 +1239,7 @@ void RouteDialog::onColumnClick(wxListEvent& event) {
 }
 
 void RouteDialog::onItemActivated(wxListEvent&) {
+    if (exportMode_) return;   // в режиме экспорта правка не открывается
     wxCommandEvent dummy;
     onEdit(dummy);
 }

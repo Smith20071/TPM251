@@ -90,7 +90,7 @@ private:
         int    line = 0;
     };
     struct ZoneRow {
-        std::string material, kind, action, trust, source, notes;
+        std::string material, mode, kind, action, trust, source, notes;
         int tFrom = 0, tTo = 0;
         int line = 0;
     };

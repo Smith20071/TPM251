@@ -13,6 +13,10 @@
 #include "ui/PartDialog.h"
 #include "ui/TelemetryDialog.h"
 #include "ui/ImportReferencesDialog.h"
+#include "ui/ExportTelemetryDialog.h"
+#include "ui/ImportRecipesDialog.h"
+#include "ui/ImportRoutesDialog.h"
+#include "ui/ImportSettingsDialog.h"
 #include "data/MaterialRepository.h"
 #include "data/ModeRepository.h"
 #include "data/CoolingRepository.h"
@@ -26,6 +30,11 @@
 #include "modbus/DeviceManager.h"
 #include "services/EventLog.h"
 #include "services/ReferenceImporter.h"
+#include "services/ReferenceExporter.h"
+#include "services/RecipeImporter.h"
+#include "services/RouteImporter.h"
+#include "services/SettingsExporter.h"
+#include "services/SettingsImporter.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
 #include "utils/WindowState.h"
@@ -175,6 +184,16 @@ void MainFrame::createMenuBar() {
     wxMenuBar* mb = new wxMenuBar();
 
     wxMenu* fileMenu = new wxMenu();
+    fileMenu->Append(ID_ExportTelemetry, "Экспорт телеметрии...");
+    fileMenu->AppendSeparator();
+    fileMenu->Append(ID_ExportRecipes, "Экспорт рецептов...");
+    fileMenu->Append(ID_ImportRecipes, "Импорт рецептов...");
+    fileMenu->Append(ID_ExportRoutes, "Экспорт технологических карт...");
+    fileMenu->Append(ID_ImportRoutes, "Импорт технологических карт...");
+    fileMenu->AppendSeparator();
+    fileMenu->Append(ID_ExportSettings, "Экспорт настроек...");
+    fileMenu->Append(ID_ImportSettings, "Импорт настроек...");
+    fileMenu->AppendSeparator();
     fileMenu->Append(wxID_EXIT, "Выход\tAlt+F4");
     mb->Append(fileMenu, "&Файл");
 
@@ -207,6 +226,7 @@ void MainFrame::createMenuBar() {
     settingsMenu->Append(ID_Devices,        "Устройства");
     settingsMenu->Append(ID_Settings,       "Общие параметры");
     settingsMenu->AppendSeparator();
+    settingsMenu->Append(ID_ExportReferences, "Экспорт справочников...");
     settingsMenu->Append(ID_ImportDefaults, "Загрузка справочников...");
     mb->Append(settingsMenu, "&Настройки");
 
@@ -233,6 +253,14 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onDevices,   this, ID_Devices);
     Bind(wxEVT_MENU, &MainFrame::onConnections, this, ID_Connections);
     Bind(wxEVT_MENU, &MainFrame::onImportDefaults, this, ID_ImportDefaults);
+    Bind(wxEVT_MENU, &MainFrame::onExportReferences, this, ID_ExportReferences);
+    Bind(wxEVT_MENU, &MainFrame::onExportTelemetry, this, ID_ExportTelemetry);
+    Bind(wxEVT_MENU, &MainFrame::onExportRecipes, this, ID_ExportRecipes);
+    Bind(wxEVT_MENU, &MainFrame::onImportRecipes, this, ID_ImportRecipes);
+    Bind(wxEVT_MENU, &MainFrame::onExportRoutes, this, ID_ExportRoutes);
+    Bind(wxEVT_MENU, &MainFrame::onImportRoutes, this, ID_ImportRoutes);
+    Bind(wxEVT_MENU, &MainFrame::onExportSettings, this, ID_ExportSettings);
+    Bind(wxEVT_MENU, &MainFrame::onImportSettings, this, ID_ImportSettings);
     Bind(wxEVT_MENU, &MainFrame::onHelpContents, this, ID_HelpContents);
     Bind(wxEVT_MENU, &MainFrame::onLog,       this, ID_Log);
     Bind(wxEVT_MENU, &MainFrame::onRoutes, this, ID_Routes);
@@ -920,6 +948,176 @@ void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
         SetStatusText(wxString::Format("Печь %d: %s",
             res.deviceId, wxString::FromUTF8(res.message)), 2);
     }
+}
+
+void MainFrame::onExportRecipes(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    PartRepository      repo(app->db());
+    MaterialRepository  materials(app->db());
+    ModeRepository      modes(app->db());
+    CoolingRepository   cooling(app->db());
+    DefaultRepository   defaults(app->db());
+    CurveRepository     curves(app->db());
+    ExclusionRepository exclusions(app->db());
+
+    // Тот же список рецептов, но в режиме экспорта: фильтры работают,
+    // а кнопки правки скрыты — выгружается то, что видно в списке
+    PartDialog dlg(this, repo, materials, modes, cooling, defaults,
+                   false, 0, 0, 0, 0.0, 0, 0, &curves, &exclusions,
+                   nullptr, std::vector<Device>(), true);
+    dlg.SetTitle("Экспорт рецептов");
+    dlg.ShowModal();
+}
+
+void MainFrame::onImportRecipes(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    RecipeImporter importer(app->db());
+    ImportRecipesDialog dlg(this, importer);
+    dlg.ShowModal();
+}
+
+void MainFrame::onExportSettings(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    const wxString defName = wxString::Format("Настройки_%s.zip",
+        wxDateTime::Now().Format("%Y-%m-%d"));
+    wxFileDialog dlg(this, "Экспорт настроек", wxEmptyString, defName,
+                     "Архив настроек (*.zip)|*.zip",
+                     wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    wxString path = dlg.GetPath();
+    if (!path.Lower().EndsWith(".zip")) path += ".zip";
+
+    SettingsExporter exporter(app->db());
+    SettingsExportReport rep;
+    if (!exporter.run(path.utf8_string(), rep)) {
+        wxMessageBox("Не удалось сохранить архив:\n" +
+                         wxString::FromUTF8(exporter.lastError()),
+                     "Экспорт настроек", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    wxMessageBox(wxString::Format(
+        "Архив сохранён:\n%s\n\n"
+        "Общих параметров: %d\n"
+        "Интерфейсов связи: %d\n"
+        "Печей: %d\n\n"
+        "Пользователи не выгружаются.",
+        path, rep.general, rep.connections, rep.devices),
+        "Экспорт настроек", wxOK | wxICON_INFORMATION, this);
+
+    EventLog::write(EventType::ExportSettings,
+        wxString::Format("Экспорт настроек: %s", path));
+    Logger::info(wxString::Format(
+        "Экспорт настроек: %s, общих %d, интерфейсов %d, печей %d",
+        path, rep.general, rep.connections, rep.devices).ToStdString());
+}
+
+void MainFrame::onImportSettings(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsImporter importer(app->db());
+    ImportSettingsDialog dlg(this, importer);
+    if (dlg.ShowModal() == wxID_OK) {
+        // Связь и печи могли измениться — перезапускаем опрос и обновляем плитки
+        restartDevices();
+    }
+}
+
+void MainFrame::onExportRoutes(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    RouteRepository        repo(app->db());
+    PartRepository         parts(app->db());
+    MaterialRepository     materials(app->db());
+    ModeRepository         modes(app->db());
+    CoolingRepository      cooling(app->db());
+    DefaultRepository      defaults(app->db());
+    DefaultRouteRepository defaultRoutes(app->db());
+    CurveRepository        curves(app->db());
+    ExclusionRepository    exclusions(app->db());
+
+    // Тот же список карт с фильтрами, но в режиме экспорта
+    RouteDialog dlg(this, repo, parts, materials, modes, cooling, defaults, defaultRoutes,
+                    nullptr, std::vector<Device>(), &curves, &exclusions, true);
+    dlg.SetTitle("Экспорт технологических карт");
+    dlg.ShowModal();
+}
+
+void MainFrame::onImportRoutes(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    RouteImporter importer(app->db());
+    ImportRoutesDialog dlg(this, importer);
+    dlg.ShowModal();
+}
+
+void MainFrame::onExportTelemetry(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    ExportTelemetryDialog dlg(this, app->db());
+    dlg.ShowModal();
+}
+
+void MainFrame::onExportReferences(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+    const wxString dataDir = exePath.GetPath() + wxFILE_SEP_PATH + "data";
+    const wxString defName = wxString::Format("Справочники_%s.zip",
+        wxDateTime::Now().Format("%Y-%m-%d"));
+
+    wxFileDialog dlg(this, "Экспорт справочников", dataDir, defName,
+                     "Архив ZIP (*.zip)|*.zip",
+                     wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    wxString path = dlg.GetPath();
+    if (!path.Lower().EndsWith(".zip")) path += ".zip";
+
+    ReferenceExporter exporter(app->db());
+    RefExportReport rep;
+    if (!exporter.run(path.utf8_string(), rep)) {
+        wxMessageBox("Не удалось сохранить архив:\n" +
+                         wxString::FromUTF8(exporter.lastError()),
+                     "Экспорт справочников", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    const wxString msg = wxString::Format(
+        "Архив сохранён:\n%s\n\n"
+        "Материалов: %d\n"
+        "Режимов: %d\n"
+        "Сред: %d\n"
+        "Шаблонов: %d\n"
+        "Шагов шаблонов: %d\n"
+        "Справочных карт: %d\n"
+        "Точек отпуска: %d\n"
+        "Предупреждений: %d\n\n"
+        "Скрытые записи не выгружались.",
+        path,
+        rep.materials.rows, rep.modes.rows, rep.cooling.rows,
+        rep.templates.rows, rep.steps.rows, rep.cards.rows,
+        rep.points.rows, rep.zones.rows);
+    wxMessageBox(msg, "Экспорт справочников", wxOK | wxICON_INFORMATION, this);
+
+    EventLog::write(EventType::ExportDone,
+        wxString::Format("Экспорт справочников: %s (%d записей)",
+                         path, rep.totalRows()));
+    Logger::info(wxString::Format(
+        "Экспорт справочников: %s, записей %d",
+        path, rep.totalRows()).ToStdString());
 }
 
 void MainFrame::onImportDefaults(wxCommandEvent&) {

@@ -14,6 +14,7 @@ public:
 private:
     void createControls();
     void onBrowse(wxCommandEvent&);
+    void onArchive(wxCommandEvent&);
     void onCheck(wxCommandEvent&);
     void onImport(wxCommandEvent&);
     void onClose(wxCommandEvent&);
@@ -28,6 +29,7 @@ private:
 
     wxTextCtrl*   pathCtrl_;
     wxButton*     btnBrowse_;
+    wxButton*     btnArchive_;
     wxListCtrl*   table_;
     wxTextCtrl*   problemsCtrl_;
     wxRadioBox*   dupRadio_;

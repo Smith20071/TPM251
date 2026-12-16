@@ -28,7 +28,8 @@ public:
                 DeviceManager*          devices = nullptr,
                 const std::vector<Device>& furnaces = std::vector<Device>(),
                 CurveRepository*        curves = nullptr,
-                ExclusionRepository*    exclusions = nullptr);
+                ExclusionRepository*    exclusions = nullptr,
+                bool exportMode = false);   // режим «Экспорт карт»
 
 private:
     void createControls();
@@ -52,6 +53,7 @@ private:
     void onFilterText(wxCommandEvent&);
     void onFilterChanged(wxCommandEvent&);
     void onColumnClick(wxListEvent&);
+    void onExport(wxCommandEvent&);
 
     RouteRepository&        repo_;
     PartRepository&         parts_;
@@ -81,6 +83,8 @@ private:
     wxButton*   btnRemove_;
     wxButton*   btnLoad_;
     wxButton*   btnClose_;
+    wxButton*   btnExport_ = nullptr;
+    bool        exportMode_ = false;
 
     int  sortColumn_ = 0;
     bool sortAsc_    = true;

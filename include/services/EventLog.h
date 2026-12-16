@@ -69,6 +69,14 @@ enum class EventType : int {
     ConnectionUpdated   = 55,   // интерфейсы связи (connections)
     DeviceServiceChanged = 56,  // обслуживание печи разрешено/запрещено
     DeviceLinkEstablished = 57, // первая связь после запуска программы
+    ExportDone          = 58,   // экспорт справочников в архив
+    TelemetryExportDone = 59,   // экспорт телеметрии в CSV
+    ExportRecipes       = 65,   // экспорт рецептов в архив
+    ExportRoutes        = 66,   // экспорт технологических карт в архив
+    ImportRecipes       = 67,   // импорт рецептов из архива
+    ImportRoutes        = 68,   // импорт технологических карт из архива
+    ExportSettings      = 69,   // экспорт настроек в архив
+    ImportSettings      = 70,   // импорт настроек из архива
 
     // Резерв (60–64)
     Other1              = 60,
