@@ -30,6 +30,22 @@ wxDEFINE_EVENT(EVT_OVERVIEW_SEEK, wxCommandEvent);
 const int kScaleMinutes[] = { 1, 5, 10, 30, 60, 180, 360, 600, 1440 };
 const int kScaleCount = 9;
 
+// Ось температуры на графиках телеметрии фиксированная: 0..1300 °C
+const double kGraphTempMin = 0.0;
+const double kGraphTempMax = 1300.0;
+
+// Шаг подписи оси температуры: круглые числа (100, 200, 300, ...),
+// подбирается под высоту графика, чтобы подписи не налезали друг на друга
+int chooseTempStep(int plotHeight) {
+    static const int steps[] = { 100, 200, 300, 400, 500, 600, 800, 1000, 1300 };
+    const int maxIntervals = std::max(2, plotHeight / 36);
+    for (int s : steps) {
+        const int intervals = (1300 + s - 1) / s;
+        if (intervals <= maxIntervals) return s;
+    }
+    return 1300;
+}
+
 } // namespace
 
 // ============================================================
@@ -93,8 +109,10 @@ private:
         dc.DrawRectangle(plot);
 
         dc.SetPen(wxPen(wxColour(225, 225, 225), 1));
-        for (int i = 1; i < 5; ++i) {
-            int y = plot.y + plot.height * i / 5;
+        const int tempStep = chooseTempStep(plot.height);
+        for (int v = tempStep; v < 1300; v += tempStep) {
+            const int y = plot.y + plot.height -
+                          static_cast<int>(static_cast<double>(v) / 1300.0 * plot.height);
             dc.DrawLine(plot.x, y, plot.x + plot.width, y);
         }
         for (int i = 1; i < 6; ++i) {
@@ -113,18 +131,10 @@ private:
 
         const auto& pts = *view_;
 
-        double mnT = pts[0].temp, mxT = pts[0].temp;
-        double mnS = pts[0].setpoint, mxS = pts[0].setpoint;
-        for (const auto& p : pts) {
-            mnT = std::min(mnT, p.temp);  mxT = std::max(mxT, p.temp);
-            if (p.has_setpoint) {
-                mnS = std::min(mnS, p.setpoint);
-                mxS = std::max(mxS, p.setpoint);
-            }
-        }
-        double mn = std::min(mnT, mnS);
-        double mx = std::max(mxT, mxS);
-        if (mx - mn < 5.0) { mn -= 10.0; mx += 10.0; }
+        // Ось температуры фиксированная: 0..1300 °C — при прокрутке и смене
+        // масштаба кривая не «прыгает» по вертикали
+        const double mn = kGraphTempMin;
+        const double mx = kGraphTempMax;
 
         time_t tFrom = from_.GetTicks();
         time_t tTo   = to_.GetTicks();
@@ -169,10 +179,9 @@ private:
         dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_NORMAL));
         dc.SetTextForeground(wxColour(60, 60, 60));
-        for (int i = 0; i <= 5; ++i) {
-            double v = mx - (mx - mn) * i / 5.0;
-            int y = plot.y + plot.height * i / 5;
-            wxString s = wxString::Format("%.0f", v);
+        for (int v = 0; v <= 1300; v += tempStep) {
+            const int y = yFor(static_cast<double>(v));
+            wxString s = wxString::Format("%d", v);
             wxSize ts = dc.GetTextExtent(s);
             dc.DrawText(s, plot.x - ts.x - 5, y - ts.y / 2);
         }
@@ -341,13 +350,9 @@ private:
             return;
         }
 
-        double mn = overview_->front().temp;
-        double mx = mn;
-        for (const auto& p : *overview_) {
-            mn = std::min(mn, p.temp);
-            mx = std::max(mx, p.temp);
-        }
-        if (mx - mn < 1.0) { mn -= 5.0; mx += 5.0; }
+        // Ось температуры фиксированная: 0..1300 °C
+        const double mn = kGraphTempMin;
+        const double mx = kGraphTempMax;
 
         dc.SetPen(wxPen(wxColour(200, 80, 80), 1));
         bool first = true;

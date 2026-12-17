@@ -17,6 +17,10 @@ const wxColour kGray  (160, 160, 160);
 const wxColour kRed   (200,  50,  50);
 const wxColour kBlue  ( 80,  80, 200);
 
+// Ось температуры на плитке фиксированная: 0..1300 °C
+const double kGraphTempMin = 0.0;
+const double kGraphTempMax = 1300.0;
+
 wxString modeText(int mode) {
     switch (mode) {
     case 0: return "Стоп";
@@ -575,13 +579,9 @@ void DeviceTile::drawSparkline(wxDC& dc, const wxRect& rect) {
     double span  = static_cast<double>(tTo - tFrom);
     if (span <= 0) span = 1.0;
 
-    double mn = history_.front().second;
-    double mx = mn;
-    for (const auto& p : history_) {
-        mn = std::min(mn, p.second);
-        mx = std::max(mx, p.second);
-    }
-    if (mx - mn < 1.0) { mn -= 5.0; mx += 5.0; }
+    // Ось температуры фиксированная: 0..1300 °C (без подгонки под данные)
+    const double mn = kGraphTempMin;
+    const double mx = kGraphTempMax;
 
     size_t maxPoints = static_cast<size_t>(rect.width / 2);
     if (maxPoints < 2) maxPoints = 2;
