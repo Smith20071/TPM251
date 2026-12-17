@@ -608,6 +608,28 @@ private:
             return;
         }
         refreshOpsList();
+
+        // Переносим примечание выбранного шаблона в новую карту. В старых
+        // справочниках важный текст мог лежать в «Назначении» — его тоже
+        // сохраняем. Если пользователь уже написал своё примечание, не
+        // затираем его, а добавляем текст шаблона отдельным абзацем.
+        wxString templateNote = wxString::FromUTF8(dr.notes);
+        const wxString templatePurpose = wxString::FromUTF8(dr.purpose);
+        if (!templatePurpose.IsEmpty() && templatePurpose != templateNote) {
+            if (templateNote.IsEmpty()) templateNote = templatePurpose;
+            else templateNote += "\n\n" + templatePurpose;
+        }
+        const wxString current = notesField_->note();
+        wxString updated;
+        if (current.IsEmpty() || current == lastTemplateNote_) {
+            updated = templateNote;
+        } else if (templateNote.IsEmpty() || current.Contains(templateNote)) {
+            updated = current;
+        } else {
+            updated = current + "\n\n" + templateNote;
+        }
+        if (updated != current) notesField_->setNote(updated);
+        lastTemplateNote_ = templateNote;
     }
 
     void onSend(wxCommandEvent&) {
@@ -717,6 +739,7 @@ private:
     wxButton*         btnDeleteOp_;
     wxButton*         btnFromCatalog_;
     NotesField*       notesField_ = nullptr;
+    wxString          lastTemplateNote_;
     wxChoice*         furnaceChoice_;
     wxButton*         btnSend_;
 
