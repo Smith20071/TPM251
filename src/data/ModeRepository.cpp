@@ -128,3 +128,40 @@ bool ModeRepository::hide(int id) {
     sqlite3_finalize(stmt);
     return ok;
 }
+
+bool ModeRepository::setOrder(const std::vector<int>& orderedIds) {
+    if (!db_.exec("BEGIN")) {
+        last_error_ = db_.lastError();
+        return false;
+    }
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_.handle(),
+                           "UPDATE modes SET sort_order=? WHERE id=?",
+                           -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        db_.exec("ROLLBACK");
+        return false;
+    }
+
+    for (size_t i = 0; i < orderedIds.size(); ++i) {
+        sqlite3_reset(stmt);
+        sqlite3_clear_bindings(stmt);
+        sqlite3_bind_int(stmt, 1, static_cast<int>(i) + 1);
+        sqlite3_bind_int(stmt, 2, orderedIds[i]);
+        if (sqlite3_step(stmt) != SQLITE_DONE) {
+            last_error_ = sqlite3_errmsg(db_.handle());
+            sqlite3_finalize(stmt);
+            db_.exec("ROLLBACK");
+            return false;
+        }
+    }
+    sqlite3_finalize(stmt);
+
+    if (!db_.exec("COMMIT")) {
+        last_error_ = db_.lastError();
+        db_.exec("ROLLBACK");
+        return false;
+    }
+    return true;
+}

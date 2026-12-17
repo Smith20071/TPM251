@@ -12,8 +12,9 @@ public:
 private:
     void createControls();
     void reloadList();
-    void fillList();
-    void applySort();
+    void fillList();        // заполнение списка из filtered_
+    void applyFilter();     // поиск по подстроке: items_ -> filtered_
+    void applySort();       // сортировка filtered_
     void updateButtons();
     Mode* selectedMode();
     int  selectedId();                    // id выделенной строки или 0
@@ -27,11 +28,19 @@ private:
     void onSelectionChanged(wxListEvent&);
     void onColumnClick(wxListEvent&);
     void onItemActivated(wxListEvent&);
+    void onSearchChanged(wxCommandEvent&);
+    void onLeftDown(wxMouseEvent&);
+    void onDragMotion(wxMouseEvent&);
+    void onDragEnd(wxMouseEvent&);
+    void onCaptureLost(wxMouseCaptureLostEvent&);
+    void finishDrag(bool save);
 
     ModeRepository& repo_;
     std::vector<Mode> items_;
+    std::vector<Mode> filtered_;
     bool canEdit_ = true;
 
+    wxTextCtrl* searchCtrl_ = nullptr;
     wxListCtrl* list_;
     wxButton*   btnAdd_;
     wxButton*   btnEdit_;
@@ -39,6 +48,15 @@ private:
     wxButton*   btnRestore_;
     wxButton*   btnClose_;
 
+    // Колонки: 0 Название, 1 Скрыт, 2 Примечание, 3 Закладка.
+    // Сортировка по «Названию» — составная: «Порядок», затем название.
     int  sortColumn_ = 0;
     bool sortAsc_    = true;
+
+    bool dragging_   = false;
+    bool dragMoved_  = false;
+    bool mouseDown_  = false;
+    int  pressIndex_ = -1;
+    wxPoint pressPoint_;
+    int  dragIndex_  = -1;
 };

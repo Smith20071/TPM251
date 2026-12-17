@@ -25,6 +25,10 @@ public:
     // Скрыть (hidden=1) — «мягкое удаление»
     bool hide(int id);
 
+    // Задать порядок: sort_order = 1..N по переданному списку id (одна
+    // транзакция). Скрытые записи тоже могут входить в список.
+    bool setOrder(const std::vector<int>& orderedIds);
+
     const std::string& lastError() const { return last_error_; }
 
 private:

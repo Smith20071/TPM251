@@ -173,9 +173,9 @@ void ImportReferencesDialog::fillTable(const RefImportReport& r) {
         { "Материалы",        "materials.csv",      r.materials },
         { "Режимы",           "modes.csv",          r.modes },
         { "Среды охлаждения", "cooling.csv",        r.cooling },
-        { "Шаблоны",          "templates.csv",      r.templates },
+        { "Шаблоны рецептов", "templates.csv",      r.templates },
         { "Шаги шаблонов",    "template_steps.csv", r.steps },
-        { "Справочные карты", "cards.csv",          r.cards },
+        { "Шаблон тех. карт", "cards.csv",          r.cards },
         { "Точки отпуска",    "points.csv",         r.points },
         { "Предупреждения",   "zones.csv",          r.zones },
     };

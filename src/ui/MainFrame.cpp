@@ -201,9 +201,9 @@ void MainFrame::createMenuBar() {
     dictMenu->Append(ID_Materials, "Материалы");
     dictMenu->Append(ID_Modes,     "Режимы");
     dictMenu->Append(ID_Cooling,   "Среды охлаждения");
-    dictMenu->Append(ID_Defaults,  "Значения по умолчанию");
+    dictMenu->Append(ID_Defaults,  "Шаблоны рецептов");
     dictMenu->AppendSeparator();
-    dictMenu->Append(ID_DefaultRoutes, "Справочные карты");
+    dictMenu->Append(ID_DefaultRoutes, "Шаблон тех. карт");
     dictMenu->Append(ID_Curves,        "Точки отпуска");
     dictMenu->Append(ID_Exclusions,    "Запрещённые зоны");
     mb->Append(dictMenu, "&Справочники");
@@ -1100,9 +1100,9 @@ void MainFrame::onExportReferences(wxCommandEvent&) {
         "Материалов: %d\n"
         "Режимов: %d\n"
         "Сред: %d\n"
-        "Шаблонов: %d\n"
+        "Шаблонов рецептов: %d\n"
         "Шагов шаблонов: %d\n"
-        "Справочных карт: %d\n"
+        "Шаблонов тех. карт: %d\n"
         "Точек отпуска: %d\n"
         "Предупреждений: %d\n\n"
         "Скрытые записи не выгружались.",

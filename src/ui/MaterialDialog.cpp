@@ -119,13 +119,24 @@ MaterialDialog::MaterialDialog(wxWindow* parent, MaterialRepository& repo, bool 
 void MaterialDialog::createControls() {
     wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
+    // Быстрый поиск по подстроке
+    wxBoxSizer* searchRow = new wxBoxSizer(wxHORIZONTAL);
+    searchRow->Add(new wxStaticText(this, wxID_ANY, "Поиск:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    searchCtrl_ = new wxTextCtrl(this, wxID_ANY);
+    searchCtrl_->SetToolTip("Быстрый поиск по подстроке: название, ГОСТ, группа, примечание. "
+                            "Регистр не важен.");
+    searchRow->Add(searchCtrl_, 1, wxALIGN_CENTER_VERTICAL);
+    v->Add(searchRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
-    list_->SetToolTip("Список марок. Двойной клик — редактирование.");
+    list_->SetToolTip("Список марок. Двойной клик — редактирование. Сортировка по «Названию» "
+                      "составная: сначала «Порядок», затем название. Порядок можно менять "
+                      "перетаскиванием строк мышью (когда список упорядочен так и поиск пуст).");
     list_->AppendColumn("Название",  wxLIST_FORMAT_LEFT, 200);
     list_->AppendColumn("ГОСТ",      wxLIST_FORMAT_LEFT, 120);
     list_->AppendColumn("Группа",    wxLIST_FORMAT_LEFT, 200);
-    list_->AppendColumn("Порядок",   wxLIST_FORMAT_RIGHT, 80);
     list_->AppendColumn("Скрыт",     wxLIST_FORMAT_CENTER, 70);
 
     v->Add(list_, 1, wxEXPAND | wxALL, 8);
@@ -160,6 +171,13 @@ void MaterialDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_DESELECTED, &MaterialDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &MaterialDialog::onItemActivated,    this, list_->GetId());
     Bind(wxEVT_LIST_COL_CLICK,       &MaterialDialog::onColumnClick,      this, list_->GetId());
+    Bind(wxEVT_TEXT,                 &MaterialDialog::onSearchChanged,    this, searchCtrl_->GetId());
+    // События мыши не всплывают от дочернего списка к диалогу — привязываем
+    // их к самому списку (обработчики — методы диалога)
+    list_->Bind(wxEVT_LEFT_DOWN,          &MaterialDialog::onLeftDown,   this);
+    list_->Bind(wxEVT_MOTION,             &MaterialDialog::onDragMotion, this);
+    list_->Bind(wxEVT_LEFT_UP,            &MaterialDialog::onDragEnd,    this);
+    list_->Bind(wxEVT_MOUSE_CAPTURE_LOST, &MaterialDialog::onCaptureLost, this);
 
     updateButtons();
 
@@ -174,17 +192,39 @@ void MaterialDialog::createControls() {
     }
 }
 
+void MaterialDialog::applyFilter() {
+    filtered_.clear();
+    const wxString pattern = searchCtrl_->GetValue().Trim().Trim(false).Lower();
+
+    for (const auto& m : items_) {
+        if (pattern.IsEmpty()) {
+            filtered_.push_back(m);
+            continue;
+        }
+        const wxString hay = wxString::FromUTF8(m.name) + "\n" +
+                             wxString::FromUTF8(m.gost) + "\n" +
+                             wxString::FromUTF8(m.group_name) + "\n" +
+                             wxString::FromUTF8(m.notes);
+        if (hay.Lower().Find(pattern) != wxNOT_FOUND)
+            filtered_.push_back(m);
+    }
+}
+
 void MaterialDialog::applySort() {
-    std::sort(items_.begin(), items_.end(), [this](const Material& a, const Material& b) {
+    std::sort(filtered_.begin(), filtered_.end(), [this](const Material& a, const Material& b) {
         int cmp = 0;
         switch (sortColumn_) {
-        case 0: cmp = a.name.compare(b.name); break;
+        case 0:
+            // «Название» — составная сортировка «Порядок + Название»
+            cmp = (a.sort_order < b.sort_order) ? -1 : (a.sort_order > b.sort_order ? 1 : 0);
+            if (cmp == 0) cmp = a.name.compare(b.name);
+            break;
         case 1: cmp = a.gost.compare(b.gost); break;
         case 2: cmp = a.group_name.compare(b.group_name); break;
-        case 3: cmp = (a.sort_order < b.sort_order) ? -1 : (a.sort_order > b.sort_order ? 1 : 0); break;
-        case 4: cmp = (a.hidden < b.hidden) ? -1 : (a.hidden > b.hidden ? 1 : 0); break;
+        case 3: cmp = (a.hidden < b.hidden) ? -1 : (a.hidden > b.hidden ? 1 : 0); break;
         default: cmp = 0; break;
         }
+        if (cmp == 0 && sortColumn_ != 0) cmp = a.name.compare(b.name);   // вторично — по названию
         return sortAsc_ ? (cmp < 0) : (cmp > 0);
     });
 }
@@ -192,8 +232,8 @@ void MaterialDialog::applySort() {
 void MaterialDialog::fillList() {
     list_->DeleteAllItems();
 
-    wxString cols[] = { "Название", "ГОСТ", "Группа", "Порядок", "Скрыт" };
-    for (int i = 0; i < 5; ++i) {
+    wxString cols[] = { "Название", "ГОСТ", "Группа", "Скрыт" };
+    for (int i = 0; i < 4; ++i) {
         wxString title = cols[i];
         if (i == sortColumn_) {
             title += " ";
@@ -207,12 +247,11 @@ void MaterialDialog::fillList() {
     }
 
     long row = 0;
-    for (const auto& m : items_) {
+    for (const auto& m : filtered_) {
         long id = list_->InsertItem(row, wxString::FromUTF8(m.name));
         list_->SetItem(id, 1, wxString::FromUTF8(m.gost));
         list_->SetItem(id, 2, wxString::FromUTF8(m.group_name));
-        list_->SetItem(id, 3, wxString::Format("%d", m.sort_order));
-        list_->SetItem(id, 4, m.hidden ? "да" : "");
+        list_->SetItem(id, 3, m.hidden ? "да" : "");
         if (m.hidden) list_->SetItemTextColour(id, wxColour(150, 150, 150));
         ++row;
     }
@@ -224,6 +263,7 @@ void MaterialDialog::reloadList() {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         items_.clear();
     }
+    applyFilter();
     applySort();
     fillList();
     updateButtons();
@@ -239,23 +279,23 @@ void MaterialDialog::updateButtons() {
 
 Material* MaterialDialog::selectedMaterial() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return nullptr;
-    return &items_[sel];
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return nullptr;
+    return &filtered_[sel];
 }
 
 int MaterialDialog::selectedId() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
-    return items_[sel].id;
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return 0;
+    return filtered_[sel].id;
 }
 
 // Выделить запись по id после перезагрузки списка и прокрутить к ней.
-// Строки в list_ идут в том же порядке, что и items_.
+// Строки в list_ идут в том же порядке, что и filtered_.
 void MaterialDialog::selectById(int id, bool focus) {
     long row = -1;
     if (id > 0) {
-        for (size_t i = 0; i < items_.size(); ++i) {
-            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        for (size_t i = 0; i < filtered_.size(); ++i) {
+            if (filtered_[i].id == id) { row = static_cast<long>(i); break; }
         }
     }
 
@@ -330,10 +370,10 @@ void MaterialDialog::onHide(wxCommandEvent&) {
     const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
     int neighborId = 0;
     if (sel >= 0) {
-        if (sel + 1 < static_cast<long>(items_.size()))
-            neighborId = items_[sel + 1].id;
+        if (sel + 1 < static_cast<long>(filtered_.size()))
+            neighborId = filtered_[sel + 1].id;
         else if (sel > 0)
-            neighborId = items_[sel - 1].id;
+            neighborId = filtered_[sel - 1].id;
     }
 
     if (!repo_.hide(m->id)) {
@@ -378,7 +418,7 @@ void MaterialDialog::onColumnClick(wxListEvent& event) {
     if (col == sortColumn_) {
         sortAsc_ = !sortAsc_;
     } else {
-        sortColumn_ = col;
+    sortColumn_ = col;
         sortAsc_ = true;
     }
     applySort();
@@ -390,4 +430,148 @@ void MaterialDialog::onItemActivated(wxListEvent&) {
     if (!canEdit_) return;
     wxCommandEvent dummy;
     onEdit(dummy);
+}
+
+void MaterialDialog::onSearchChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
+    applyFilter();
+    applySort();
+    fillList();
+    selectById(keepId, false);
+    updateButtons();
+}
+
+// Перетаскивание строк. Работает только когда список упорядочен по
+// «Порядок» (по возрастанию) и поиск пуст: тогда видимые строки — это
+// все записи, и номера можно перенумеровать 1..N без неоднозначности.
+// Начало определяем сами по мыши: wxEVT_LIST_BEGIN_DRAG на MSW
+// приходит не всегда.
+void MaterialDialog::onLeftDown(wxMouseEvent& event) {
+    // «Название» (колонка 0) — это составная сортировка «Порядок + Название»;
+    // перетаскивать можно в обе стороны (при убывании номера идут вниз)
+    const bool sortedByOrder = (sortColumn_ == 0);
+    const bool noFilter = searchCtrl_->GetValue().Trim().Trim(false).IsEmpty();
+    if (!canEdit_ || !sortedByOrder || !noFilter) {
+        event.Skip();
+        return;
+    }
+
+    int flags = 0;
+    const long idx = list_->HitTest(event.GetPosition(), flags);
+    if (idx < 0 || static_cast<size_t>(idx) >= filtered_.size()) {
+        event.Skip();
+        return;
+    }
+
+    mouseDown_  = true;
+    pressIndex_ = static_cast<int>(idx);
+    pressPoint_ = event.GetPosition();
+    event.Skip();   // выделение строки делает сам список
+}
+
+void MaterialDialog::onDragMotion(wxMouseEvent& event) {
+    if (!dragging_) {
+        if (!mouseDown_ || !event.LeftIsDown() || pressIndex_ < 0) {
+            event.Skip();
+            return;
+        }
+        // Начало перетаскивания — сдвиг мыши на несколько пикселей
+        const int dx = event.GetX() - pressPoint_.x;
+        const int dy = event.GetY() - pressPoint_.y;
+        if (dx * dx + dy * dy < 16) {
+            event.Skip();
+            return;
+        }
+        dragging_  = true;
+        dragMoved_ = false;
+        dragIndex_ = pressIndex_;
+        list_->CaptureMouse();
+    }
+
+    if (!dragging_) {
+        event.Skip();
+        return;
+    }
+
+    int flags = 0;
+    const long target = list_->HitTest(event.GetPosition(), flags);
+    if (target >= 0 && target != dragIndex_ &&
+        static_cast<size_t>(target) < filtered_.size()) {
+        Material moved = filtered_[dragIndex_];
+        filtered_.erase(filtered_.begin() + dragIndex_);
+        filtered_.insert(filtered_.begin() + target, moved);
+        dragIndex_ = static_cast<int>(target);
+        dragMoved_ = true;
+
+        fillList();
+        list_->SetItemState(dragIndex_,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        list_->EnsureVisible(dragIndex_);
+        updateButtons();
+    }
+}
+
+void MaterialDialog::onDragEnd(wxMouseEvent& event) {
+    if (!dragging_) {
+        mouseDown_  = false;
+        pressIndex_ = -1;
+        event.Skip();
+        return;
+    }
+    finishDrag(true);
+    mouseDown_  = false;
+    pressIndex_ = -1;
+}
+
+void MaterialDialog::onCaptureLost(wxMouseCaptureLostEvent&) {
+    finishDrag(false);
+    mouseDown_  = false;
+    pressIndex_ = -1;
+}
+
+void MaterialDialog::finishDrag(bool save) {
+    if (!dragging_) return;
+    dragging_ = false;
+
+    if (list_->HasCapture()) list_->ReleaseMouse();
+
+    const int keepId = (dragIndex_ >= 0 &&
+                        dragIndex_ < static_cast<int>(filtered_.size()))
+                       ? filtered_[dragIndex_].id : 0;
+
+    if (save && dragMoved_) {
+        std::vector<int> ids;
+        ids.reserve(filtered_.size());
+        for (size_t i = 0; i < filtered_.size(); ++i)
+            ids.push_back(filtered_[i].id);
+        // При обратной сортировке порядок номеров обратный, чтобы строка
+        // осталась на месте, куда её перетащили
+        if (!sortAsc_) std::reverse(ids.begin(), ids.end());
+
+        if (!repo_.setOrder(ids)) {
+            wxMessageBox("Не удалось сохранить порядок:\n" +
+                             wxString::FromUTF8(repo_.lastError()),
+                         "Ошибка", wxOK | wxICON_ERROR, this);
+            reloadList();
+            selectById(keepId, false);
+            dragIndex_ = -1;
+            return;
+        }
+
+        wxString name;
+        for (const auto& m : filtered_)
+            if (m.id == keepId) name = wxString::FromUTF8(m.name);
+        EventLog::write(EventType::MaterialUpdated,
+            wxString::Format("ID %d '%s': изменён порядок", keepId, name));
+
+        reloadList();
+        selectById(keepId, false);
+    } else if (!save) {
+        // Захват мыши потерян — возвращаем список к порядку из базы
+        reloadList();
+        selectById(keepId, false);
+    }
+
+    dragIndex_ = -1;
 }

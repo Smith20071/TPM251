@@ -4,6 +4,7 @@
 #include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
+#include <algorithm>
 
 // ============================================================
 //  Вспомогательный диалог: одна справочная карта.
@@ -19,9 +20,9 @@ public:
                            const std::vector<Default>& defaults,
                            bool canEdit)
         : wxDialog(parent, wxID_ANY,
-                   isNew ? "Новая справочная карта"
-                         : (canEdit ? "Справочная карта"
-                                    : "Справочная карта (просмотр)"),
+                   isNew ? "Новый шаблон тех. карты"
+                         : (canEdit ? "Шаблон тех. карты"
+                                    : "Шаблон тех. карты (просмотр)"),
                    wxDefaultPosition, wxSize(760, 660),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
         , r_(r)
@@ -82,7 +83,7 @@ private:
             grid->Add(opChoice_[k], 1, wxEXPAND);
         }
 
-        opChoice_[0]->SetToolTip("Шаг 1 карты: шаблон операции из «Значений по умолчанию». "
+        opChoice_[0]->SetToolTip("Шаг 1 карты: шаблон операции из «Шаблонов рецептов». "
                                  "Обязателен.");
         opChoice_[1]->SetToolTip("Шаг 2 карты. «(нет)» — карта из одной операции.");
         opChoice_[2]->SetToolTip("Шаг 3 карты. «(нет)» — карта из двух операций.");
@@ -307,7 +308,7 @@ DefaultRouteDialog::DefaultRouteDialog(wxWindow* parent,
                                        DefaultRepository&      defaults,
                                        MaterialRepository&     materials,
                                        bool canEdit)
-    : wxDialog(parent, wxID_ANY, "Справочные карты",
+    : wxDialog(parent, wxID_ANY, "Шаблон тех. карт",
                wxDefaultPosition, wxSize(1100, 600),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
@@ -332,13 +333,66 @@ DefaultRouteDialog::DefaultRouteDialog(wxWindow* parent,
 void DefaultRouteDialog::createControls() {
     wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
+    // --- Поиск и фильтры ---
+    wxBoxSizer* filterRow = new wxBoxSizer(wxHORIZONTAL);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Поиск:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    searchCtrl_ = new wxTextCtrl(this, wxID_ANY);
+    searchCtrl_->SetToolTip("Поиск по подстроке: название, назначение, примечание и операции.");
+    filterRow->Add(searchCtrl_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Материал:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    materialFilter_ = new wxChoice(this, wxID_ANY);
+    materialFilter_->Append("Все");
+    for (const auto& m : visibleMaterials_)
+        materialFilter_->Append(wxString::FromUTF8(m.name));
+    materialFilter_->SetSelection(0);
+    filterRow->Add(materialFilter_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+
+    // Уникальные режимы операций из шаблонов
+    for (const auto& d : allDefaults_) {
+        if (d.mode_name.empty()) continue;
+        if (std::find(filterModeNames_.begin(), filterModeNames_.end(), d.mode_name) ==
+            filterModeNames_.end())
+            filterModeNames_.push_back(d.mode_name);
+    }
+    std::sort(filterModeNames_.begin(), filterModeNames_.end());
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Режим:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    modeFilter_ = new wxChoice(this, wxID_ANY);
+    modeFilter_->Append("Все");
+    for (const auto& n : filterModeNames_)
+        modeFilter_->Append(wxString::FromUTF8(n));
+    modeFilter_->SetSelection(0);
+    filterRow->Add(modeFilter_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Твёрдость, HRC:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    hardFrom_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                               wxDefaultPosition, wxSize(70, -1),
+                               wxSP_ARROW_KEYS, 0, 70, 0);
+    hardFrom_->SetToolTip("Нижняя граница целевой твёрдости. 0 = без ограничения.");
+    filterRow->Add(hardFrom_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "-"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    hardTo_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                             wxDefaultPosition, wxSize(70, -1),
+                             wxSP_ARROW_KEYS, 0, 70, 0);
+    hardTo_->SetToolTip("Верхняя граница целевой твёрдости. 0 = без ограничения.");
+    filterRow->Add(hardTo_, 0, wxALIGN_CENTER_VERTICAL);
+
+    v->Add(filterRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
     list_->SetToolTip(canEdit_
-        ? "Справочные карты: шаблоны маршрутов для «Подобрать». "
-          "Двойной клик — редактирование."
-        : "Справочные карты: шаблоны маршрутов для «Подобрать». "
-          "Двойной клик — просмотр.");
+        ? "Шаблон тех. карт: маршруты для «Подобрать». "
+          "Двойной клик — редактирование. Клик по заголовку — сортировка."
+        : "Шаблон тех. карт: маршруты для «Подобрать». "
+          "Двойной клик — просмотр. Клик по заголовку — сортировка.");
     list_->AppendColumn("Материал",        wxLIST_FORMAT_LEFT, 130);
     list_->AppendColumn("Название",        wxLIST_FORMAT_LEFT, 280);
     list_->AppendColumn("HRC",             wxLIST_FORMAT_CENTER, 70);
@@ -355,7 +409,7 @@ void DefaultRouteDialog::createControls() {
     btnRestore_ = new wxButton(this, wxID_ANY, "Восстановить");
     btnClose_   = new wxButton(this, wxID_CANCEL, "Закрыть");
 
-    btnAdd_->SetToolTip("Добавить справочную карту для выбранной марки.");
+    btnAdd_->SetToolTip("Добавить шаблон тех. карты для выбранной марки.");
     btnEdit_->SetToolTip("Изменить выбранную карту.");
     btnCopy_->SetToolTip("Сделать копию карты: удобно для похожих маршрутов. "
                          "К имени добавится «(копия)».");
@@ -382,6 +436,14 @@ void DefaultRouteDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_SELECTED,   &DefaultRouteDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_DESELECTED, &DefaultRouteDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &DefaultRouteDialog::onItemActivated,    this, list_->GetId());
+    Bind(wxEVT_LIST_COL_CLICK,       &DefaultRouteDialog::onColumnClick,      this, list_->GetId());
+    Bind(wxEVT_TEXT,                 &DefaultRouteDialog::onSearchChanged,    this, searchCtrl_->GetId());
+    Bind(wxEVT_CHOICE,               &DefaultRouteDialog::onFilterChanged,    this, materialFilter_->GetId());
+    Bind(wxEVT_CHOICE,               &DefaultRouteDialog::onFilterChanged,    this, modeFilter_->GetId());
+    Bind(wxEVT_SPINCTRL,             &DefaultRouteDialog::onFilterChanged,    this, hardFrom_->GetId());
+    Bind(wxEVT_SPINCTRL,             &DefaultRouteDialog::onFilterChanged,    this, hardTo_->GetId());
+    hardFrom_->Bind(wxEVT_TEXT, &DefaultRouteDialog::onFilterChanged, this);
+    hardTo_->Bind(wxEVT_TEXT, &DefaultRouteDialog::onFilterChanged, this);
 
     if (!canEdit_) {
         const wxString tip = "Только администратор может менять справочники.";
@@ -397,20 +459,128 @@ void DefaultRouteDialog::createControls() {
 
 void DefaultRouteDialog::reloadList() {
     if (!repo_.listAll(items_)) {
-        wxMessageBox("Не удалось загрузить справочные карты:\n" +
+        wxMessageBox("Не удалось загрузить шаблоны тех. карт:\n" +
                      wxString::FromUTF8(repo_.lastError()),
                      "Ошибка", wxOK | wxICON_ERROR, this);
         items_.clear();
     }
+    applyFilter();
+    applySort();
     fillList();
     updateButtons();
+}
+
+void DefaultRouteDialog::applyFilter() {
+    filtered_.clear();
+    const wxString pattern = searchCtrl_->GetValue().Trim().Trim(false).Lower();
+
+    int matId = 0;
+    const int msel = materialFilter_->GetSelection();
+    if (msel > 0 && msel <= static_cast<int>(visibleMaterials_.size()))
+        matId = visibleMaterials_[msel - 1].id;
+
+    wxString modeName;
+    const int nsel = modeFilter_->GetSelection();
+    if (nsel > 0 && nsel <= static_cast<int>(filterModeNames_.size()))
+        modeName = wxString::FromUTF8(filterModeNames_[nsel - 1]);
+
+    const int hardFrom = hardFrom_ ? hardFrom_->GetValue() : 0;
+    const int hardTo   = hardTo_ ? hardTo_->GetValue() : 0;
+
+    auto opModeName = [this](int opId) -> wxString {
+        if (opId <= 0) return wxEmptyString;
+        for (const auto& d : allDefaults_)
+            if (d.id == opId) return wxString::FromUTF8(d.mode_name);
+        return wxEmptyString;
+    };
+
+    for (const auto& r : items_) {
+        if (matId && r.material_id != matId) continue;
+
+        if (!modeName.IsEmpty()) {
+            bool match = false;
+            const int opIds[3] = { r.op1_id, r.op2_id, r.op3_id };
+            for (int k = 0; k < 3 && !match; ++k)
+                if (opModeName(opIds[k]) == modeName) match = true;
+            if (!match) continue;
+        }
+
+        if (hardFrom > 0 || hardTo > 0) {
+            const int lo = r.hard_min > 0 ? r.hard_min : 0;
+            const int hi = r.hard_max > 0 ? r.hard_max : 0;
+            if (lo == 0 && hi == 0) continue;      // твёрдость не задана
+            if (hardTo > 0 && lo > hardTo) continue;
+            if (hardFrom > 0 && hi < hardFrom) continue;
+        }
+
+        if (!pattern.IsEmpty()) {
+            const wxString hay = wxString::FromUTF8(r.name) + "\n" +
+                                 wxString::FromUTF8(r.purpose) + "\n" +
+                                 wxString::FromUTF8(r.notes) + "\n" +
+                                 wxString::FromUTF8(r.op1_name) + "\n" +
+                                 wxString::FromUTF8(r.op2_name) + "\n" +
+                                 wxString::FromUTF8(r.op3_name);
+            if (hay.Lower().Find(pattern) == wxNOT_FOUND) continue;
+        }
+        filtered_.push_back(r);
+    }
+}
+
+void DefaultRouteDialog::applySort() {
+    std::sort(filtered_.begin(), filtered_.end(),
+              [this](const DefaultRoute& a, const DefaultRoute& b) {
+        int cmp = 0;
+        switch (sortColumn_) {
+        case 0: cmp = a.material_name.compare(b.material_name); break;
+        case 1: cmp = a.name.compare(b.name); break;
+        case 2: {
+            const int ma = a.hard_min + a.hard_max;
+            const int mb = b.hard_min + b.hard_max;
+            cmp = (ma < mb) ? -1 : (ma > mb ? 1 : 0);
+            break;
+        }
+        case 3: {
+            const std::string oa = a.op1_name + "\x1F" + a.op2_name + "\x1F" + a.op3_name;
+            const std::string ob = b.op1_name + "\x1F" + b.op2_name + "\x1F" + b.op3_name;
+            cmp = oa.compare(ob);
+            break;
+        }
+        case 4: cmp = (a.hidden < b.hidden) ? -1 : (a.hidden > b.hidden ? 1 : 0); break;
+        default: cmp = 0; break;
+        }
+        // Вторичные ключи — чтобы порядок был однозначным (имена карт
+        // могут повторяться у разных марок)
+        if (cmp == 0) cmp = a.material_name.compare(b.material_name);
+        if (cmp == 0) cmp = a.name.compare(b.name);
+        if (cmp == 0) {
+            const int ka = a.hard_min + a.hard_max;
+            const int kb = b.hard_min + b.hard_max;
+            cmp = (ka < kb) ? -1 : (ka > kb ? 1 : 0);
+        }
+        if (cmp == 0) cmp = (a.id < b.id) ? -1 : (a.id > b.id ? 1 : 0);
+        return sortAsc_ ? (cmp < 0) : (cmp > 0);
+    });
 }
 
 void DefaultRouteDialog::fillList() {
     list_->DeleteAllItems();
 
+    wxString cols[] = { "Материал", "Название", "HRC", "Операции", "Скрыта" };
+    for (int i = 0; i < 5; ++i) {
+        wxString title = cols[i];
+        if (i == sortColumn_) {
+            title += " ";
+            title += wxString(wxUniChar(sortAsc_ ? 0x25B2 : 0x25BC));
+        }
+        wxListItem info;
+        info.SetMask(wxLIST_MASK_TEXT);
+        info.SetText(title);
+        info.SetColumn(i);
+        list_->SetColumn(i, info);
+    }
+
     long row = 0;
-    for (const auto& r : items_) {
+    for (const auto& r : filtered_) {
         long id = list_->InsertItem(row, wxString::FromUTF8(r.material_name));
         list_->SetItem(id, 1, wxString::FromUTF8(r.name));
 
@@ -451,23 +621,23 @@ void DefaultRouteDialog::updateButtons() {
 
 DefaultRoute* DefaultRouteDialog::selectedRoute() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return nullptr;
-    return &items_[sel];
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return nullptr;
+    return &filtered_[sel];
 }
 
 int DefaultRouteDialog::selectedId() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
-    return items_[sel].id;
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return 0;
+    return filtered_[sel].id;
 }
 
 // Выделить карту по id после перезагрузки списка и прокрутить к ней.
-// Строки в list_ идут в том же порядке, что и items_.
+// Строки в list_ идут в том же порядке, что и filtered_.
 void DefaultRouteDialog::selectById(int id, bool focus) {
     long row = -1;
     if (id > 0) {
-        for (size_t i = 0; i < items_.size(); ++i) {
-            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        for (size_t i = 0; i < filtered_.size(); ++i) {
+            if (filtered_[i].id == id) { row = static_cast<long>(i); break; }
         }
     }
 
@@ -611,10 +781,10 @@ void DefaultRouteDialog::onHide(wxCommandEvent&) {
     const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
     int neighborId = 0;
     if (sel >= 0) {
-        if (sel + 1 < static_cast<long>(items_.size()))
-            neighborId = items_[sel + 1].id;
+        if (sel + 1 < static_cast<long>(filtered_.size()))
+            neighborId = filtered_[sel + 1].id;
         else if (sel > 0)
-            neighborId = items_[sel - 1].id;
+            neighborId = filtered_[sel - 1].id;
     }
 
     if (!repo_.hide(r->id)) {
@@ -678,4 +848,36 @@ void DefaultRouteDialog::onItemActivated(wxListEvent&) {
     DefaultRoute copy = *r;
     EditDefaultRouteDialog dlg(this, copy, false, visibleMaterials_, allDefaults_, false);
     dlg.ShowModal();
+}
+
+void DefaultRouteDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
+    const int col = event.GetColumn();
+    if (col == sortColumn_) {
+        sortAsc_ = !sortAsc_;
+    } else {
+        sortColumn_ = col;
+        sortAsc_ = true;
+    }
+    applySort();
+    fillList();
+    selectById(keepId, false);
+}
+
+void DefaultRouteDialog::onSearchChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
+    applyFilter();
+    applySort();
+    fillList();
+    selectById(keepId, false);
+    updateButtons();
+}
+
+void DefaultRouteDialog::onFilterChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
+    applyFilter();
+    applySort();
+    fillList();
+    selectById(keepId, false);
+    updateButtons();
 }

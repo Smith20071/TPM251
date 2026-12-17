@@ -6,6 +6,7 @@
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/grid.h>
+#include <algorithm>
 
 // ============================================================
 //  Вспомогательный диалог: редактирование шаблона
@@ -307,7 +308,7 @@ DefaultDialog::DefaultDialog(wxWindow* parent,
                              ModeRepository&     modes,
                              CoolingRepository&  cooling,
                              bool canEdit)
-    : wxDialog(parent, wxID_ANY, "Справочник шаблонов (режимы по умолчанию)",
+    : wxDialog(parent, wxID_ANY, "Шаблоны рецептов",
                wxDefaultPosition, wxSize(1000, 600),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
@@ -325,8 +326,51 @@ DefaultDialog::DefaultDialog(wxWindow* parent,
 void DefaultDialog::createControls() {
     wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
+    // --- Поиск и фильтры ---
+    wxBoxSizer* filterRow = new wxBoxSizer(wxHORIZONTAL);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Поиск:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    searchCtrl_ = new wxTextCtrl(this, wxID_ANY);
+    searchCtrl_->SetToolTip("Поиск по подстроке: имя шаблона и примечание. Регистр не важен.");
+    filterRow->Add(searchCtrl_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Материал:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    materialFilter_ = new wxChoice(this, wxID_ANY);
+    materialFilter_->Append("Все");
+    materials_.listVisible(filterMaterials_);
+    for (const auto& m : filterMaterials_)
+        materialFilter_->Append(wxString::FromUTF8(m.name));
+    materialFilter_->SetSelection(0);
+    filterRow->Add(materialFilter_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Режим:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    modeFilter_ = new wxChoice(this, wxID_ANY);
+    modeFilter_->Append("Все");
+    modes_.listVisible(filterModes_);
+    for (const auto& m : filterModes_)
+        modeFilter_->Append(wxString::FromUTF8(m.name));
+    modeFilter_->SetSelection(0);
+    filterRow->Add(modeFilter_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Среда:"),
+                   0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    coolingFilter_ = new wxChoice(this, wxID_ANY);
+    coolingFilter_->Append("Все");
+    cooling_.listVisible(filterCoolings_);
+    for (const auto& c : filterCoolings_)
+        coolingFilter_->Append(wxString::FromUTF8(c.name));
+    coolingFilter_->SetSelection(0);
+    filterRow->Add(coolingFilter_, 0, wxALIGN_CENTER_VERTICAL);
+
+    v->Add(filterRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
+    list_->SetToolTip("Список шаблонов рецептов. Двойной клик — редактирование. "
+                      "Клик по заголовку — сортировка.");
     list_->AppendColumn("Имя шаблона", wxLIST_FORMAT_LEFT, 300);
     list_->AppendColumn("Материал",    wxLIST_FORMAT_LEFT, 150);
     list_->AppendColumn("Режим",       wxLIST_FORMAT_LEFT, 150);
@@ -360,6 +404,11 @@ void DefaultDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_SELECTED,   &DefaultDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_DESELECTED, &DefaultDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &DefaultDialog::onItemActivated,    this, list_->GetId());
+    Bind(wxEVT_LIST_COL_CLICK,       &DefaultDialog::onColumnClick,      this, list_->GetId());
+    Bind(wxEVT_TEXT,                 &DefaultDialog::onSearchChanged,    this, searchCtrl_->GetId());
+    Bind(wxEVT_CHOICE,               &DefaultDialog::onFilterChanged,    this, materialFilter_->GetId());
+    Bind(wxEVT_CHOICE,               &DefaultDialog::onFilterChanged,    this, modeFilter_->GetId());
+    Bind(wxEVT_CHOICE,               &DefaultDialog::onFilterChanged,    this, coolingFilter_->GetId());
 
     updateButtons();
 
@@ -380,9 +429,76 @@ void DefaultDialog::reloadList() {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         items_.clear();
     }
-    list_->DeleteAllItems();
-    long i = 0;
+    applyFilter();
+    applySort();
+    fillList();
+    updateButtons();
+}
+
+void DefaultDialog::applyFilter() {
+    filtered_.clear();
+    const wxString pattern = searchCtrl_->GetValue().Trim().Trim(false).Lower();
+
+    int matId = 0, modeId = 0, coolId = 0;
+    const int msel = materialFilter_->GetSelection();
+    if (msel > 0 && msel <= static_cast<int>(filterMaterials_.size()))
+        matId = filterMaterials_[msel - 1].id;
+    const int msel2 = modeFilter_->GetSelection();
+    if (msel2 > 0 && msel2 <= static_cast<int>(filterModes_.size()))
+        modeId = filterModes_[msel2 - 1].id;
+    const int csel = coolingFilter_->GetSelection();
+    if (csel > 0 && csel <= static_cast<int>(filterCoolings_.size()))
+        coolId = filterCoolings_[csel - 1].id;
+
     for (const auto& d : items_) {
+        if (matId  && d.material_id != matId)  continue;
+        if (modeId && d.mode_id     != modeId) continue;
+        if (coolId && d.cooling_id  != coolId) continue;
+        if (!pattern.IsEmpty()) {
+            const wxString hay = wxString::FromUTF8(d.name) + "\n" +
+                                 wxString::FromUTF8(d.notes);
+            if (hay.Lower().Find(pattern) == wxNOT_FOUND) continue;
+        }
+        filtered_.push_back(d);
+    }
+}
+
+void DefaultDialog::applySort() {
+    std::sort(filtered_.begin(), filtered_.end(), [this](const Default& a, const Default& b) {
+        int cmp = 0;
+        switch (sortColumn_) {
+        case 0: cmp = a.name.compare(b.name); break;
+        case 1: cmp = a.material_name.compare(b.material_name); break;
+        case 2: cmp = a.mode_name.compare(b.mode_name); break;
+        case 3: cmp = a.cooling_name.compare(b.cooling_name); break;
+        case 4: cmp = (a.hidden < b.hidden) ? -1 : (a.hidden > b.hidden ? 1 : 0); break;
+        default: cmp = 0; break;
+        }
+        if (cmp == 0) cmp = a.name.compare(b.name);
+        if (cmp == 0) cmp = (a.id < b.id) ? -1 : (a.id > b.id ? 1 : 0);
+        return sortAsc_ ? (cmp < 0) : (cmp > 0);
+    });
+}
+
+void DefaultDialog::fillList() {
+    list_->DeleteAllItems();
+
+    wxString cols[] = { "Имя шаблона", "Материал", "Режим", "Среда", "Скрыт" };
+    for (int i = 0; i < 5; ++i) {
+        wxString title = cols[i];
+        if (i == sortColumn_) {
+            title += " ";
+            title += wxString(wxUniChar(sortAsc_ ? 0x25B2 : 0x25BC));
+        }
+        wxListItem info;
+        info.SetMask(wxLIST_MASK_TEXT);
+        info.SetText(title);
+        info.SetColumn(i);
+        list_->SetColumn(i, info);
+    }
+
+    long i = 0;
+    for (const auto& d : filtered_) {
         long row = list_->InsertItem(i, wxString::FromUTF8(d.name));
         list_->SetItem(row, 1, wxString::FromUTF8(d.material_name));
         list_->SetItem(row, 2, wxString::FromUTF8(d.mode_name));
@@ -391,7 +507,6 @@ void DefaultDialog::reloadList() {
         if (d.hidden) list_->SetItemTextColour(row, wxColour(150, 150, 150));
         ++i;
     }
-    updateButtons();
 }
 
 void DefaultDialog::updateButtons() {
@@ -404,23 +519,23 @@ void DefaultDialog::updateButtons() {
 
 Default* DefaultDialog::selectedDefault() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return nullptr;
-    return &items_[sel];
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return nullptr;
+    return &filtered_[sel];
 }
 
 int DefaultDialog::selectedId() {
     long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (sel < 0 || static_cast<size_t>(sel) >= items_.size()) return 0;
-    return items_[sel].id;
+    if (sel < 0 || static_cast<size_t>(sel) >= filtered_.size()) return 0;
+    return filtered_[sel].id;
 }
 
 // Выделить шаблон по id после перезагрузки списка и прокрутить к нему.
-// Строки в list_ идут в том же порядке, что и items_.
+// Строки в list_ идут в том же порядке, что и filtered_.
 void DefaultDialog::selectById(int id, bool focus) {
     long row = -1;
     if (id > 0) {
-        for (size_t i = 0; i < items_.size(); ++i) {
-            if (items_[i].id == id) { row = static_cast<long>(i); break; }
+        for (size_t i = 0; i < filtered_.size(); ++i) {
+            if (filtered_[i].id == id) { row = static_cast<long>(i); break; }
         }
     }
 
@@ -495,10 +610,10 @@ void DefaultDialog::onHide(wxCommandEvent&) {
     const long sel = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
     int neighborId = 0;
     if (sel >= 0) {
-        if (sel + 1 < static_cast<long>(items_.size()))
-            neighborId = items_[sel + 1].id;
+        if (sel + 1 < static_cast<long>(filtered_.size()))
+            neighborId = filtered_[sel + 1].id;
         else if (sel > 0)
-            neighborId = items_[sel - 1].id;
+            neighborId = filtered_[sel - 1].id;
     }
 
     if (!repo_.hide(d->id)) {
@@ -541,4 +656,36 @@ void DefaultDialog::onItemActivated(wxListEvent&) {
     if (!canEdit_) return;
     wxCommandEvent dummy;
     onEdit(dummy);
+}
+
+void DefaultDialog::onColumnClick(wxListEvent& event) {
+    const int keepId = selectedId();
+    const int col = event.GetColumn();
+    if (col == sortColumn_) {
+        sortAsc_ = !sortAsc_;
+    } else {
+        sortColumn_ = col;
+        sortAsc_ = true;
+    }
+    applySort();
+    fillList();
+    selectById(keepId, false);
+}
+
+void DefaultDialog::onSearchChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
+    applyFilter();
+    applySort();
+    fillList();
+    selectById(keepId, false);
+    updateButtons();
+}
+
+void DefaultDialog::onFilterChanged(wxCommandEvent&) {
+    const int keepId = selectedId();
+    applyFilter();
+    applySort();
+    fillList();
+    selectById(keepId, false);
+    updateButtons();
 }
