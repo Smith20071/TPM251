@@ -54,6 +54,7 @@ private:
     void onFilterChanged(wxCommandEvent&);
     void onColumnClick(wxListEvent&);
     void onExport(wxCommandEvent&);
+    void onPrint(wxCommandEvent&);
 
     RouteRepository&        repo_;
     PartRepository&         parts_;
@@ -84,6 +85,7 @@ private:
     wxButton*   btnLoad_;
     wxButton*   btnClose_;
     wxButton*   btnExport_ = nullptr;
+    wxButton*   btnPrint_  = nullptr;
     bool        exportMode_ = false;
 
     int  sortColumn_ = 0;

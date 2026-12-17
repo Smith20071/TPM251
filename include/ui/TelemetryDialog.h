@@ -25,10 +25,14 @@ public:
 private:
     void createControls();
 
-    void applyRange();               // перечитать точки по текущему диапазону
+    void applyRange(bool resetView = true);  // перечитать точки по текущему диапазону
     void loadIncremental();          // догрузить новые точки (если в live-режиме)
     void rebuildView();
     void rebuildOverview();
+    void updateOverviewWindow();     // передать в обзорную полосу границы окна
+    void centerViewAt(const wxDateTime& center); // поставить окно на это время
+    void clampViewEnd();             // окно не выходит за «С–По»
+    wxTimeSpan effectiveWindow() const; // ширина окна с учётом длины периода
     void updateNavigation();
     bool isLiveRange() const;        // «По» близко к now
 
@@ -46,8 +50,7 @@ private:
     wxDateTime getRangeFrom() const;
     wxDateTime getRangeTo() const;
 
-    // Начало видимого окна: не выходит за загруженный диапазон,
-    // иначе при коротком диапазоне график показывал только правый край
+    // Границы видимого окна: правый край двигается внутри периода «С–По»
     wxDateTime viewFrom() const;
 
     TelemetryRepository& repo_;
@@ -61,6 +64,7 @@ private:
 
     wxDateTime rangeFrom_;
     wxDateTime rangeTo_;
+    wxDateTime viewEnd_;             // правый край окна просмотра
     int        windowMinutes_ = 10;
     wxDateTime lastLoadedTime_;
 

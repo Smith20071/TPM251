@@ -6,7 +6,9 @@ bool SettingsRepository::load(AppSettings& out) {
         "SELECT poll_interval_sec, confirm_start, last_user_name, "
         "       last_layout, last_device_id, telemetry_scale, close_action, "
         "       history_depth_days, sound_enabled, sound_duration_sec, sound_volume, "
-        "       window_x, window_y, window_width, window_height "
+        "       window_x, window_y, window_width, window_height, "
+        "       update_url, update_mode, update_last_check, update_last_run_version, "
+        "       update_pending_version, update_pending_changes "
         "FROM app_settings WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -47,6 +49,19 @@ bool SettingsRepository::load(AppSettings& out) {
     out.window_width  = sqlite3_column_int(stmt, 13);
     out.window_height = sqlite3_column_int(stmt, 14);
 
+    auto textCol = [&](int idx) -> std::string {
+        const unsigned char* t = sqlite3_column_text(stmt, idx);
+        return t ? reinterpret_cast<const char*>(t) : "";
+    };
+    out.update_url = textCol(15);
+    out.update_mode = textCol(16);
+    if (out.update_mode != "never" && out.update_mode != "weekly")
+        out.update_mode = "start";
+    out.update_last_check = sqlite3_column_int64(stmt, 17);
+    out.update_last_run_version = textCol(18);
+    out.update_pending_version = textCol(19);
+    out.update_pending_changes = textCol(20);
+
     sqlite3_finalize(stmt);
     return true;
 }
@@ -58,7 +73,9 @@ bool SettingsRepository::save(const AppSettings& s) {
         "  poll_interval_sec = ?, confirm_start = ?, last_user_name = ?, "
         "  last_layout = ?, last_device_id = ?, telemetry_scale = ?, close_action = ?, "
         "  history_depth_days = ?, sound_enabled = ?, sound_duration_sec = ?, sound_volume = ?, "
-        "  window_x = ?, window_y = ?, window_width = ?, window_height = ? "
+        "  window_x = ?, window_y = ?, window_width = ?, window_height = ?, "
+        "  update_url = ?, update_mode = ?, update_last_check = ?, update_last_run_version = ?, "
+        "  update_pending_version = ?, update_pending_changes = ? "
         "WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -86,6 +103,14 @@ bool SettingsRepository::save(const AppSettings& s) {
     sqlite3_bind_int (stmt, 13, s.window_y);
     sqlite3_bind_int (stmt, 14, s.window_width);
     sqlite3_bind_int (stmt, 15, s.window_height);
+    sqlite3_bind_text(stmt, 16, s.update_url.c_str(), -1, SQLITE_TRANSIENT);
+    const std::string mode = (s.update_mode == "never" || s.update_mode == "weekly")
+                                 ? s.update_mode : std::string("start");
+    sqlite3_bind_text(stmt, 17, mode.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 18, s.update_last_check);
+    sqlite3_bind_text(stmt, 19, s.update_last_run_version.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 20, s.update_pending_version.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 21, s.update_pending_changes.c_str(), -1, SQLITE_TRANSIENT);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

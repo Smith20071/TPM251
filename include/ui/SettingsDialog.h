@@ -33,4 +33,8 @@ private:
     wxCheckBox* soundEnabledCheck_;
     wxSpinCtrl* soundDurationCtrl_;
     wxSpinCtrl* soundVolumeCtrl_;
+
+    // Обновления программы
+    wxTextCtrl* updateUrlCtrl_;
+    wxChoice*   updateModeChoice_;
 };

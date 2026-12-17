@@ -14,15 +14,17 @@ CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -mthreads -DNDEBUG -D_UNICODE -DUNICODE
 CPPFLAGS := -Iinclude \
             -IC:/wxWidgets/include \
             -IC:/wxWidgets/lib/gcc_lib/mswu \
-            -Ithird_party/sqlite
+            -Ithird_party/sqlite \
+            -Ithird_party \
+            -Ithird_party/wxpdfdoc/include
 
 # --- Линковка -----------------------------------------------
 LDFLAGS  := -mwindows -static -static-libgcc -static-libstdc++ \
             -LC:/wxWidgets/lib/gcc_lib
-LIBS     := -lwxmsw32u_html -lwxmsw32u_core -lwxbase32u \
+LIBS     := -lwxmsw32u_html -lwxmsw32u_core -lwxbase32u_xml -lwxbase32u_net -lwxbase32u \
             -lwxpng -lwxjpeg -lwxtiff -lwxzlib -lwxregexu -lwxexpat \
             -lcomctl32 -lole32 -loleaut32 -luuid -lshlwapi \
-            -lws2_32 -lwinmm -lgdi32 -luser32 -lshell32 \
+            -lws2_32 -lwinmm -lgdi32 -lgdiplus -lmsimg32 -luser32 -lshell32 \
             -lkernel32 -ladvapi32 -luxtheme -lversion -lwinspool -loleacc
 
 # --- Каталоги -----------------------------------------------
@@ -41,7 +43,11 @@ SRC_CPP := $(wildcard src/*.cpp) \
 
 SRC_C   := $(wildcard $(THIRD_DIR)/sqlite/sqlite3.c)
 
+WXPDF_CPP := $(wildcard $(THIRD_DIR)/wxpdfdoc/src/*.cpp) \
+             $(wildcard $(THIRD_DIR)/wxpdfdoc/src/crypto/*.cpp)
+
 OBJ     := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(SRC_CPP)) \
+           $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(WXPDF_CPP)) \
            $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRC_C))
 
 # --- Файлы зависимостей (.d) от заголовков ------------------

@@ -1,10 +1,11 @@
 #include "ui/SettingsDialog.h"
 #include "utils/WindowState.h"
 #include "services/EventLog.h"
+#include <algorithm>
 
 SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     : wxDialog(parent, wxID_ANY, "Общие настройки",
-               wxDefaultPosition, wxSize(520, 460),
+               wxDefaultPosition, wxSize(640, 680),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
 {
@@ -18,7 +19,7 @@ SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     createControls();
     fillControls();
     WindowState::attach(this, "dlg.settings",
-                        wxSize(520, 460), wxSize(480, 400));
+                        wxSize(640, 680), wxSize(620, 620));
 }
 
 void SettingsDialog::createControls() {
@@ -108,6 +109,45 @@ void SettingsDialog::createControls() {
 
     v->Add(soundBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
+    // --- Секция «Обновления программы» ---
+    wxStaticBoxSizer* updateBox = new wxStaticBoxSizer(wxVERTICAL, this,
+        "Обновления программы");
+
+    updateBox->Add(new wxStaticText(this, wxID_ANY,
+                       "Адрес публичной папки Яндекс.Диска:"),
+                   0, wxLEFT | wxRIGHT | wxTOP, 6);
+    updateUrlCtrl_ = new wxTextCtrl(this, wxID_ANY);
+    updateUrlCtrl_->SetHint("https://disk.yandex.ru/d/...");
+    updateUrlCtrl_->SetToolTip(
+        "Ссылка на публичную папку с подпапками версий (например, 0.4.0).\n"
+        "Пустое поле — автоматическая проверка отключена.");
+    updateBox->Add(updateUrlCtrl_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+
+    wxBoxSizer* updateModeRow = new wxBoxSizer(wxHORIZONTAL);
+    updateModeRow->Add(new wxStaticText(this, wxID_ANY, "Проверять обновления:"),
+                       0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+    updateModeChoice_ = new wxChoice(this, wxID_ANY);
+    updateModeChoice_->Append("При старте программы");
+    updateModeChoice_->Append("Раз в неделю");
+    updateModeChoice_->Append("Никогда");
+    updateModeChoice_->SetToolTip(
+        "«При старте программы» — проверять при каждом запуске.\n"
+        "«Раз в неделю» — не чаще одного раза в 7 суток.\n"
+        "«Никогда» — только вручную из меню «Справка».");
+    updateModeRow->Add(updateModeChoice_, 1, wxALIGN_CENTER_VERTICAL);
+    updateBox->Add(updateModeRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+
+    wxStaticText* updateHint = new wxStaticText(this, wxID_ANY,
+        "Ручная проверка всегда доступна: «Справка» - «Проверить обновления…».");
+    wxFont uf = updateHint->GetFont();
+    uf.SetPointSize(std::max(7, uf.GetPointSize() - 1));
+    updateHint->SetFont(uf);
+    updateHint->SetForegroundColour(wxColour(120, 120, 120));
+    updateHint->Wrap(480);
+    updateBox->Add(updateHint, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, 6);
+
+    v->Add(updateBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
     wxStaticText* hint = new wxStaticText(this, wxID_ANY,
         "Период опроса общий для всех печей. Параметры подключения "
         "каждой печи настраиваются в разделе «Настройки - Устройства».");
@@ -115,6 +155,7 @@ void SettingsDialog::createControls() {
     f.SetStyle(wxFONTSTYLE_ITALIC);
     hint->SetFont(f);
     hint->SetForegroundColour(wxColour(120, 120, 120));
+    hint->Wrap(480);
     v->Add(hint, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
@@ -144,6 +185,12 @@ void SettingsDialog::fillControls() {
     soundDurationCtrl_->SetValue(settings_.sound_duration_sec > 0
                                  ? settings_.sound_duration_sec : 300);
     soundVolumeCtrl_->SetValue(settings_.sound_volume);
+
+    updateUrlCtrl_->SetValue(wxString::FromUTF8(settings_.update_url));
+    int mode = 0;   // при старте
+    if (settings_.update_mode == "weekly") mode = 1;
+    else if (settings_.update_mode == "never") mode = 2;
+    updateModeChoice_->SetSelection(mode);
 }
 
 bool SettingsDialog::collectSettings() {
@@ -155,6 +202,28 @@ bool SettingsDialog::collectSettings() {
     settings_.sound_enabled      = soundEnabledCheck_->GetValue();
     settings_.sound_duration_sec = soundDurationCtrl_->GetValue();
     settings_.sound_volume       = soundVolumeCtrl_->GetValue();
+
+    wxString url = updateUrlCtrl_->GetValue();
+    url.Trim(true);
+    url.Trim(false);
+    const std::string urlUtf8 = url.utf8_string();
+    if (urlUtf8.size() > 2048 ||
+        (!urlUtf8.empty() &&
+         urlUtf8.compare(0, 8, "https://") != 0 &&
+         urlUtf8.compare(0, 7, "http://") != 0)) {
+        wxMessageBox(
+            "Адрес папки обновлений должен начинаться с https:// или http://.\n"
+            "Например: https://disk.yandex.ru/d/xxxxxxxx",
+            "Обновления программы", wxOK | wxICON_WARNING, this);
+        updateUrlCtrl_->SetFocus();
+        return false;
+    }
+    settings_.update_url = urlUtf8;
+    switch (updateModeChoice_->GetSelection()) {
+        case 1: settings_.update_mode = "weekly"; break;
+        case 2: settings_.update_mode = "never";  break;
+        default: settings_.update_mode = "start"; break;
+    }
     // Остальные поля (last_user_name, last_device_id, window_x/y/w/h)
     // не редактируются здесь и сохраняются такими, какими были загружены.
 
@@ -174,6 +243,8 @@ void SettingsDialog::onSave(wxCommandEvent&) {
     EventLog::diff("Период опроса",       oldSettings_.poll_interval_sec, settings_.poll_interval_sec, ch);
     EventLog::diff("Подтверждать запуск", oldSettings_.confirm_start,     settings_.confirm_start,     ch);
     EventLog::diff("Раскладка",           oldSettings_.last_layout,       settings_.last_layout,       ch);
+    EventLog::diff("Адрес обновлений",    oldSettings_.update_url,        settings_.update_url,        ch);
+    EventLog::diff("Режим обновлений",    oldSettings_.update_mode,       settings_.update_mode,       ch);
     if (!ch.IsEmpty())
         EventLog::write(EventType::SettingsUpdated, ch);
 

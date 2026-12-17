@@ -239,7 +239,13 @@ CREATE TABLE app_settings (
     window_x           INTEGER NOT NULL DEFAULT -1,
     window_y           INTEGER NOT NULL DEFAULT -1,
     window_width       INTEGER NOT NULL DEFAULT 900,
-    window_height      INTEGER NOT NULL DEFAULT 650
+    window_height      INTEGER NOT NULL DEFAULT 650,
+    update_url         TEXT    NOT NULL DEFAULT 'https://disk.yandex.ru/d/rlLCFFazr-DsmA',
+    update_mode        TEXT    NOT NULL DEFAULT 'start',
+    update_last_check  INTEGER NOT NULL DEFAULT 0,
+    update_last_run_version TEXT NOT NULL DEFAULT '',
+    update_pending_version  TEXT NOT NULL DEFAULT '',
+    update_pending_changes  TEXT NOT NULL DEFAULT ''
 );
 
 INSERT INTO app_settings (id) VALUES (1);
@@ -739,6 +745,20 @@ bool Database::initSchema() {
 
     // 2f. Каналы связи (RTU/TCP) + перенос старых host/port в каналы
     if (!ensureConnections(db_)) return false;
+
+    // 2g. Настройки онлайн-обновлений (в базах прежних версий этих колонок нет)
+    {
+        struct { const char* column; const char* ddl; } cols[] = {
+            { "update_url", "update_url TEXT NOT NULL DEFAULT 'https://disk.yandex.ru/d/rlLCFFazr-DsmA'" },
+            { "update_mode", "update_mode TEXT NOT NULL DEFAULT 'start'" },
+            { "update_last_check", "update_last_check INTEGER NOT NULL DEFAULT 0" },
+            { "update_last_run_version", "update_last_run_version TEXT NOT NULL DEFAULT ''" },
+            { "update_pending_version", "update_pending_version TEXT NOT NULL DEFAULT ''" },
+            { "update_pending_changes", "update_pending_changes TEXT NOT NULL DEFAULT ''" },
+        };
+        for (const auto& c : cols)
+            if (!ensureColumn(db_, "app_settings", c.column, c.ddl)) return false;
+    }
 
     // 3. Заполнение event_types, если пусто
     {

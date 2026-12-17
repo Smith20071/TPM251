@@ -1,0 +1,453 @@
+#include "ui/UpdateDialog.h"
+#include "Version.h"
+#include "services/UpdateInstaller.h"
+#include "utils/Logger.h"
+
+#include <wx/gauge.h>
+#include <wx/timer.h>
+
+#include <algorithm>
+
+namespace {
+
+wxString sizeText(long long bytes) {
+    return wxString::Format("%.1f МБ", static_cast<double>(bytes) / (1024.0 * 1024.0));
+}
+
+wxString changesText(const std::vector<std::string>& changes) {
+    wxString s;
+    for (const auto& item : changes)
+        s += wxString("• ") + wxString::FromUTF8(item) + "\n";
+    return s;
+}
+
+} // namespace
+
+UpdateDialog::UpdateDialog(wxWindow* parent, const std::string& publicUrl)
+    : wxDialog(parent, wxID_ANY, "Обновление HeatControl",
+               wxDefaultPosition, wxSize(620, 470),
+               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+    , publicUrl_(publicUrl)
+    , currentVersion_(heatcontrol::kAppVersion)
+    , state_(State::Checking)
+{
+    buildUi();
+    refreshUi();
+    CentreOnParent();
+    CallAfter([this]() { startCheck(); });
+}
+
+UpdateDialog::UpdateDialog(wxWindow* parent, const std::string& publicUrl,
+                           const updates::CheckResult& found)
+    : wxDialog(parent, wxID_ANY, "Обновление HeatControl",
+               wxDefaultPosition, wxSize(620, 470),
+               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+    , publicUrl_(publicUrl)
+    , currentVersion_(found.currentVersion.empty() ? heatcontrol::kAppVersion
+                                                   : found.currentVersion)
+    , manifest_(found.latest)
+    , state_(found.available && !found.latest.version.empty()
+                 ? State::Available : State::UpToDate)
+{
+    buildUi();
+    refreshUi();
+    CentreOnParent();
+}
+
+UpdateDialog::~UpdateDialog() {
+    if (timer_) {
+        timer_->Stop();
+        delete timer_;
+        timer_ = nullptr;
+    }
+    cleanupStaged();
+}
+
+void UpdateDialog::buildUi() {
+    SetMinSize(wxSize(560, 400));
+
+    wxBoxSizer* root = new wxBoxSizer(wxVERTICAL);
+
+    title_ = new wxStaticText(this, wxID_ANY, "");
+    wxFont titleFont = title_->GetFont();
+    titleFont.SetPointSize(titleFont.GetPointSize() + 3);
+    titleFont.SetWeight(wxFONTWEIGHT_BOLD);
+    title_->SetFont(titleFont);
+    root->Add(title_, 0, wxLEFT | wxRIGHT | wxTOP, 14);
+
+    details_ = new wxTextCtrl(this, wxID_ANY, "",
+                              wxDefaultPosition, wxDefaultSize,
+                              wxTE_MULTILINE | wxTE_READONLY);
+    details_->SetMinSize(wxSize(-1, 190));
+    root->Add(details_, 1, wxEXPAND | wxALL, 12);
+
+    gauge_ = new wxGauge(this, wxID_ANY, 100);
+    gauge_->SetMinSize(wxSize(-1, 18));
+    gauge_->Hide();
+    root->Add(gauge_, 0, wxEXPAND | wxLEFT | wxRIGHT, 14);
+
+    progressLabel_ = new wxStaticText(this, wxID_ANY, "");
+    progressLabel_->Hide();
+    root->Add(progressLabel_, 0, wxLEFT | wxRIGHT | wxTOP, 14);
+
+    wxBoxSizer* buttons = new wxBoxSizer(wxHORIZONTAL);
+    buttons->AddStretchSpacer();
+    secondaryBtn_ = new wxButton(this, wxID_CANCEL, "Закрыть");
+    primaryBtn_ = new wxButton(this, wxID_OK, "OK");
+    buttons->Add(secondaryBtn_, 0, wxRIGHT, 8);
+    buttons->Add(primaryBtn_, 0);
+    root->Add(buttons, 0, wxEXPAND | wxALL, 14);
+
+    SetSizer(root);
+
+    Bind(wxEVT_BUTTON, &UpdateDialog::onPrimary, this, wxID_OK);
+    Bind(wxEVT_BUTTON, &UpdateDialog::onSecondary, this, wxID_CANCEL);
+    Bind(wxEVT_CLOSE_WINDOW, &UpdateDialog::onCloseWindow, this);
+    Bind(wxEVT_CHAR_HOOK, &UpdateDialog::onCharHook, this);
+
+    timer_ = new wxTimer(this);
+    Bind(wxEVT_TIMER, &UpdateDialog::onTimer, this, timer_->GetId());
+}
+
+void UpdateDialog::refreshUi() {
+    if (timer_) timer_->Stop();
+    gauge_->Hide();
+    progressLabel_->Hide();
+    primaryBtn_->Hide();
+    secondaryBtn_->Enable(true);
+    secondaryBtn_->SetLabel("Закрыть");
+    primaryBtn_->SetLabel("OK");
+
+    switch (state_) {
+        case State::Checking:
+            title_->SetLabel("Проверка обновлений");
+            details_->SetValue(
+                wxString("Проверяем публичную папку обновлений...\n\nАдрес:\n")
+                + wxString::FromUTF8(publicUrl_));
+            gauge_->Show();
+            gauge_->SetRange(100);
+            gauge_->Pulse();
+            secondaryBtn_->SetLabel("Отмена");
+            secondaryBtn_->Enable(!service_.IsCancelling());
+            if (timer_) timer_->Start(100);
+            break;
+
+        case State::Available: {
+            title_->SetLabel(wxString("Доступно обновление ") +
+                             wxString::FromUTF8(manifest_.version));
+            wxString text = wxString("Установлена версия: ") +
+                            wxString::FromUTF8(currentVersion_) + "\n" +
+                            wxString("Новая версия: ") +
+                            wxString::FromUTF8(manifest_.version) +
+                            "\n\nЧто нового:\n" + changesText(manifest_.changes) +
+                            "\nРазмер файла: " + sizeText(manifest_.size);
+            details_->SetValue(text);
+            primaryBtn_->SetLabel("Скачать и установить");
+            primaryBtn_->Show();
+            secondaryBtn_->SetLabel("Позже");
+            break;
+        }
+
+        case State::Downloading: {
+            title_->SetLabel(wxString("Загрузка обновления ") +
+                             wxString::FromUTF8(manifest_.version));
+            details_->SetValue(
+                wxString("Скачивание HeatControl.exe из публичной папки...\n\n") +
+                wxString("Пожалуйста, подождите. Загрузку можно отменить."));
+            gauge_->Show();
+            gauge_->SetRange(100);
+            gauge_->SetValue(0);
+            progressLabel_->Show();
+            updateProgressLabel();
+            secondaryBtn_->SetLabel("Отмена");
+            secondaryBtn_->Enable(!service_.IsCancelling());
+            if (timer_) timer_->Start(100);
+            break;
+        }
+
+        case State::Confirming:
+            title_->SetLabel("Обновление готово к установке");
+            details_->SetValue(
+                wxString("Обновление ") +
+                wxString::FromUTF8(manifest_.version) +
+                wxString(" скачано и проверено (размер и SHA-256 совпадают).\n\n"
+                         "Установить сейчас?\n\n"
+                         "Программа будет закрыта, файл HeatControl.exe заменён,\n"
+                         "и новая версия запустится автоматически.\n"
+                         "Папка data/ и настройки не изменятся.\n"
+                         "Старый exe сохранится рядом как HeatControl.exe.old."));
+            primaryBtn_->SetLabel("Установить и перезапустить");
+            primaryBtn_->Show();
+            secondaryBtn_->SetLabel("Позже");
+            break;
+
+        case State::Error:
+            title_->SetLabel(retryKind_ == RetryKind::Check
+                                 ? wxString("Не удалось проверить обновления")
+                                 : wxString("Не удалось выполнить обновление"));
+            details_->SetValue(wxString::FromUTF8(lastError_));
+            if (retryKind_ != RetryKind::None) {
+                primaryBtn_->SetLabel("Повторить");
+                primaryBtn_->Show();
+            }
+            secondaryBtn_->SetLabel("Закрыть");
+            break;
+
+        case State::UpToDate:
+            title_->SetLabel("Обновления не найдены");
+            if (manifest_.version.empty()) {
+                details_->SetValue(
+                    wxString("На сервере пока нет описания доступных обновлений.\n\n") +
+                    wxString("Установленная версия: ") +
+                    wxString::FromUTF8(currentVersion_) + ".");
+            } else {
+                details_->SetValue(
+                    wxString("Установлена последняя версия: ") +
+                    wxString::FromUTF8(currentVersion_) +
+                    wxString(".\n\nНа сервере: ") +
+                    wxString::FromUTF8(manifest_.version) + ".");
+            }
+            secondaryBtn_->SetLabel("Закрыть");
+            break;
+    }
+
+    Layout();
+}
+
+void UpdateDialog::startCheck() {
+    state_ = State::Checking;
+    closingAfterCancel_ = false;
+    refreshUi();
+    Logger::info(wxString("Обновления: ручная проверка ") +
+                 wxString::FromUTF8(publicUrl_));
+    if (!service_.CheckForUpdate(publicUrl_, currentVersion_,
+            [this](const updates::CheckResult& r) { onCheck(r); })) {
+        showError(service_.lastError(), RetryKind::Check);
+    }
+}
+
+void UpdateDialog::onCheck(const updates::CheckResult& result) {
+    if (!result.ok) {
+        if (closingAfterCancel_) {
+            EndModal(wxID_CANCEL);
+            return;
+        }
+        showError(result.error, RetryKind::Check);
+        return;
+    }
+    closingAfterCancel_ = false;
+    currentVersion_ = result.currentVersion.empty() ? currentVersion_
+                                                    : result.currentVersion;
+    manifest_ = result.latest;
+    if (result.available && !manifest_.version.empty()) {
+        state_ = State::Available;
+        Logger::info(wxString("Обновления: доступна версия ") +
+                     wxString::FromUTF8(manifest_.version));
+    } else {
+        state_ = State::UpToDate;
+        Logger::info(wxString("Обновления: доступных обновлений нет (версия ") +
+                     wxString::FromUTF8(currentVersion_) + ")");
+    }
+    refreshUi();
+}
+
+void UpdateDialog::startDownload() {
+    if (manifest_.version.empty()) {
+        showError("Не выбрано обновление для скачивания", RetryKind::None);
+        return;
+    }
+    downloadFile_ = updates::UpdateTempDir() + wxFILE_SEP_PATH +
+                    wxString::FromUTF8(manifest_.version) + wxFILE_SEP_PATH +
+                    wxString::FromUTF8(manifest_.exe);
+    closingAfterCancel_ = false;
+    state_ = State::Downloading;
+    refreshUi();
+    Logger::info(wxString("Обновления: скачивание ") +
+                 wxString::FromUTF8(manifest_.version));
+    if (!service_.Download(publicUrl_, manifest_, downloadFile_.utf8_string(),
+            [this](bool ok, const std::string& path, const std::string& error) {
+                onDownload(ok, path, error);
+            })) {
+        showError(service_.lastError(), RetryKind::Download);
+    }
+}
+
+void UpdateDialog::onDownload(bool ok, const std::string& path,
+                              const std::string& error) {
+    if (!ok) {
+        if (closingAfterCancel_) {
+            Logger::info("Обновления: загрузка отменена пользователем");
+            EndModal(wxID_CANCEL);
+            return;
+        }
+        Logger::error(wxString("Обновления: ошибка загрузки: ") +
+                      wxString::FromUTF8(error));
+        showError(error, RetryKind::Download);
+        return;
+    }
+    closingAfterCancel_ = false;
+
+    const wxString downloaded = wxString::FromUTF8(path);
+    wxString staged, stageError;
+    if (!updates::StageUpdate(downloaded, updates::CurrentExePath(), manifest_,
+                              staged, stageError)) {
+        Logger::error("Обновления: " + stageError);
+        showError(stageError.utf8_string(), RetryKind::None);
+        return;
+    }
+    wxRemoveFile(downloaded);
+    stagedExe_ = staged;
+    state_ = State::Confirming;
+    Logger::info(wxString("Обновления: файл проверен и подготовлен ") + staged);
+    refreshUi();
+}
+
+void UpdateDialog::showError(const std::string& utf8Error, RetryKind retry) {
+    lastError_ = utf8Error;
+    retryKind_ = retry;
+    state_ = State::Error;
+    refreshUi();
+}
+
+void UpdateDialog::onPrimary(wxCommandEvent&) {
+    switch (state_) {
+        case State::Available:
+            startDownload();
+            break;
+        case State::Confirming:
+            approved_ = manifest_;
+            installRequested_ = true;
+            EndModal(wxID_OK);
+            break;
+        case State::Error:
+            if (retryKind_ == RetryKind::Check) startCheck();
+            else if (retryKind_ == RetryKind::Download) startDownload();
+            break;
+        default:
+            break;
+    }
+}
+
+void UpdateDialog::onSecondary(wxCommandEvent&) {
+    if (state_ == State::Checking || state_ == State::Downloading) {
+        cancelActive();
+        return;
+    }
+    requestClose();
+}
+
+void UpdateDialog::cancelActive() {
+    if (!service_.IsBusy()) return;
+    closingAfterCancel_ = true;
+    secondaryBtn_->Enable(false);
+    secondaryBtn_->SetLabel("Отмена...");
+    service_.Cancel();
+}
+
+void UpdateDialog::requestClose() {
+    if (service_.IsBusy()) {
+        cancelActive();
+        return;
+    }
+    cleanupStaged();
+    if (IsModal()) EndModal(wxID_CANCEL);
+    else Destroy();
+}
+
+void UpdateDialog::cleanupStaged() {
+    if (installRequested_ || stagedExe_.empty()) return;
+    if (wxFileExists(stagedExe_)) wxRemoveFile(stagedExe_);
+    stagedExe_.clear();
+}
+
+void UpdateDialog::updateProgressLabel() {
+    const long long received = service_.BytesReceived();
+    const long long expected = service_.BytesExpected();
+    if (expected > 0) {
+        int percent = static_cast<int>((received * 100) / expected);
+        if (percent < 0) percent = 0;
+        if (percent > 100) percent = 100;
+        gauge_->SetValue(percent);
+        progressLabel_->SetLabel(wxString::Format("Скачано %d%% (%s из %s)",
+                                                  percent,
+                                                  sizeText(received),
+                                                  sizeText(expected)));
+    } else {
+        gauge_->Pulse();
+        progressLabel_->SetLabel(wxString("Скачано ") + sizeText(received));
+    }
+}
+
+void UpdateDialog::onTimer(wxTimerEvent&) {
+    if (state_ == State::Checking) {
+        gauge_->Pulse();
+    } else if (state_ == State::Downloading) {
+        updateProgressLabel();
+    }
+}
+
+void UpdateDialog::onCloseWindow(wxCloseEvent& event) {
+    if (service_.IsBusy()) {
+        if (!service_.IsCancelling()) {
+            closingAfterCancel_ = true;
+            service_.Cancel();
+        }
+        if (event.CanVeto()) event.Veto();
+        return;
+    }
+    cleanupStaged();
+    if (event.CanVeto()) {
+        event.Veto();
+        if (IsModal()) EndModal(wxID_CANCEL);
+        else Destroy();
+    } else {
+        event.Skip();
+    }
+}
+
+void UpdateDialog::onCharHook(wxKeyEvent& event) {
+    if (event.GetKeyCode() == WXK_ESCAPE) {
+        if (state_ == State::Checking || state_ == State::Downloading)
+            cancelActive();
+        else
+            requestClose();
+        return;
+    }
+    event.Skip();
+}
+
+void UpdateDialog::ShowWhatsNew(wxWindow* parent,
+                                const std::string& version,
+                                const std::vector<std::string>& changes) {
+    wxDialog dlg(parent, wxID_ANY,
+                 wxString("Что нового в версии ") + wxString::FromUTF8(version),
+                 wxDefaultPosition, wxSize(600, 420),
+                 wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    dlg.SetMinSize(wxSize(480, 300));
+
+    wxBoxSizer* root = new wxBoxSizer(wxVERTICAL);
+    wxStaticText* title = new wxStaticText(&dlg, wxID_ANY,
+        wxString("HeatControl обновлён до версии ") + wxString::FromUTF8(version));
+    wxFont font = title->GetFont();
+    font.SetPointSize(font.GetPointSize() + 2);
+    font.SetWeight(wxFONTWEIGHT_BOLD);
+    title->SetFont(font);
+    root->Add(title, 0, wxLEFT | wxRIGHT | wxTOP, 14);
+
+    wxTextCtrl* text = new wxTextCtrl(&dlg, wxID_ANY, "",
+        wxDefaultPosition, wxDefaultSize,
+        wxTE_MULTILINE | wxTE_READONLY);
+    text->SetValue(wxString("Что нового:\n") + changesText(changes));
+    root->Add(text, 1, wxEXPAND | wxALL, 12);
+
+    wxBoxSizer* row = new wxBoxSizer(wxHORIZONTAL);
+    row->AddStretchSpacer();
+    wxButton* closeBtn = new wxButton(&dlg, wxID_OK, "Закрыть");
+    closeBtn->SetDefault();
+    row->Add(closeBtn, 0);
+    root->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 14);
+
+    dlg.SetSizer(root);
+    dlg.CentreOnParent();
+    dlg.ShowModal();
+}

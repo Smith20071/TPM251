@@ -5,6 +5,7 @@
             "includePath": [
                 "${workspaceFolder}/include",
                 "${workspaceFolder}/third_party/sqlite",
+                "${workspaceFolder}/third_party/wxpdfdoc/include",
                 "C:/wxWidgets/include",
                 "C:/wxWidgets/lib/gcc_lib/mswu"
             ],

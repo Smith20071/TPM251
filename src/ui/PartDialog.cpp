@@ -1,8 +1,10 @@
 #include "ui/PartDialog.h"
 #include "ui/NotesView.h"
 #include "ui/SelectDefaultDialog.h"
+#include "ui/PrintPreviewDialog.h"
 #include "services/EventLog.h"
 #include "services/RecipeExporter.h"
+#include "services/PrintForms.h"
 #include "data/CurveRepository.h"
 #include "data/ExclusionRepository.h"
 #include "utils/Logger.h"
@@ -1344,6 +1346,12 @@ void PartDialog::createControls() {
     h->Add(btnEdit_,   0, wxRIGHT, 6);
     h->Add(btnRemove_, 0, wxRIGHT, 20);
 
+    if (!exportMode_) {
+        btnPrint_ = new wxButton(this, wxID_ANY, "Печать...");
+        btnPrint_->SetToolTip("Предпросмотр, печать и сохранение в PDF выбранного рецепта.");
+        h->Add(btnPrint_, 0, wxRIGHT, 6);
+    }
+
     h->AddStretchSpacer();
 
     // В режиме выбора (рецепт для операции карты) кнопка «Выбрать» остаётся
@@ -1381,6 +1389,8 @@ void PartDialog::createControls() {
     Bind(wxEVT_BUTTON, &PartDialog::onClose,   this, wxID_CANCEL);
     if (btnExport_)
         Bind(wxEVT_BUTTON, &PartDialog::onExport, this, btnExport_->GetId());
+    if (btnPrint_)
+        Bind(wxEVT_BUTTON, &PartDialog::onPrint, this, btnPrint_->GetId());
     Bind(wxEVT_TEXT,   &PartDialog::onFilterText,    this, nameFilter_->GetId());
     Bind(wxEVT_CHOICE, &PartDialog::onFilterChanged, this, materialFilter_->GetId());
     Bind(wxEVT_CHOICE, &PartDialog::onFilterChanged, this, modeFilter_->GetId());
@@ -1468,6 +1478,7 @@ void PartDialog::updateButtons() {
     btnCopy_->Enable(p != nullptr);
     if (btnLoad_) btnLoad_->Enable(p != nullptr);
     if (btnExport_) btnExport_->Enable(!filtered_.empty());
+    if (btnPrint_) btnPrint_->Enable(p != nullptr);
 }
 
 Part* PartDialog::selectedPartPtr() {
@@ -1614,6 +1625,17 @@ void PartDialog::onExport(wxCommandEvent&) {
     Logger::info(wxString::Format(
         "Экспорт рецептов: %s, рецептов %d, шагов %d",
         path, rep.recipes, rep.steps).ToStdString());
+}
+
+void PartDialog::onPrint(wxCommandEvent&) {
+    Part* p = selectedPartPtr();
+    if (!p) {
+        wxMessageBox("Выберите рецепт.", "Печать рецепта",
+                     wxOK | wxICON_WARNING, this);
+        return;
+    }
+    PrintForms::Document doc = PrintForms::buildRecipe(*p, &materials_);
+    showPrintPreview(this, doc);
 }
 
 void PartDialog::onNotesDblClick(wxListEvent&) {

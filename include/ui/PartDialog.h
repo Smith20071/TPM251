@@ -64,6 +64,7 @@ private:
     void onNotesDblClick(wxListEvent&);
     void onLoadClicked(wxCommandEvent&);
     void onExport(wxCommandEvent&);
+    void onPrint(wxCommandEvent&);
 
     PartRepository&     repo_;
     MaterialRepository& materials_;
@@ -103,6 +104,7 @@ private:
     wxButton*     btnLoad_;
     wxButton*     btnClose_;
     wxButton*     btnExport_ = nullptr;
+    wxButton*     btnPrint_  = nullptr;
 
     int  sortColumn_ = 0;
     bool sortAsc_    = true;

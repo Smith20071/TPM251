@@ -17,6 +17,7 @@
 #include "ui/ImportRecipesDialog.h"
 #include "ui/ImportRoutesDialog.h"
 #include "ui/ImportSettingsDialog.h"
+#include "ui/UpdateDialog.h"
 #include "data/MaterialRepository.h"
 #include "data/ModeRepository.h"
 #include "data/CoolingRepository.h"
@@ -35,10 +36,13 @@
 #include "services/RouteImporter.h"
 #include "services/SettingsExporter.h"
 #include "services/SettingsImporter.h"
+#include "services/UpdateInstaller.h"
+#include "services/UpdateInfo.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
 #include "utils/WindowState.h"
 #include "app/App.h"
+#include "Version.h"
 #include "ui/AppIcon.xpm"
 #include <wx/notifmsg.h>
 #include <algorithm>
@@ -166,6 +170,8 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     CallAfter([this]() {
         refreshDashboard();
         updateStatusBar();
+        showPendingWhatsNew();
+        startAutoUpdateCheck();
     });
 }
 
@@ -233,6 +239,8 @@ void MainFrame::createMenuBar() {
     wxMenu* helpMenu = new wxMenu();
     helpMenu->Append(ID_HelpContents, "Содержание справки\tF1");
     helpMenu->AppendSeparator();
+    helpMenu->Append(ID_CheckUpdates, "Проверить обновления...");
+    helpMenu->AppendSeparator();
     helpMenu->Append(wxID_ABOUT, "О программе");
     mb->Append(helpMenu, "Спр&авка");
 
@@ -262,6 +270,7 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onExportSettings, this, ID_ExportSettings);
     Bind(wxEVT_MENU, &MainFrame::onImportSettings, this, ID_ImportSettings);
     Bind(wxEVT_MENU, &MainFrame::onHelpContents, this, ID_HelpContents);
+    Bind(wxEVT_MENU, &MainFrame::onCheckUpdates, this, ID_CheckUpdates);
     Bind(wxEVT_MENU, &MainFrame::onLog,       this, ID_Log);
     Bind(wxEVT_MENU, &MainFrame::onRoutes, this, ID_Routes);
 }
@@ -444,9 +453,232 @@ void MainFrame::onAbout(wxCommandEvent&) {
     wxMessageBox(
         "HeatControl\n"
         "Система управления муфельными печами\n"
-        "Версия 0.3\n\n"
+        "Версия " + wxString::FromAscii(heatcontrol::kAppVersion) + "\n\n"
         "2026",
         "О программе", wxOK | wxICON_INFORMATION, this);
+}
+
+// ============================================================
+//  Онлайн-обновления
+// ============================================================
+void MainFrame::showPendingWhatsNew() {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsRepository repo(app->db());
+    AppSettings cfg;
+    if (!repo.load(cfg)) {
+        Logger::error("Обновления: не удалось загрузить настройки для «Что нового»: " +
+                      wxString::FromUTF8(repo.lastError()));
+        return;
+    }
+
+    const std::string cur = heatcontrol::kAppVersion;
+    bool changed = false;
+
+    if (!cfg.update_pending_version.empty() &&
+        cfg.update_pending_version == cur) {
+        std::vector<std::string> changes;
+        if (!updates::decodeChanges(cfg.update_pending_changes, changes))
+            changes.clear();
+        if (!changes.empty())
+            UpdateDialog::ShowWhatsNew(this, cur, changes);
+        cfg.update_pending_version.clear();
+        cfg.update_pending_changes.clear();
+        cfg.update_last_run_version = cur;
+        changed = true;
+    } else {
+        if (cfg.update_pending_version != cur &&
+            (!cfg.update_pending_version.empty() ||
+             !cfg.update_pending_changes.empty())) {
+            // Ожидание относилось к другой версии (например, обновление
+            // не установилось) — сбрасываем, чтобы не показать чужое.
+            cfg.update_pending_version.clear();
+            cfg.update_pending_changes.clear();
+            changed = true;
+        }
+        if (cfg.update_last_run_version != cur) {
+            Logger::info("Обновления: запущена версия " +
+                         wxString::FromUTF8(cur) +
+                         (cfg.update_last_run_version.empty()
+                              ? wxString()
+                              : wxString(" (ранее ") +
+                                    wxString::FromUTF8(cfg.update_last_run_version) + ")"));
+            cfg.update_last_run_version = cur;
+            changed = true;
+        }
+    }
+
+    if (changed && !repo.save(cfg))
+        Logger::error("Обновления: не удалось сохранить состояние «Что нового»: " +
+                      wxString::FromUTF8(repo.lastError()));
+}
+
+void MainFrame::startAutoUpdateCheck() {
+    if (exitingForUpdate_) return;
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsRepository repo(app->db());
+    AppSettings cfg;
+    if (!repo.load(cfg)) {
+        Logger::error("Обновления: не удалось загрузить настройки для автопроверки: " +
+                      wxString::FromUTF8(repo.lastError()));
+        return;
+    }
+    if (cfg.update_mode == "never") return;
+    if (cfg.update_url.empty()) {
+        Logger::info("Обновления: автопроверка пропущена - адрес папки не задан");
+        return;
+    }
+
+    const long long now = static_cast<long long>(wxDateTime::Now().GetTicks());
+    const long long week = 7LL * 24 * 60 * 60;
+    if (cfg.update_mode == "weekly" && cfg.update_last_check > 0 &&
+        now >= cfg.update_last_check &&
+        now - cfg.update_last_check < week) {
+        Logger::info("Обновления: недельный интервал ещё не прошёл");
+        return;
+    }
+
+    if (autoUpdater_ && autoUpdater_->IsBusy()) return;
+    if (!autoUpdater_) autoUpdater_ = std::make_unique<updates::UpdateService>();
+
+    Logger::info(wxString("Обновления: автопроверка (режим ") +
+                 wxString::FromUTF8(cfg.update_mode) + ")");
+    if (!autoUpdater_->CheckForUpdate(cfg.update_url, heatcontrol::kAppVersion,
+            [this](const updates::CheckResult& result) {
+                onAutoCheckFinished(result);
+            })) {
+        Logger::error("Обновления: не удалось запустить автопроверку: " +
+                      wxString::FromUTF8(autoUpdater_->lastError()));
+    }
+}
+
+void MainFrame::onAutoCheckFinished(const updates::CheckResult& result) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsRepository repo(app->db());
+    AppSettings cfg;
+    const long long now = static_cast<long long>(wxDateTime::Now().GetTicks());
+    if (repo.load(cfg)) {
+        cfg.update_last_check = now;
+        if (!repo.save(cfg))
+            Logger::error("Обновления: не удалось сохранить дату проверки: " +
+                          wxString::FromUTF8(repo.lastError()));
+    } else {
+        Logger::error("Обновления: не удалось загрузить настройки после автопроверки: " +
+                      wxString::FromUTF8(repo.lastError()));
+    }
+
+    if (!result.ok) {
+        Logger::error("Обновления: автопроверка: " +
+                      wxString::FromUTF8(result.error));
+        return;
+    }
+    if (!result.available || result.latest.version.empty()) {
+        Logger::info("Обновления: доступных обновлений нет (установлена " +
+                     wxString::FromUTF8(result.currentVersion) + ")");
+        return;
+    }
+
+    Logger::info("Обновления: доступна версия " +
+                 wxString::FromUTF8(result.latest.version));
+    if (manualUpdateDialogOpen_ || exitingForUpdate_) return;
+    if (cfg.update_url.empty()) return;
+
+    UpdateDialog dlg(this, cfg.update_url, result);
+    if (dlg.ShowModal() == wxID_OK && dlg.InstallRequested())
+        finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe());
+}
+
+void MainFrame::onCheckUpdates(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsRepository repo(app->db());
+    AppSettings cfg;
+    if (!repo.load(cfg)) {
+        wxMessageBox("Не удалось загрузить настройки:\n" +
+                         wxString::FromUTF8(repo.lastError()),
+                     "Обновления", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    if (cfg.update_url.empty()) {
+        wxMessageBox(
+            "Адрес папки обновлений не задан.\n\n"
+            "Обратитесь к администратору: «Настройки» - «Общие параметры» -\n"
+            "«Обновления программы».",
+            "Проверка обновлений", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    manualUpdateDialogOpen_ = true;
+    UpdateDialog dlg(this, cfg.update_url);
+    const int rc = dlg.ShowModal();
+    manualUpdateDialogOpen_ = false;
+
+    // Ручная проверка тоже считается последней проверкой для режима
+    // «Раз в неделю» (даже если пользователь закрыл окно).
+    AppSettings fresh;
+    if (repo.load(fresh)) {
+        fresh.update_last_check = static_cast<long long>(wxDateTime::Now().GetTicks());
+        if (!repo.save(fresh))
+            Logger::error("Обновления: не удалось сохранить дату ручной проверки: " +
+                          wxString::FromUTF8(repo.lastError()));
+    }
+
+    if (rc == wxID_OK && dlg.InstallRequested())
+        finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe());
+}
+
+void MainFrame::finalizeUpdateInstall(const updates::Manifest& manifest,
+                                      const wxString& stagedExe) {
+    if (exitingForUpdate_) return;
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+
+    SettingsRepository repo(app->db());
+    AppSettings cfg, oldCfg;
+    if (!repo.load(cfg)) {
+        wxMessageBox("Не удалось загрузить настройки для установки обновления:\n" +
+                         wxString::FromUTF8(repo.lastError()),
+                     "Обновление HeatControl", wxOK | wxICON_ERROR, this);
+        if (wxFileExists(stagedExe)) wxRemoveFile(stagedExe);
+        return;
+    }
+    oldCfg = cfg;
+
+    cfg.update_pending_version = manifest.version;
+    cfg.update_pending_changes = updates::encodeChanges(manifest.changes);
+    cfg.update_last_check = static_cast<long long>(wxDateTime::Now().GetTicks());
+    if (!repo.save(cfg)) {
+        wxMessageBox("Не удалось сохранить настройки для установки обновления:\n" +
+                         wxString::FromUTF8(repo.lastError()) +
+                         "\n\nТекущая версия продолжает работать.",
+                     "Обновление HeatControl", wxOK | wxICON_ERROR, this);
+        if (wxFileExists(stagedExe)) wxRemoveFile(stagedExe);
+        return;
+    }
+
+    wxString error;
+    if (!updates::StartUpdaterHelper(updates::CurrentExePath(), stagedExe,
+                                     static_cast<unsigned long>(GetCurrentProcessId()),
+                                     error)) {
+        repo.save(oldCfg);
+        if (wxFileExists(stagedExe)) wxRemoveFile(stagedExe);
+        wxMessageBox("Не удалось запустить установку обновления:\n" + error +
+                         "\n\nТекущая версия продолжает работать.",
+                     "Обновление HeatControl", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    Logger::info("Обновления: запущен помощник установки версии " +
+                 wxString::FromUTF8(manifest.version));
+    exitingForUpdate_ = true;
+    reallyExit_ = true;
+    CallAfter([this]() { Close(true); });
 }
 
 void MainFrame::onStub(wxCommandEvent&) {

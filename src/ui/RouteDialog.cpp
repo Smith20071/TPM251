@@ -2,8 +2,10 @@
 #include "ui/PartDialog.h"
 #include "ui/NotesView.h"
 #include "ui/SelectDefaultRouteDialog.h"
+#include "ui/PrintPreviewDialog.h"
 #include "services/EventLog.h"
 #include "services/RouteExporter.h"
+#include "services/PrintForms.h"
 #include "utils/Logger.h"
 #include "utils/WindowState.h"
 #include <wx/spinctrl.h>
@@ -839,6 +841,13 @@ void RouteDialog::createControls() {
     h->Add(btnEdit_,   0, wxRIGHT, 6);
     h->Add(btnCopy_,   0, wxRIGHT, 6);
     h->Add(btnRemove_, 0, wxRIGHT, 6);
+
+    if (!exportMode_) {
+        btnPrint_ = new wxButton(this, wxID_ANY, "Печать...");
+        btnPrint_->SetToolTip("Предпросмотр, печать и сохранение в PDF выбранной карты.");
+        h->Add(btnPrint_, 0, wxRIGHT, 6);
+    }
+
     h->AddStretchSpacer();
 
     if (!exportMode_) {
@@ -870,6 +879,8 @@ void RouteDialog::createControls() {
     Bind(wxEVT_BUTTON, &RouteDialog::onLoadRoute, this, btnLoad_->GetId());
     if (btnExport_)
         Bind(wxEVT_BUTTON, &RouteDialog::onExport, this, btnExport_->GetId());
+    if (btnPrint_)
+        Bind(wxEVT_BUTTON, &RouteDialog::onPrint, this, btnPrint_->GetId());
     Bind(wxEVT_BUTTON, &RouteDialog::onClose,   this, wxID_CANCEL);
     Bind(wxEVT_LIST_ITEM_SELECTED,   &RouteDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_DESELECTED, &RouteDialog::onSelectionChanged, this, list_->GetId());
@@ -1005,6 +1016,7 @@ void RouteDialog::updateButtons() {
         }
     }
     if (btnExport_) btnExport_->Enable(!filtered_.empty());
+    if (btnPrint_) btnPrint_->Enable(r != nullptr);
 }
 
 Route* RouteDialog::selectedRoute() {
@@ -1204,6 +1216,17 @@ void RouteDialog::onExport(wxCommandEvent&) {
 
 void RouteDialog::onClose(wxCommandEvent&) {
     EndModal(wxID_OK);
+}
+
+void RouteDialog::onPrint(wxCommandEvent&) {
+    Route* r = selectedRoute();
+    if (!r) {
+        wxMessageBox("Выберите технологическую карту.", "Печать карты",
+                     wxOK | wxICON_WARNING, this);
+        return;
+    }
+    PrintForms::Document doc = PrintForms::buildRoute(*r, parts_, materials_);
+    showPrintPreview(this, doc);
 }
 
 void RouteDialog::onSelectionChanged(wxListEvent&) {

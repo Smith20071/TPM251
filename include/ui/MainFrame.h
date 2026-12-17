@@ -4,8 +4,10 @@
 #include <wx/sound.h>
 #include <map>
 #include <set>
+#include <memory>
 #include "data/Models.h"
 #include "modbus/DeviceState.h"
+#include "services/UpdateService.h"
 
 class DeviceManager;
 class DashboardPanel;
@@ -41,8 +43,9 @@ private:
     ID_ExportRoutes,
     ID_ImportRoutes,
     ID_ExportSettings,
-    ID_ImportSettings,
+        ID_ImportSettings,
         ID_HelpContents,        // <-- должен быть здесь
+        ID_CheckUpdates,
         ID_TrayOpen,      // новый
         ID_TrayExit,      // новый
         ID_StopAlarm,     // новый       
@@ -96,6 +99,12 @@ private:
     void onRoutes(wxCommandEvent& event);
 
     void onHelpContents(wxCommandEvent& event);
+    void onCheckUpdates(wxCommandEvent& event);
+    void showPendingWhatsNew();
+    void startAutoUpdateCheck();
+    void onAutoCheckFinished(const updates::CheckResult& result);
+    void finalizeUpdateInstall(const updates::Manifest& manifest,
+                               const wxString& stagedExe);
 
     void updateStatusBar();
 
@@ -142,4 +151,9 @@ private:
     std::set<int> linkAlarmed_;
     // По каким печам связь вообще была — для «Связь установлена» при запуске
     std::set<int> everConnected_;
+
+    // Онлайн-обновления
+    std::unique_ptr<updates::UpdateService> autoUpdater_;
+    bool manualUpdateDialogOpen_ = false;
+    bool exitingForUpdate_ = false;
 };

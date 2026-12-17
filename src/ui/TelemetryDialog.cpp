@@ -289,10 +289,13 @@ public:
     {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetMinSize(wxSize(300, 60));
-        Bind(wxEVT_PAINT,      &OverviewPanel::onPaint, this);
-        Bind(wxEVT_LEFT_DOWN,  &OverviewPanel::onLeftDown, this);
-        Bind(wxEVT_MOTION,     &OverviewPanel::onMotion, this);
-        Bind(wxEVT_LEFT_UP,    &OverviewPanel::onLeftUp, this);
+        SetToolTip("Синий ползунок — окно просмотра. Тяните его или кликните по полосе.");
+        Bind(wxEVT_PAINT,               &OverviewPanel::onPaint, this);
+        Bind(wxEVT_LEFT_DOWN,           &OverviewPanel::onLeftDown, this);
+        Bind(wxEVT_MOTION,              &OverviewPanel::onMotion, this);
+        Bind(wxEVT_LEFT_UP,             &OverviewPanel::onLeftUp, this);
+        Bind(wxEVT_LEAVE_WINDOW,        &OverviewPanel::onLeave, this);
+        Bind(wxEVT_MOUSE_CAPTURE_LOST,  &OverviewPanel::onCaptureLost, this);
     }
 
     void setData(const std::vector<TelemetryPoint>* overview,
@@ -311,6 +314,12 @@ public:
     }
 
 private:
+    // Ползунок окна просмотра — постоянного размера (в пикселях экрана),
+    // не зависит ни от масштаба, ни от длины периода «С–По».
+    static const int kThumbW = 46;
+    static const int kThumbH = 22;
+    static const int kEdge   = 4;   // поля трека слева и справа
+
     int xForTime(const wxDateTime& t, int W) const {
         if (!fullStart_.IsValid() || !fullEnd_.IsValid()) return 0;
         double span = static_cast<double>(fullEnd_.GetTicks() - fullStart_.GetTicks());
@@ -330,6 +339,25 @@ private:
         return fullStart_ + wxTimeSpan::Seconds(static_cast<long>(frac * span));
     }
 
+    // X-координата центра ползунка = середина окна просмотра.
+    // Ползунок не даём вылезти за пределы полосы.
+    int thumbCenterX(int W) const {
+        wxDateTime center;
+        if (windowStart_.IsValid() && windowEnd_.IsValid()) {
+            const long half = (windowEnd_ - windowStart_).GetSeconds().ToLong() / 2;
+            center = windowStart_ + wxTimeSpan::Seconds(half);
+        } else {
+            return W / 2;
+        }
+        int x = xForTime(center, W);
+        const int minX = kEdge + kThumbW / 2;
+        const int maxX = W - kEdge - kThumbW / 2;
+        if (maxX < minX) return W / 2;
+        if (x < minX) x = minX;
+        if (x > maxX) x = maxX;
+        return x;
+    }
+
     void onPaint(wxPaintEvent&) {
         wxAutoBufferedPaintDC dc(this);
         wxSize sz = GetClientSize();
@@ -347,57 +375,97 @@ private:
             dc.SetTextForeground(wxColour(150, 150, 150));
             dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
             dc.DrawText("Обзор: нет данных", 10, 10);
-            return;
-        }
+        } else {
+            // Ось температуры фиксированная: 0..1300 °C
+            const double mn = kGraphTempMin;
+            const double mx = kGraphTempMax;
 
-        // Ось температуры фиксированная: 0..1300 °C
-        const double mn = kGraphTempMin;
-        const double mx = kGraphTempMax;
+            dc.SetPen(wxPen(wxColour(200, 80, 80), 1));
+            bool first = true;
+            int prevX = 0, prevY = 0;
 
-        dc.SetPen(wxPen(wxColour(200, 80, 80), 1));
-        bool first = true;
-        int prevX = 0, prevY = 0;
+            for (const auto& p : *overview_) {
+                wxDateTime t = parseIso(p.created_at);
+                int x = xForTime(t, W);
 
-        for (const auto& p : *overview_) {
-            wxDateTime t = parseIso(p.created_at);
-            int x = xForTime(t, W);
-            
-            double norm = (p.temp - mn) / (mx - mn);
-            if (norm < 0) norm = 0;
-            if (norm > 1) norm = 1;
-            int y = H - 4 - static_cast<int>(norm * (H - 8));
+                double norm = (p.temp - mn) / (mx - mn);
+                if (norm < 0) norm = 0;
+                if (norm > 1) norm = 1;
+                int y = H - 4 - static_cast<int>(norm * (H - 8));
 
-            if (!first) {
-                dc.DrawLine(prevX, prevY, x, y);
+                if (!first) {
+                    dc.DrawLine(prevX, prevY, x, y);
+                }
+                prevX = x; prevY = y;
+                first = false;
             }
-            prevX = x; prevY = y;
-            first = false;
         }
 
+        // Ползунок окна просмотра (всегда один и тот же размер)
         if (windowStart_.IsValid() && windowEnd_.IsValid()) {
-            int x1 = xForTime(windowStart_, W);
-            int x2 = xForTime(windowEnd_, W);
-            if (x2 < x1 + 2) x2 = x1 + 2;
-            dc.SetPen(wxPen(wxColour(60, 100, 200), 1));
-            dc.SetBrush(wxBrush(wxColour(100, 150, 255, 60)));
-            dc.DrawRectangle(x1, 2, x2 - x1, H - 4);
+            const int cx = thumbCenterX(W);
+            const int cy = H / 2;
+
+            // тонкая риска — середина окна
+            dc.SetPen(wxPen(wxColour(120, 150, 220), 1));
+            dc.DrawLine(cx, 2, cx, H - 2);
+
+            const int x1 = cx - kThumbW / 2;
+            const int y1 = cy - kThumbH / 2;
+            dc.SetPen(wxPen(wxColour(42, 88, 175), 2));
+            dc.SetBrush(wxBrush(wxColour(74, 124, 216)));
+            dc.DrawRoundedRectangle(x1, y1, kThumbW, kThumbH, kThumbH / 2);
+
+            // три насечки
+            dc.SetPen(wxPen(wxColour(240, 245, 255), 2));
+            for (int dx = -9; dx <= 9; dx += 9) {
+                dc.DrawLine(cx + dx, cy - 5, cx + dx, cy + 5);
+            }
         }
     }
 
     void onLeftDown(wxMouseEvent& e) {
-        dragging_ = true;
-        CaptureMouse();
         wxSize sz = GetClientSize();
-        wxDateTime t = timeForX(e.GetX(), sz.x);
-        wxCommandEvent evt(EVT_OVERVIEW_SEEK);
-        evt.SetExtraLong(static_cast<long>(t.GetTicks()));
-        wxPostEvent(GetParent(), evt);
+        const int W = sz.x, H = sz.y;
+        const int cx = thumbCenterX(W);
+        const int cy = H / 2;
+
+        const bool onThumb =
+            e.GetX() >= cx - kThumbW / 2 && e.GetX() <= cx + kThumbW / 2 &&
+            e.GetY() >= cy - kThumbH / 2 && e.GetY() <= cy + kThumbH / 2;
+
+        if (onThumb) {
+            // Тянем за ползунок: запоминаем, за какую его точку взялись,
+            // чтобы окно не «прыгнуло» на курсор.
+            grabOffset_ = e.GetX() - cx;
+        } else {
+            // Клик по полосе — перейти к этому времени.
+            grabOffset_ = 0;
+            postSeek(e.GetX(), W);
+        }
+
+        dragging_ = true;
+        if (!HasCapture()) CaptureMouse();
     }
 
     void onMotion(wxMouseEvent& e) {
-        if (!dragging_ || !e.LeftIsDown()) return;
         wxSize sz = GetClientSize();
-        wxDateTime t = timeForX(e.GetX(), sz.x);
+        if (!dragging_) {
+            // Курсор-рука над ползунком
+            const int cx = thumbCenterX(sz.x);
+            const int cy = sz.y / 2;
+            const bool onThumb =
+                e.GetX() >= cx - kThumbW / 2 && e.GetX() <= cx + kThumbW / 2 &&
+                e.GetY() >= cy - kThumbH / 2 && e.GetY() <= cy + kThumbH / 2;
+            SetCursor(wxCursor(onThumb ? wxCURSOR_HAND : wxCURSOR_ARROW));
+            return;
+        }
+        if (!e.LeftIsDown()) return;
+        postSeek(e.GetX() - grabOffset_, sz.x);
+    }
+
+    void postSeek(int x, int W) {
+        wxDateTime t = timeForX(x, W);
         wxCommandEvent evt(EVT_OVERVIEW_SEEK);
         evt.SetExtraLong(static_cast<long>(t.GetTicks()));
         wxPostEvent(GetParent(), evt);
@@ -406,11 +474,21 @@ private:
     void onLeftUp(wxMouseEvent&) {
         dragging_ = false;
         if (HasCapture()) ReleaseMouse();
+        SetCursor(wxCursor(wxCURSOR_ARROW));
+    }
+
+    void onLeave(wxMouseEvent&) {
+        if (!dragging_) SetCursor(wxCursor(wxCURSOR_ARROW));
+    }
+
+    void onCaptureLost(wxMouseCaptureLostEvent&) {
+        dragging_ = false;
     }
 
     const std::vector<TelemetryPoint>* overview_ = nullptr;
     wxDateTime fullStart_, fullEnd_, windowStart_, windowEnd_;
     bool dragging_ = false;
+    int  grabOffset_ = 0;
 };
 
 // ============================================================
@@ -449,6 +527,7 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
     rangeTo_   = wxDateTime::Now();
     rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(
                      windowMinutes_ > 60 ? windowMinutes_ : 60);
+    viewEnd_   = rangeTo_;
 
     createControls();
     scaleChoice_->SetSelection(scaleIndex);
@@ -514,7 +593,7 @@ void TelemetryDialog::createControls() {
     top->Add(btnRuns_, 0, wxRIGHT, 12);
 
     btnNow_ = new wxButton(this, wxID_ANY, "Сейчас");
-    btnNow_->SetToolTip("Перейти к текущему времени (последние 10 минут).");
+    btnNow_->SetToolTip("Перейти к настоящему времени и включить слежение.");
     top->Add(btnNow_, 0, wxRIGHT, 20);
 
     top->Add(new wxStaticText(this, wxID_ANY, "Масштаб:"),
@@ -593,18 +672,35 @@ wxDateTime TelemetryDialog::getRangeTo() const {
 }
 
 bool TelemetryDialog::isLiveRange() const {
-    // «По» близко к now (в пределах 60 секунд)
+    // «По» близко к now (в пределах 60 секунд) и окно прижато к концу периода:
+    // если оператор сдвинул окно хоть на секунду назад, слежение отключается.
     wxDateTime now = wxDateTime::Now();
-    return (now - rangeTo_).GetSeconds() < 60;
+    if ((now - rangeTo_).GetSeconds() >= 60) return false;
+    return viewEnd_.IsValid() && viewEnd_.GetTicks() == rangeTo_.GetTicks();
+}
+
+wxTimeSpan TelemetryDialog::effectiveWindow() const {
+    wxTimeSpan win = wxTimeSpan::Minutes(windowMinutes_);
+    const wxTimeSpan period = rangeTo_ - rangeFrom_;
+    if (win > period) win = period;
+    return win;
+}
+
+void TelemetryDialog::clampViewEnd() {
+    if (!viewEnd_.IsValid()) viewEnd_ = rangeTo_;
+    if (viewEnd_ > rangeTo_) viewEnd_ = rangeTo_;
+    const wxDateTime minEnd = rangeFrom_ + effectiveWindow();
+    if (viewEnd_ < minEnd) viewEnd_ = minEnd;
 }
 
 wxDateTime TelemetryDialog::viewFrom() const {
-    wxDateTime from = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
+    const wxDateTime to = viewEnd_.IsValid() ? viewEnd_ : rangeTo_;
+    wxDateTime from = to - wxTimeSpan::Minutes(windowMinutes_);
     if (from < rangeFrom_) from = rangeFrom_;
     return from;
 }
 
-void TelemetryDialog::applyRange() {
+void TelemetryDialog::applyRange(bool resetView) {
     rangeFrom_ = getRangeFrom();
     rangeTo_   = getRangeTo();
 
@@ -622,11 +718,21 @@ void TelemetryDialog::applyRange() {
                      "Ошибка", wxOK | wxICON_ERROR, this);
     }
 
+    // Сортируем один раз при загрузке: при движении окна rebuildView()
+    // больше не пересортировывает весь массив.
+    std::sort(data_.begin(), data_.end(),
+              [](const TelemetryPoint& a, const TelemetryPoint& b) {
+                  return a.created_at < b.created_at;
+              });
+
     if (!data_.empty()) {
         lastLoadedTime_ = parseIso(data_.back().created_at);
     } else {
         lastLoadedTime_ = rangeFrom_;
     }
+
+    if (resetView || !viewEnd_.IsValid()) viewEnd_ = rangeTo_;
+    clampViewEnd();
 
     rebuildOverview();
     rebuildView();
@@ -652,24 +758,20 @@ void TelemetryDialog::loadIncremental() {
 
     // Сдвигаем «По» к now
     rangeTo_ = wxDateTime::Now();
+    viewEnd_ = rangeTo_;   // слежение: окно идёт за правым краем периода
     setRangeControls(rangeFrom_, rangeTo_);
 }
 
 void TelemetryDialog::rebuildView() {
     view_.clear();
 
+    const wxDateTime to = viewEnd_.IsValid() ? viewEnd_ : rangeTo_;
     if (data_.empty()) {
-        if (chart_) chart_->setData(&view_, rangeFrom_, rangeTo_);
+        if (chart_) chart_->setData(&view_, viewFrom(), to);
         return;
     }
 
-    std::sort(data_.begin(), data_.end(),
-              [](const TelemetryPoint& a, const TelemetryPoint& b) {
-                  return a.created_at < b.created_at;
-              });
-
     wxDateTime from = viewFrom();
-    wxDateTime to   = rangeTo_;
 
     std::vector<TelemetryPoint> filtered;
     filtered.reserve(1500);
@@ -734,31 +836,14 @@ void TelemetryDialog::rebuildView() {
 void TelemetryDialog::rebuildOverview() {
     overview_.clear();
     if (data_.empty()) {
-        if (overviewPanel_) {
-            overviewPanel_->setData(nullptr, rangeFrom_, rangeTo_,
-                                    rangeFrom_, rangeTo_);
-        }
+        updateOverviewWindow();
         return;
     }
 
-    std::sort(data_.begin(), data_.end(),
-              [](const TelemetryPoint& a, const TelemetryPoint& b) {
-                  return a.created_at < b.created_at;
-              });
-
-    wxDateTime fullStart = parseIso(data_.front().created_at);
-    wxDateTime fullEnd   = parseIso(data_.back().created_at);
-    if (fullEnd <= fullStart) {
-        overview_ = data_;
-        if (overviewPanel_) {
-            overviewPanel_->setData(&overview_, fullStart, fullEnd,
-                                    viewFrom(),
-                                    rangeTo_);
-        }
-        return;
-    }
-
-    long totalSec = (fullEnd - fullStart).GetSeconds().ToLong();
+    // Трек обзорной полосы — весь период «С–По», даже если данные есть
+    // только в его части: тогда ползунок честно показывает положение окна.
+    long totalSec = (rangeTo_ - rangeFrom_).GetSeconds().ToLong();
+    if (totalSec < 1) totalSec = 1;
     long bucketSec = totalSec / 1000;
     if (bucketSec < 1) bucketSec = 1;
 
@@ -798,21 +883,55 @@ void TelemetryDialog::rebuildOverview() {
     }
     flush();
 
-    if (overviewPanel_) {
-        overviewPanel_->setData(&overview_, fullStart, fullEnd,
-                                viewFrom(),
-                                rangeTo_);
+    updateOverviewWindow();
+}
+
+void TelemetryDialog::updateOverviewWindow() {
+    if (!overviewPanel_) return;
+    overviewPanel_->setData(overview_.empty() ? nullptr : &overview_,
+                            rangeFrom_, rangeTo_, viewFrom(), viewEnd_);
+}
+
+void TelemetryDialog::centerViewAt(const wxDateTime& center) {
+    const wxTimeSpan win  = effectiveWindow();
+    const wxTimeSpan half = wxTimeSpan::Seconds(win.GetSeconds().ToLong() / 2);
+    const wxDateTime minCenter = rangeFrom_ + win - half;
+    const wxDateTime maxCenter = rangeTo_ - half;
+
+    if (center >= minCenter && center <= maxCenter) {
+        viewEnd_ = center + half;
+        clampViewEnd();
+        rebuildView();
+        updateOverviewWindow();
+        updateNavigation();
+        return;
     }
+
+    // Окно уже не может сдвинуться внутри периода (упёрлось в край или
+    // занимает весь период) — тянем период за собой и догружаем данные.
+    const wxTimeSpan shift = (center < minCenter) ? (center - minCenter)
+                                                   : (center - maxCenter);
+    rangeFrom_ += shift;
+    rangeTo_   += shift;
+    viewEnd_    = center + half;
+    setRangeControls(rangeFrom_, rangeTo_);
+    applyRange(false);
 }
 
 void TelemetryDialog::updateNavigation() {
     if (!statusText_) return;
 
+    const wxDateTime from = viewFrom();
+    const wxDateTime to   = viewEnd_.IsValid() ? viewEnd_ : rangeTo_;
+    wxString toText = to.Format("%d.%m %H:%M");
+    if (from.Format("%d.%m") == to.Format("%d.%m"))
+        toText = to.Format("%H:%M");
+
     wxString s = wxString::Format(
-        "Точек: %d   %s – %s   %s",
+        "Точек: %d   Показано: %s – %s   %s",
         static_cast<int>(view_.size()),
-        rangeFrom_.Format("%d.%m %H:%M"),
-        rangeTo_.Format("%d.%m %H:%M"),
+        from.Format("%d.%m %H:%M"),
+        toText,
         isLiveRange() ? "[live]" : "");
     statusText_->SetLabel(s);
 }
@@ -844,14 +963,10 @@ void TelemetryDialog::onScaleChanged(wxCommandEvent&) {
         return;
     }
 
+    // Масштаб меняет только ширину окна; его правый край остаётся на месте.
+    clampViewEnd();
     rebuildView();
-    if (!data_.empty()) {
-        wxDateTime fullStart = parseIso(data_.front().created_at);
-        wxDateTime fullEnd   = parseIso(data_.back().created_at);
-        overviewPanel_->setData(&overview_, fullStart, fullEnd,
-                                viewFrom(),
-                                rangeTo_);
-    }
+    updateOverviewWindow();
     updateNavigation();
 }
 
@@ -911,24 +1026,41 @@ void TelemetryDialog::onMouseWheel(wxMouseEvent& e) {
         return;
     }
 
-    // Обычное колесо: сдвиг окна
+    // Обычное колесо: двигаем окно внутри периода «С–По».
+    // Пока окно помещается в период — только перерисовка, без запроса к базе.
     long stepMin = windowMinutes_ / 10;
     if (stepMin < 1) stepMin = 1;
 
-    wxTimeSpan span = wxTimeSpan::Minutes(delta > 0 ? stepMin : -stepMin);
-    rangeTo_ += span;
-    rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
+    const wxTimeSpan span   = wxTimeSpan::Minutes(delta > 0 ? stepMin : -stepMin);
+    const wxTimeSpan win    = effectiveWindow();
+    const wxDateTime minEnd = rangeFrom_ + win;
+    const wxDateTime newEnd = viewEnd_ + span;
+
+    if (newEnd >= minEnd && newEnd <= rangeTo_) {
+        viewEnd_ = newEnd;
+        clampViewEnd();
+        rebuildView();
+        updateOverviewWindow();
+        updateNavigation();
+        return;
+    }
+
+    // Упёрлись в край периода — сдвигаем период вместе с окном и догружаем данные.
+    wxTimeSpan shift;
+    if (newEnd < minEnd)
+        shift = newEnd - minEnd;
+    else
+        shift = newEnd - rangeTo_;
+    rangeFrom_ += shift;
+    rangeTo_   += shift;
+    viewEnd_    = newEnd;
     setRangeControls(rangeFrom_, rangeTo_);
-    applyRange();
+    applyRange(false);
 }
 
 void TelemetryDialog::onOverviewClick(wxCommandEvent& e) {
     time_t t = static_cast<time_t>(e.GetExtraLong());
-    wxDateTime center(t);
-    rangeTo_ = center + wxTimeSpan::Minutes(windowMinutes_ / 2);
-    rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
-    setRangeControls(rangeFrom_, rangeTo_);
-    applyRange();
+    centerViewAt(wxDateTime(t));
 }
 
 void TelemetryDialog::onClose(wxCommandEvent&) {

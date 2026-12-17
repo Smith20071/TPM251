@@ -280,6 +280,14 @@ struct AppSettings {
     int window_y = -1;
     int window_width = 900;
     int window_height = 650;
+
+    // Обновления программы
+    std::string update_url = "https://disk.yandex.ru/d/rlLCFFazr-DsmA";
+    std::string update_mode = "start";   // "never" | "start" | "weekly"
+    long long   update_last_check = 0;   // unix-время (UTC), сек
+    std::string update_last_run_version; // версия, запущенная в прошлый раз
+    std::string update_pending_version;  // версия, для которой ждём показа «Что нового»
+    std::string update_pending_changes;  // JSON-массив строк (changes из манифеста)
 };
 
 // ============================================================

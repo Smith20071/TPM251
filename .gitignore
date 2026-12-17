@@ -23,3 +23,6 @@ build/data/1
 # песочница и временные отчёты
 scratch/
 *.tmp
+
+# готовые папки релизов (собираются tools/make_release.py)
+release/

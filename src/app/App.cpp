@@ -1,4 +1,5 @@
 #include "app/App.h"
+#include "Version.h"
 #include "ui/MainFrame.h"
 #include "ui/LoginDialog.h"
 #include "data/SettingsRepository.h"
@@ -6,12 +7,19 @@
 #include "data/ConnectionRepository.h"
 #include "services/EventLog.h"
 #include "services/TelemetryLog.h"
+#include "services/UpdateInstaller.h"
 #include "utils/Logger.h"
 #include "utils/WindowState.h"
 #include <wx/stdpaths.h>
 #include <wx/filename.h>
 
 bool App::OnInit() {
+    // Режим помощника обновления: никакой БД, логов и окон входа.
+    if (updates::IsUpdaterHelperMode()) {
+        helperMode_ = true;
+        return true;
+    }
+
     // Проверка единственного экземпляра
     instanceChecker_ = std::make_unique<wxSingleInstanceChecker>("HeatControl");
 
@@ -24,6 +32,9 @@ bool App::OnInit() {
         return false;
     }
 
+    // Почистим временные файлы прошлого обновления (если helper уже завершился).
+    updates::CleanupUpdateTemp();
+
     // Путь к БД
     wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
     wxString dataDir = exePath.GetPath() + wxFILE_SEP_PATH + "data";
@@ -34,6 +45,7 @@ bool App::OnInit() {
 
     Logger::init(logPath.ToStdString());
     Logger::info("=== Запуск приложения ===");
+    Logger::info(wxString("Версия программы: ") + wxString::FromAscii(heatcontrol::kAppVersion));
     Logger::info("Путь к БД: " + dbPath.ToStdString());
 
     // Открытие БД с проверкой целостности и восстановлением после аварии
@@ -155,7 +167,13 @@ bool App::OnInit() {
     return true;
 }
 
+int App::OnRun() {
+    if (helperMode_) return updates::RunUpdaterHelper();
+    return wxApp::OnRun();
+}
+
 int App::OnExit() {
+    if (helperMode_) return 0;
     Logger::info("=== OnExit ===");
 
     if (devices_) {
