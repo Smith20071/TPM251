@@ -833,6 +833,17 @@ void TelemetryDialog::onScaleChanged(wxCommandEvent&) {
         }
     }
 
+    // Если выбранное окно шире загруженного диапазона, расширяем его
+    // (сдвигаем «С» назад) и перечитываем данные. Иначе viewFrom() обрежет
+    // окно по «С», и график останется прежним — выглядит как «не перерисовало».
+    const wxDateTime needFrom = rangeTo_ - wxTimeSpan::Minutes(windowMinutes_);
+    if (needFrom < rangeFrom_) {
+        rangeFrom_ = needFrom;
+        setRangeControls(rangeFrom_, rangeTo_);
+        applyRange();   // загрузит данные и перестроит обзор, вид и статус
+        return;
+    }
+
     rebuildView();
     if (!data_.empty()) {
         wxDateTime fullStart = parseIso(data_.front().created_at);
