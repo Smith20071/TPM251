@@ -144,6 +144,45 @@ bool UpdateService::Download(const std::string& publicUrl,
                              const Manifest& manifest,
                              const std::string& destinationFile,
                              DownloadCallback done) {
+    if (manifest.version.empty() || manifest.exe.empty()) {
+        last_error_ = U8("Некорректное описание обновления");
+        return false;
+    }
+    return startFileDownload(publicUrl, manifest.version, manifest.exe,
+                             destinationFile, std::move(done));
+}
+
+bool UpdateService::DownloadHelp(const std::string& publicUrl,
+                                 const Manifest& manifest,
+                                 const std::string& destinationFile,
+                                 DownloadCallback done) {
+    if (manifest.version.empty() || !manifest.hasHelp ||
+        manifest.help.file.empty()) {
+        last_error_ = U8("В описании обновления нет архива справки");
+        return false;
+    }
+    return startFileDownload(publicUrl, manifest.version, manifest.help.file,
+                             destinationFile, std::move(done));
+}
+
+bool UpdateService::DownloadResources(const std::string& publicUrl,
+                                      const Manifest& manifest,
+                                      const std::string& destinationFile,
+                                      DownloadCallback done) {
+    if (manifest.version.empty() || !manifest.hasResources ||
+        manifest.resources.file.empty()) {
+        last_error_ = U8("В описании обновления нет архива ресурсов");
+        return false;
+    }
+    return startFileDownload(publicUrl, manifest.version, manifest.resources.file,
+                             destinationFile, std::move(done));
+}
+
+bool UpdateService::startFileDownload(const std::string& publicUrl,
+                                      const std::string& version,
+                                      const std::string& remoteName,
+                                      const std::string& destinationFile,
+                                      DownloadCallback done) {
     if (phase_ != Phase::Idle) {
         last_error_ = U8("Предыдущая операция обновления ещё выполняется");
         return false;
@@ -153,11 +192,6 @@ bool UpdateService::Download(const std::string& publicUrl,
         last_error_ = U8("Не задан или неверен адрес папки обновлений");
         return false;
     }
-    if (manifest.version.empty() || manifest.exe.empty()) {
-        last_error_ = U8("Некорректное описание обновления");
-        return false;
-    }
-
     wxFileName dest(wxString::FromUTF8(destinationFile));
     const wxString dir = dest.GetPath();
     if (dir.empty()) {
@@ -170,7 +204,6 @@ bool UpdateService::Download(const std::string& publicUrl,
         return false;
     }
 
-    downloadManifest_ = manifest;
     downloadDest_ = destinationFile;
     downloadCallback_ = std::move(done);
     checkCallback_ = nullptr;
@@ -180,7 +213,7 @@ bool UpdateService::Download(const std::string& publicUrl,
     last_error_.clear();
     phase_ = Phase::ExeHref;
 
-    const std::string path = "/" + manifest.version + "/" + manifest.exe;
+    const std::string path = "/" + version + "/" + remoteName;
     if (!startRequest(yandexdisk::downloadApiUrl(publicUrl_, path),
                       wxWebRequest::Storage_Memory)) {
         phase_ = Phase::Idle;

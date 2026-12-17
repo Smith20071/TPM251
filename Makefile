@@ -8,6 +8,7 @@ SHELL := CMD.exe
 
 # --- Компилятор и флаги -------------------------------------
 CXX      := g++
+RC       := windres
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -mthreads -DNDEBUG -D_UNICODE -DUNICODE -D__WXMSW__ \
             -finput-charset=UTF-8 -fexec-charset=CP1251 \
             -MMD -MP
@@ -50,6 +51,10 @@ OBJ     := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(SRC_CPP)) \
            $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(WXPDF_CPP)) \
            $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRC_C))
 
+RC_SRC  := resources/HeatControl.rc
+RC_OBJ  := $(BUILD_DIR)/resources/HeatControl_res.o
+OBJ     += $(RC_OBJ)
+
 # --- Файлы зависимостей (.d) от заголовков ------------------
 DEP := $(OBJ:.o=.d)
 
@@ -74,11 +79,17 @@ $(BUILD_DIR)/%.o: %.c
 	@if not exist "$(@D)" mkdir "$(@D)"
 	gcc -O2 -DNDEBUG -DSQLITE_THREADSAFE=1 -MMD -MP $(CPPFLAGS) -c $< -o $@
 
+# Иконка приложения в exe: ярлык Windows берёт её из ресурса ICON.
+$(RC_OBJ): $(RC_SRC) resources/icons/tmr251.ico
+	@if not exist "$(@D)" mkdir "$(@D)"
+	$(RC) -O coff -i $< -o $@
+
 # Очистка удаляет объектники, .d и .exe, но НЕ трогает build/data/
 clean:
 	@chcp 65001 >nul & echo === Очистка build/ (данные в build/data/ сохраняются) ===
 	-if exist "$(BUILD_DIR)\src"         rmdir /S /Q "$(BUILD_DIR)\src"
 	-if exist "$(BUILD_DIR)\third_party" rmdir /S /Q "$(BUILD_DIR)\third_party"
+	-if exist "$(BUILD_DIR)\resources"   rmdir /S /Q "$(BUILD_DIR)\resources"
 	-if exist "$(TARGET)"                del /Q "$(TARGET)"
 
 debug:

@@ -590,7 +590,8 @@ void MainFrame::onAutoCheckFinished(const updates::CheckResult& result) {
 
     UpdateDialog dlg(this, cfg.update_url, result);
     if (dlg.ShowModal() == wxID_OK && dlg.InstallRequested())
-        finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe());
+        finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe(),
+                              dlg.StagedHelpDir(), dlg.StagedResourcesDir());
 }
 
 void MainFrame::onCheckUpdates(wxCommandEvent&) {
@@ -630,14 +631,26 @@ void MainFrame::onCheckUpdates(wxCommandEvent&) {
     }
 
     if (rc == wxID_OK && dlg.InstallRequested())
-        finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe());
+        finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe(),
+                              dlg.StagedHelpDir(), dlg.StagedResourcesDir());
 }
 
 void MainFrame::finalizeUpdateInstall(const updates::Manifest& manifest,
-                                      const wxString& stagedExe) {
+                                      const wxString& stagedExe,
+                                      const wxString& stagedHelpDir,
+                                      const wxString& stagedResourcesDir) {
     if (exitingForUpdate_) return;
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
+
+    auto cleanupStaged = [&]() {
+        if (!stagedExe.empty() && wxFileExists(stagedExe))
+            wxRemoveFile(stagedExe);
+        if (!stagedHelpDir.empty() && wxFileName::DirExists(stagedHelpDir))
+            wxFileName::Rmdir(stagedHelpDir, wxPATH_RMDIR_RECURSIVE);
+        if (!stagedResourcesDir.empty() && wxFileName::DirExists(stagedResourcesDir))
+            wxFileName::Rmdir(stagedResourcesDir, wxPATH_RMDIR_RECURSIVE);
+    };
 
     SettingsRepository repo(app->db());
     AppSettings cfg, oldCfg;
@@ -645,7 +658,7 @@ void MainFrame::finalizeUpdateInstall(const updates::Manifest& manifest,
         wxMessageBox("Не удалось загрузить настройки для установки обновления:\n" +
                          wxString::FromUTF8(repo.lastError()),
                      "Обновление HeatControl", wxOK | wxICON_ERROR, this);
-        if (wxFileExists(stagedExe)) wxRemoveFile(stagedExe);
+        cleanupStaged();
         return;
     }
     oldCfg = cfg;
@@ -658,16 +671,16 @@ void MainFrame::finalizeUpdateInstall(const updates::Manifest& manifest,
                          wxString::FromUTF8(repo.lastError()) +
                          "\n\nТекущая версия продолжает работать.",
                      "Обновление HeatControl", wxOK | wxICON_ERROR, this);
-        if (wxFileExists(stagedExe)) wxRemoveFile(stagedExe);
+        cleanupStaged();
         return;
     }
 
     wxString error;
     if (!updates::StartUpdaterHelper(updates::CurrentExePath(), stagedExe,
                                      static_cast<unsigned long>(GetCurrentProcessId()),
-                                     error)) {
+                                     error, stagedHelpDir, stagedResourcesDir)) {
         repo.save(oldCfg);
-        if (wxFileExists(stagedExe)) wxRemoveFile(stagedExe);
+        cleanupStaged();
         wxMessageBox("Не удалось запустить установку обновления:\n" + error +
                          "\n\nТекущая версия продолжает работать.",
                      "Обновление HeatControl", wxOK | wxICON_ERROR, this);

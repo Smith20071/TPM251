@@ -27,18 +27,65 @@ bool isHex64(const std::string& s) {
     return true;
 }
 
-bool isSimpleExeName(const std::string& name) {
+bool isSimpleFileName(const std::string& name, const char* requiredExt) {
     if (name.empty() || name.size() > 260) return false;
     if (name == "." || name == "..") return false;
     for (unsigned char c : name) {
         if (c == '/' || c == '\\' || c == ':' || c < 0x20) return false;
     }
     if (name.find("..") != std::string::npos) return false;
-    if (name.size() < 4) return false;
-    std::string tail = name.substr(name.size() - 4);
+    const size_t extLen = std::char_traits<char>::length(requiredExt);
+    if (name.size() < extLen) return false;
+    std::string tail = name.substr(name.size() - extLen);
     std::transform(tail.begin(), tail.end(), tail.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return tail == ".exe";
+    return tail == requiredExt;
+}
+
+bool isSimpleExeName(const std::string& name) {
+    return isSimpleFileName(name, ".exe");
+}
+
+bool isSimpleZipName(const std::string& name) {
+    return isSimpleFileName(name, ".zip");
+}
+
+bool parsePackageField(const nlohmann::json& j, const char* key,
+                       updates::Manifest::Package& out, std::string& error) {
+    if (!j.contains(key) || j[key].is_null()) return true;   // необязательное поле
+    const auto& h = j[key];
+    const std::string name(key);
+    if (!h.is_object()) {
+        error = U8("update.json: поле ") + name + U8(" должно быть объектом");
+        return false;
+    }
+    if (!h.contains("file") || !h["file"].is_string() ||
+        !isSimpleZipName(h["file"].get<std::string>())) {
+        error = U8("update.json: неверное имя файла в поле ") + name;
+        return false;
+    }
+    if (!h.contains("size") ||
+        (!h["size"].is_number_integer() && !h["size"].is_number_unsigned())) {
+        error = U8("update.json: не указан размер файла в поле ") + name;
+        return false;
+    }
+    const long long size = h["size"].get<long long>();
+    if (size <= 0 || size > 256LL * 1024 * 1024) {
+        error = U8("update.json: недопустимый размер файла в поле ") + name;
+        return false;
+    }
+    if (!h.contains("sha256") || !h["sha256"].is_string() ||
+        !isHex64(h["sha256"].get<std::string>())) {
+        error = U8("update.json: неверная контрольная сумма файла в поле ") + name;
+        return false;
+    }
+    std::string sha = h["sha256"].get<std::string>();
+    std::transform(sha.begin(), sha.end(), sha.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    out.file = h["file"].get<std::string>();
+    out.size = size;
+    out.sha256 = sha;
+    return true;
 }
 
 } // namespace
@@ -171,11 +218,22 @@ bool parseManifest(const std::string& jsonText,
             return false;
         }
 
+        Manifest::Package help;
+        if (!parsePackageField(j, "help", help, error)) return false;
+        Manifest::Package resources;
+        if (!parsePackageField(j, "resources", resources, error)) return false;
+        const bool hasHelp = j.contains("help") && !j["help"].is_null();
+        const bool hasResources = j.contains("resources") && !j["resources"].is_null();
+
         out.version = version;
         out.exe = j["exe"].get<std::string>();
         out.size = size;
         out.sha256 = sha;
         out.changes = std::move(changes);
+        out.hasHelp = hasHelp;
+        out.help = help;
+        out.hasResources = hasResources;
+        out.resources = resources;
         return true;
     } catch (const std::exception& e) {
         error = U8("update.json: ошибка разбора (") + e.what() + ")";

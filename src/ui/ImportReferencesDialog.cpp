@@ -5,6 +5,7 @@
 #include <wx/filedlg.h>
 #include <wx/filename.h>
 #include <wx/statbox.h>
+#include <wx/stdpaths.h>
 
 #include "services/EventLog.h"
 #include "utils/Logger.h"
@@ -48,7 +49,7 @@ void ImportReferencesDialog::createControls() {
                           "Архив создаётся кнопкой «Экспорт справочников...».");
     folderRow->Add(pathCtrl_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
-    btnBrowse_ = new wxButton(this, wxID_ANY, "Обзор...");
+    btnBrowse_ = new wxButton(this, wxID_ANY, "Папка...");
     btnBrowse_->SetToolTip("Выбрать папку с комплектом справочников.");
     folderRow->Add(btnBrowse_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
@@ -117,8 +118,16 @@ void ImportReferencesDialog::createControls() {
 }
 
 void ImportReferencesDialog::onBrowse(wxCommandEvent&) {
+    wxString startDir = folder_;
+    if (!startDir.IsEmpty() && !wxFileName::DirExists(startDir))
+        startDir = wxFileName(startDir).GetPath();
+    if (startDir.IsEmpty() || !wxFileName::DirExists(startDir)) {
+        wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+        startDir = exePath.GetPath() + wxFILE_SEP_PATH + "data";
+    }
+
     wxDirDialog dlg(this, "Выберите папку с комплектом справочников",
-                    folder_, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+                    startDir, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
     if (dlg.ShowModal() != wxID_OK) return;
 
     folder_ = dlg.GetPath();
@@ -128,8 +137,16 @@ void ImportReferencesDialog::onBrowse(wxCommandEvent&) {
 }
 
 void ImportReferencesDialog::onArchive(wxCommandEvent&) {
+    // Экспорт справочников по умолчанию сохраняет ZIP в data рядом с exe —
+    // открываем диалог сразу там, чтобы архив был виден без поиска по дискам.
+    wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+    wxString startDir = exePath.GetPath() + wxFILE_SEP_PATH + "data";
+    if (!wxFileName::DirExists(startDir) && !folder_.IsEmpty()) {
+        startDir = wxFileName::DirExists(folder_)
+                       ? folder_ : wxFileName(folder_).GetPath();
+    }
     wxFileDialog dlg(this, "Выберите архив с комплектом справочников",
-                     wxEmptyString, wxEmptyString,
+                     startDir, wxEmptyString,
                      "Архив комплекта (*.zip)|*.zip|Все файлы (*.*)|*.*",
                      wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dlg.ShowModal() != wxID_OK) return;

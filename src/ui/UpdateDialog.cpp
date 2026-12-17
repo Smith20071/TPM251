@@ -3,6 +3,7 @@
 #include "services/UpdateInstaller.h"
 #include "utils/Logger.h"
 
+#include <wx/filename.h>
 #include <wx/gauge.h>
 #include <wx/timer.h>
 
@@ -141,6 +142,13 @@ void UpdateDialog::refreshUi() {
                             wxString::FromUTF8(manifest_.version) +
                             "\n\nЧто нового:\n" + changesText(manifest_.changes) +
                             "\nРазмер файла: " + sizeText(manifest_.size);
+            if (manifest_.hasResources)
+                text += "\nРесурсы (справка, звуки, стартовые справочники): " +
+                        wxString::FromUTF8(manifest_.resources.file) +
+                        " (" + sizeText(manifest_.resources.size) + ")";
+            else if (manifest_.hasHelp)
+                text += "\nСправка: " + wxString::FromUTF8(manifest_.help.file) +
+                        " (" + sizeText(manifest_.help.size) + ")";
             details_->SetValue(text);
             primaryBtn_->SetLabel("Скачать и установить");
             primaryBtn_->Show();
@@ -151,9 +159,16 @@ void UpdateDialog::refreshUi() {
         case State::Downloading: {
             title_->SetLabel(wxString("Загрузка обновления ") +
                              wxString::FromUTF8(manifest_.version));
-            details_->SetValue(
-                wxString("Скачивание HeatControl.exe из публичной папки...\n\n") +
-                wxString("Пожалуйста, подождите. Загрузку можно отменить."));
+            wxString downloadText;
+            if (downloadingResources_)
+                downloadText = wxString("Скачивание resources.zip (справка, звуки, "
+                                        "стартовые справочники)...\n\n");
+            else if (downloadingHelp_)
+                downloadText = wxString("Скачивание help.zip (справка)...\n\n");
+            else
+                downloadText = wxString("Скачивание HeatControl.exe из публичной папки...\n\n");
+            downloadText += wxString("Пожалуйста, подождите. Загрузку можно отменить.");
+            details_->SetValue(downloadText);
             gauge_->Show();
             gauge_->SetRange(100);
             gauge_->SetValue(0);
@@ -165,21 +180,38 @@ void UpdateDialog::refreshUi() {
             break;
         }
 
-        case State::Confirming:
+        case State::Confirming: {
             title_->SetLabel("Обновление готово к установке");
-            details_->SetValue(
+            wxString confirmText =
                 wxString("Обновление ") +
                 wxString::FromUTF8(manifest_.version) +
-                wxString(" скачано и проверено (размер и SHA-256 совпадают).\n\n"
-                         "Установить сейчас?\n\n"
-                         "Программа будет закрыта, файл HeatControl.exe заменён,\n"
-                         "и новая версия запустится автоматически.\n"
-                         "Папка data/ и настройки не изменятся.\n"
-                         "Старый exe сохранится рядом как HeatControl.exe.old."));
+                wxString(" скачано и проверено (размер и SHA-256 совпадают).\n\n");
+            if (manifest_.hasResources)
+                confirmText += wxString("Архив ресурсов resources.zip тоже скачан, "
+                                        "проверен и подготовлен.\n\n");
+            else if (manifest_.hasHelp)
+                confirmText += wxString("Справка help.zip тоже скачана, проверена "
+                                        "и подготовлена.\n\n");
+            confirmText += wxString("Установить сейчас?\n\n"
+                                    "Программа будет закрыта, файл HeatControl.exe заменён,\n"
+                                    "и новая версия запустится автоматически.\n");
+            if (manifest_.hasResources)
+                confirmText += wxString("Справка, звуки и стартовые справочники в data/ будут заменены новыми\n"
+                                        "(старые — в data/*.old).\n"
+                                        "База, настройки и пользовательские файлы не изменятся.\n");
+            else if (manifest_.hasHelp)
+                confirmText += wxString("Справка data/help будет заменена новой "
+                                        "(старая — в data/help.old).\n"
+                                        "База, настройки и остальные данные не изменятся.\n");
+            else
+                confirmText += wxString("Папка data/ и настройки не изменятся.\n");
+            confirmText += wxString("Старый exe сохранится рядом как HeatControl.exe.old.");
+            details_->SetValue(confirmText);
             primaryBtn_->SetLabel("Установить и перезапустить");
             primaryBtn_->Show();
             secondaryBtn_->SetLabel("Позже");
             break;
+        }
 
         case State::Error:
             title_->SetLabel(retryKind_ == RetryKind::Check
@@ -256,6 +288,11 @@ void UpdateDialog::startDownload() {
         showError("Не выбрано обновление для скачивания", RetryKind::None);
         return;
     }
+    cleanupStaged();
+    downloadingHelp_ = false;
+    downloadingResources_ = false;
+    helpDownloadFile_.clear();
+    resourcesDownloadFile_.clear();
     downloadFile_ = updates::UpdateTempDir() + wxFILE_SEP_PATH +
                     wxString::FromUTF8(manifest_.version) + wxFILE_SEP_PATH +
                     wxString::FromUTF8(manifest_.exe);
@@ -288,15 +325,92 @@ void UpdateDialog::onDownload(bool ok, const std::string& path,
     closingAfterCancel_ = false;
 
     const wxString downloaded = wxString::FromUTF8(path);
+    if (downloadingResources_) {
+        wxString stagedResources, stageError;
+        if (!updates::StageResources(downloaded, updates::CurrentExePath(),
+                                     manifest_, stagedResources, stageError)) {
+            Logger::error("Обновления: ресурсы: " + stageError);
+            wxRemoveFile(downloaded);
+            downloadingResources_ = false;
+            showError(stageError.utf8_string(), RetryKind::Download);
+            return;
+        }
+        wxRemoveFile(downloaded);
+        stagedResourcesDir_ = stagedResources;
+        downloadingResources_ = false;
+        state_ = State::Confirming;
+        Logger::info(wxString("Обновления: ресурсы проверены и подготовлены ") +
+                     stagedResources);
+        refreshUi();
+        return;
+    }
+
+    if (downloadingHelp_) {
+        wxString stagedHelp, stageError;
+        if (!updates::StageHelp(downloaded, updates::CurrentExePath(), manifest_,
+                                stagedHelp, stageError)) {
+            Logger::error("Обновления: справка: " + stageError);
+            wxRemoveFile(downloaded);
+            downloadingHelp_ = false;
+            showError(stageError.utf8_string(), RetryKind::Download);
+            return;
+        }
+        wxRemoveFile(downloaded);
+        stagedHelpDir_ = stagedHelp;
+        downloadingHelp_ = false;
+        state_ = State::Confirming;
+        Logger::info(wxString("Обновления: справка проверена и подготовлена ") +
+                     stagedHelp);
+        refreshUi();
+        return;
+    }
+
     wxString staged, stageError;
     if (!updates::StageUpdate(downloaded, updates::CurrentExePath(), manifest_,
                               staged, stageError)) {
         Logger::error("Обновления: " + stageError);
-        showError(stageError.utf8_string(), RetryKind::None);
+        wxRemoveFile(downloaded);
+        showError(stageError.utf8_string(), RetryKind::Download);
         return;
     }
     wxRemoveFile(downloaded);
     stagedExe_ = staged;
+    if (manifest_.hasResources) {
+        resourcesDownloadFile_ = updates::UpdateTempDir() + wxFILE_SEP_PATH +
+                                 wxString::FromUTF8(manifest_.version) + wxFILE_SEP_PATH +
+                                 wxString::FromUTF8(manifest_.resources.file);
+        downloadingResources_ = true;
+        state_ = State::Downloading;
+        refreshUi();
+        Logger::info("Обновления: скачивание resources.zip");
+        if (!service_.DownloadResources(publicUrl_, manifest_,
+                resourcesDownloadFile_.utf8_string(),
+                [this](bool ok, const std::string& path, const std::string& error) {
+                    onDownload(ok, path, error);
+                })) {
+            downloadingResources_ = false;
+            showError(service_.lastError(), RetryKind::Download);
+        }
+        return;
+    }
+    if (manifest_.hasHelp) {
+        helpDownloadFile_ = updates::UpdateTempDir() + wxFILE_SEP_PATH +
+                            wxString::FromUTF8(manifest_.version) + wxFILE_SEP_PATH +
+                            wxString::FromUTF8(manifest_.help.file);
+        downloadingHelp_ = true;
+        state_ = State::Downloading;
+        refreshUi();
+        Logger::info("Обновления: скачивание help.zip");
+        if (!service_.DownloadHelp(publicUrl_, manifest_,
+                helpDownloadFile_.utf8_string(),
+                [this](bool ok, const std::string& path, const std::string& error) {
+                    onDownload(ok, path, error);
+                })) {
+            downloadingHelp_ = false;
+            showError(service_.lastError(), RetryKind::Download);
+        }
+        return;
+    }
     state_ = State::Confirming;
     Logger::info(wxString("Обновления: файл проверен и подготовлен ") + staged);
     refreshUi();
@@ -355,9 +469,19 @@ void UpdateDialog::requestClose() {
 }
 
 void UpdateDialog::cleanupStaged() {
-    if (installRequested_ || stagedExe_.empty()) return;
-    if (wxFileExists(stagedExe_)) wxRemoveFile(stagedExe_);
+    if (installRequested_) return;
+    if (!stagedExe_.empty() && wxFileExists(stagedExe_)) wxRemoveFile(stagedExe_);
     stagedExe_.clear();
+    if (!stagedHelpDir_.empty()) {
+        if (wxFileName::DirExists(stagedHelpDir_))
+            wxFileName::Rmdir(stagedHelpDir_, wxPATH_RMDIR_RECURSIVE);
+        stagedHelpDir_.clear();
+    }
+    if (!stagedResourcesDir_.empty()) {
+        if (wxFileName::DirExists(stagedResourcesDir_))
+            wxFileName::Rmdir(stagedResourcesDir_, wxPATH_RMDIR_RECURSIVE);
+        stagedResourcesDir_.clear();
+    }
 }
 
 void UpdateDialog::updateProgressLabel() {

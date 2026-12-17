@@ -6,6 +6,7 @@
 #include "data/DeviceRepository.h"
 #include "data/ConnectionRepository.h"
 #include "services/EventLog.h"
+#include "services/SeedData.h"
 #include "services/TelemetryLog.h"
 #include "services/UpdateInstaller.h"
 #include "utils/Logger.h"
@@ -42,6 +43,7 @@ bool App::OnInit() {
         wxFileName::Mkdir(dataDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
     wxString dbPath  = dataDir + wxFILE_SEP_PATH + "heatcontrol.db";
     wxString logPath = dataDir + wxFILE_SEP_PATH + "heatcontrol.log";
+    const bool dbExisted = wxFileName::FileExists(dbPath);
 
     Logger::init(logPath.ToStdString());
     Logger::info("=== Запуск приложения ===");
@@ -87,6 +89,29 @@ bool App::OnInit() {
 
     EventLog::init(db_.get());
     TelemetryLog::init(db_.get());
+
+    // Первый запуск: в только что созданную базу автоматически загружаем
+    // стартовые справочники из data/seed, чтобы пользователь сразу видел
+    // заполненные разделы. Существующие базы никогда не перезаписываются.
+    if (!dbExisted || dbState == 2) {
+        const wxString seedDir = dataDir + wxFILE_SEP_PATH + "seed";
+        if (!wxFileName::DirExists(seedDir)) {
+            Logger::info("Стартовые справочники: папка data/seed не найдена");
+        } else {
+            wxString summary, seedError;
+            if (seeddata::importStarterSet(*db_, seedDir, summary, seedError)) {
+                Logger::info("Стартовые справочники загружены: " + summary);
+            } else {
+                Logger::error("Стартовые справочники: " + seedError);
+                wxMessageBox(
+                    "Не удалось автоматически загрузить стартовые справочники:\n" +
+                        seedError +
+                        "\n\nИх можно загрузить вручную: "
+                        "«Настройки» - «Загрузка справочников...».",
+                    "Первый запуск", wxOK | wxICON_WARNING);
+            }
+        }
+    }
 
     // Настройки
     SettingsRepository settings(*db_);

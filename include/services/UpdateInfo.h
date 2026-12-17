@@ -27,6 +27,21 @@ struct Manifest {
     long long   size = 0;
     std::string sha256;                // нижний регистр
     std::vector<std::string> changes;
+
+    // Необязательный архив ресурсов из той же папки версии.
+    struct Package {
+        std::string file;
+        long long   size = 0;
+        std::string sha256;            // нижний регистр
+    };
+
+    // Старый формат: help.zip (только справка).
+    bool        hasHelp = false;
+    Package     help;
+
+    // Новый формат: resources.zip с папками help/, sounds/, seed/.
+    bool        hasResources = false;
+    Package     resources;
 };
 
 // Разбор и проверка update.json. Если expectedVersion не пуст, версия

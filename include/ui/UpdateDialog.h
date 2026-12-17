@@ -23,6 +23,8 @@ public:
     bool InstallRequested() const { return installRequested_; }
     const updates::Manifest& ApprovedManifest() const { return approved_; }
     const wxString& StagedExe() const { return stagedExe_; }
+    const wxString& StagedHelpDir() const { return stagedHelpDir_; }
+    const wxString& StagedResourcesDir() const { return stagedResourcesDir_; }
 
     // Окно «Что нового» после первого запуска новой версии.
     static void ShowWhatsNew(wxWindow* parent,
@@ -62,7 +64,13 @@ private:
     RetryKind retryKind_ = RetryKind::None;
     std::string lastError_;
     wxString stagedExe_;
+    wxString stagedHelpDir_;
+    wxString stagedResourcesDir_;
     wxString downloadFile_;
+    wxString helpDownloadFile_;
+    wxString resourcesDownloadFile_;
+    bool downloadingHelp_ = false;
+    bool downloadingResources_ = false;
     bool installRequested_ = false;
     bool closingAfterCancel_ = false;
 

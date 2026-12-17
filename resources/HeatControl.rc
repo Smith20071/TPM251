@@ -1,0 +1,2 @@
+// Ресурсы Windows: иконка exe (её же показывает ярлык на рабочем столе).
+IDI_ICON1 ICON "resources/icons/tmr251.ico"

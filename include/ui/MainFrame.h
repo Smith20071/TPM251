@@ -104,7 +104,9 @@ private:
     void startAutoUpdateCheck();
     void onAutoCheckFinished(const updates::CheckResult& result);
     void finalizeUpdateInstall(const updates::Manifest& manifest,
-                               const wxString& stagedExe);
+                               const wxString& stagedExe,
+                               const wxString& stagedHelpDir,
+                               const wxString& stagedResourcesDir);
 
     void updateStatusBar();
 

@@ -31,11 +31,29 @@ bool StageUpdate(const wxString& downloadedFile,
                  wxString& stagedExe,
                  wxString& error);
 
+// Проверяет help.zip, безопасно распаковывает его в data/help.new рядом с
+// целевым exe (с сохранением подпапок) и проверяет наличие index.html.
+bool StageHelp(const wxString& helpZip,
+               const wxString& targetExe,
+               const Manifest& manifest,
+               wxString& stagedHelpDir,
+               wxString& error);
+
+// Проверяет resources.zip и безопасно распаковывает его в data/resources.new
+// (подпапки help/, sounds/, seed/). Проверяет обязательные файлы.
+bool StageResources(const wxString& resourcesZip,
+                    const wxString& targetExe,
+                    const Manifest& manifest,
+                    wxString& stagedResourcesDir,
+                    wxString& error);
+
 // Копирует текущий exe во временную папку и запускает его в режиме helper.
 bool StartUpdaterHelper(const wxString& targetExe,
                         const wxString& stagedExe,
                         unsigned long parentPid,
-                        wxString& error);
+                        wxString& error,
+                        const wxString& stagedHelpDir = wxString(),
+                        const wxString& stagedResourcesDir = wxString());
 
 // По возможности удаляет временную папку обновлений (не трогает data/).
 void CleanupUpdateTemp();

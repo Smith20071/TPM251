@@ -68,26 +68,42 @@ HeatControl. Если поле очистить, автоматическая п
 <h2>Загрузка и установка</h2>
 <p>После нажатия <b>«Скачать и установить»</b> программа скачивает
 <code>HeatControl.exe</code> во временную папку и проверяет точный размер и
-контрольную сумму SHA-256. Если файл не совпал, он удаляется и установка не
-начинается.</p>
+контрольную сумму SHA-256. Если в описании обновления есть блок
+<code>resources</code>, скачивается и проверяется ещё и
+<code>resources.zip</code>: внутри папки <code>help/</code> (справка),
+<code>sounds/</code> (звуки) и <code>seed/</code> (стартовые справочники).
+Архив распаковывается в <code>data/resources.new</code>. Если файл не совпал,
+установка не начинается.</p>
+
+<p>Для старых обновлений поддерживается блок <code>help</code> с
+<code>help.zip</code>: он распаковывается только в
+<code>data/help.new</code>. Новые версии сначала используют
+<code>resources.zip</code>, если он есть в описании.</p>
 
 <p>Затем показывается подтверждение <b>«Установить и перезапустить»</b>.
 Только после него программа закрывается и заменяет свой exe:</p>
 <ol>
-<li>новая версия уже лежит рядом как <code>HeatControl.exe.new</code>;</li>
+<li>новая версия уже лежит рядом как <code>HeatControl.exe.new</code>, а новая
+справка, звуки и стартовые справочники — в
+<code>data/resources.new/help</code>, <code>sounds</code>, <code>seed</code>
+(для старого <code>help.zip</code> — как <code>data/help.new</code>);</li>
 <li>маленький помощник (копия того же exe во временной папке
 <code>%TEMP%\HeatControlUpdate</code>) ждёт полного завершения программы;</li>
 <li>старый файл переименовывается в <code>HeatControl.exe.old</code>,
-на его место ставится <code>.new</code>, после чего запускается новая
-версия;</li>
-<li>папка <code>data/</code> со справочниками, рецептами, базой и настройками
-не изменяется.</li>
+на его место ставится <code>.new</code>; старые папки <code>data/help</code>,
+<code>data/sounds</code> и <code>data/seed</code> сохраняются как
+<code>data/help.old</code>, <code>data/sounds.old</code>,
+<code>data/seed.old</code>, а на их место ставятся новые. Если в обновлении
+только <code>help.zip</code>, заменяется только <code>data/help</code>;</li>
+<li>запускается новая версия. База данных, рецепты, тех. карты, настройки,
+журнал и пользовательские файлы в <code>data/</code> не изменяются.</li>
 </ol>
 
 <p>Если нет прав на запись в папку программы, это выясняется ещё при
-подготовке <code>.new</code> — программа не закрывается, текущая версия
-продолжает работать. При ошибке замены помощник возвращает старый exe на
-место. После первого запуска новой версии один раз показывается окно
+подготовке <code>.new</code>, <code>data/help.new</code> или
+<code>data/resources.new</code> — программа не закрывается, текущая версия
+продолжает работать. При ошибке замены помощник возвращает старый exe и старые
+ресурсы на место. После первого запуска новой версии один раз показывается окно
 «Что нового».</p>
 
 <div class="note">
@@ -100,22 +116,55 @@ HeatControl. Если поле очистить, автоматическая п
 <p>Номер версии хранится в <code>include/Version.h</code>. После сборки
 <code>build/HeatControl.exe</code> выполняется <code>python tools/make_release.py</code>.
 Скрипт по файлу <code>tools/release_notes/&lt;версия&gt;.txt</code> создаёт
-папку <code>release/&lt;версия&gt;</code> с exe и <code>update.json</code>,
-сам считает размер и SHA-256. Эту папку целиком загружают в публичную папку
-HeatControl на Яндекс.Диске; старые папки версий можно оставлять.</p>
+папку <code>release/&lt;версия&gt;</code> с exe, <code>help.zip</code>,
+<code>resources.zip</code> и <code>update.json</code>, сам считает размер и
+SHA-256. <code>resources.zip</code> собирается из <code>build/data/help</code>,
+<code>build/data/sounds</code> и <code>build/data/seed</code> с сохранением
+подпапок. Эту папку целиком загружают в публичную папку HeatControl на
+Яндекс.Диске; старые папки версий можно оставлять.</p>
+
+<p>Для нового пользователя скрипт также собирает
+<code>release/HeatControl_Setup_&lt;версия&gt;.exe</code> — основной установщик
+Inno Setup 6. Он показывает выбор папки установки; по умолчанию предлагается
+<code>C:\hc</code>. Для установки запрашиваются права администратора, а папке
+программы назначаются права изменения для обычного пользователя, чтобы
+встроенное обновление потом работало без прав администратора. Установщик
+создаёт ярлыки на рабочем столе и в меню «Пуск», добавляет удаление программы
+и предлагает сразу её запустить. Внутри установщика те же
+<code>data/help</code>, <code>data/sounds</code> и <code>data/seed</code>, без
+базы данных. Для сборки установщика на машине администратора должен быть
+установлен Inno Setup 6 (<code>ISCC.exe</code>); без него скрипт просто
+пропустит этот шаг. Дополнительно собирается портативный
+<code>release/HeatControl-&lt;версия&gt;.zip</code>. Оба файла загружают на
+Диск отдельно от папки версии.</p>
 
 <pre><code>HeatControl/
-    0.4.0/
+    0.4.3/
         HeatControl.exe
+        help.zip
         update.json
-    0.4.1/
+    0.4.4/
         HeatControl.exe
+        help.zip
+        resources.zip
         update.json</code></pre>
 
 <p>Программа сама выбирает старшую по числовой версии папку с корректным
 <code>update.json</code>; неполные папки пропускаются. Внутри
 <code>update.json</code>: <code>version</code>, <code>exe</code>,
-<code>size</code>, <code>sha256</code>, <code>changes</code>.</p>
+<code>size</code>, <code>sha256</code>, необязательный блок
+<code>resources</code> (или старый <code>help</code>) с полями
+<code>file</code>, <code>size</code>, <code>sha256</code> и
+<code>changes</code>. Скрипт записывает оба блока: новый
+<code>resources</code> и старый <code>help</code>.</p>
+
+<div class="note">
+Версии 0.4.0 и 0.4.1 не знают ни <code>help</code>, ни <code>resources</code>
+и обновляют только exe. Версии 0.4.2 и 0.4.3 используют только
+<code>help.zip</code> (справка). Начиная с 0.4.4 программа использует
+<code>resources.zip</code> и обновляет справку, звуки и стартовые
+справочники. Блок <code>help</code> остаётся в папке для совместимости.
+</div>
 
 <p class="top"><a href="index.html">← Содержание справки</a> ·
 <a href="settings.html">Общие параметры</a></p>

@@ -11,7 +11,7 @@
 #include "services/YandexDisk.h"
 
 // Асинхронные сетевые операции обновления (wxWebRequest/WinHTTP):
-// проверка публичной папки Яндекс.Диска и скачивание exe.
+// проверка публичной папки Яндекс.Диска и скачивание exe / help.zip.
 // Callback-и вызываются в GUI-потоке.
 namespace updates {
 
@@ -57,6 +57,18 @@ public:
                   const std::string& destinationFile,
                   DownloadCallback done);
 
+    // Скачивает help.zip из папки <manifest.version> (если он есть в манифесте).
+    bool DownloadHelp(const std::string& publicUrl,
+                      const Manifest& manifest,
+                      const std::string& destinationFile,
+                      DownloadCallback done);
+
+    // Скачивает resources.zip (справка, звуки, стартовые справочники).
+    bool DownloadResources(const std::string& publicUrl,
+                           const Manifest& manifest,
+                           const std::string& destinationFile,
+                           DownloadCallback done);
+
     // Отмена активной операции; придёт обычный callback с ошибкой «отменено».
     void Cancel();
 
@@ -82,6 +94,11 @@ private:
 
     bool startRequest(const std::string& url, wxWebRequest::Storage storage);
     bool finishRequest();
+    bool startFileDownload(const std::string& publicUrl,
+                           const std::string& version,
+                           const std::string& remoteName,
+                           const std::string& destinationFile,
+                           DownloadCallback done);
 
     void startNextCandidate();
     void skipCandidate();
@@ -109,7 +126,6 @@ private:
     std::string lastCandidateError_;
 
     // Скачивание
-    Manifest downloadManifest_;
     std::string downloadDest_;
     std::string downloadHref_;
 };
