@@ -1,6 +1,7 @@
 #include "ui/DeviceDialog.h"
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
+#include "services/DeviceAddress.h"
 #include "utils/WindowState.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
@@ -15,20 +16,23 @@ namespace {
 class EditDeviceDialog : public wxDialog {
 public:
     EditDeviceDialog(wxWindow* parent, Device& d,
-                     const std::vector<Connection>& connections)
+                     const std::vector<Connection>& connections,
+                     const std::vector<Device>& allDevices)
         : wxDialog(parent, wxID_ANY,
                    wxString::Format("Редактирование: %s", wxString::FromUTF8(d.name)),
-                   wxDefaultPosition, wxSize(560, 480),
+                   wxDefaultPosition, wxSize(560, 540),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , d_(d)
         , connections_(connections)
+        , allDevices_(allDevices)
     {
         createControls();
         fillFromDevice(d_);
         updateControlsState();
-        nameCtrl_->SetFocus();
         WindowState::attach(this, "dlg.edit_device",
-                            wxSize(560, 480), wxSize(470, 400));
+                            wxSize(560, 540), wxSize(470, 400));
+        updateConflictWarning();
+        nameCtrl_->SetFocus();
     }
 
 private:
@@ -66,8 +70,12 @@ private:
         addrCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
                                    wxDefaultPosition, wxDefaultSize,
                                    wxSP_ARROW_KEYS, 1, 247, 16);
-        addrCtrl_->SetToolTip("Modbus-адрес ТРМ251 на линии. Обычно 16 (заводской), "
-                              "но на одной линии адреса не должны повторяться.");
+        addrCtrl_->SetToolTip(
+            "Базовый адрес ТРМ251 (Addr) на линии. Обычно 16 (заводской).\n"
+            "Прибор занимает 8 адресов подряд: Addr…Addr+7. Поэтому на одной "
+            "линии базовые адреса задают с шагом 8: 16, 24, 32…\n"
+            "Если диапазон пересекается с другой печью, программа предупредит, "
+            "но сохранить адрес не запретит.");
         grid->Add(addrCtrl_, 0);
 
         // --- Время восстановления связи ---
@@ -91,6 +99,18 @@ private:
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
 
+        // --- Предупреждение о конфликте адресов на линии ---
+        // Показывается только при пересечении диапазонов Addr…Addr+7.
+        conflictWarn_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
+        {
+            wxFont wf = conflictWarn_->GetFont();
+            wf.SetWeight(wxFONTWEIGHT_BOLD);
+            conflictWarn_->SetFont(wf);
+            conflictWarn_->SetForegroundColour(wxColour(190, 40, 0));
+            conflictWarn_->Hide();
+        }
+        v->Add(conflictWarn_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
         // --- Включено ---
         enableCheck_ = new wxCheckBox(this, wxID_ANY, "Устройство включено (подключаться)");
         enableCheck_->SetToolTip(
@@ -102,7 +122,7 @@ private:
 
         // --- Предупреждение ---
         wxStaticText* warn = new wxStaticText(this, wxID_ANY,
-            "Внимание: интерфейс и адрес нельзя менять, пока устройство включено. "
+            "Внимание: интерфейс и адрес нельзя менять, пока устройство включено.\n"
             "Сначала снимите галочку «Включено».");
         wxFont f = warn->GetFont();
         f.SetStyle(wxFONTSTYLE_ITALIC);
@@ -116,6 +136,10 @@ private:
 
         Bind(wxEVT_BUTTON, &EditDeviceDialog::onOk, this, wxID_OK);
         Bind(wxEVT_CHECKBOX, &EditDeviceDialog::onEnableToggle, this);
+        Bind(wxEVT_SIZE, &EditDeviceDialog::onSize, this);
+        addrCtrl_->Bind(wxEVT_SPINCTRL, &EditDeviceDialog::onAddressChanged, this);
+        addrCtrl_->Bind(wxEVT_TEXT, &EditDeviceDialog::onAddressChanged, this);
+        channelChoice_->Bind(wxEVT_CHOICE, &EditDeviceDialog::onAddressChanged, this);
     }
 
     void fillFromDevice(const Device& d) {
@@ -143,6 +167,70 @@ private:
         updateControlsState();
     }
 
+    void onAddressChanged(wxCommandEvent&) {
+        updateConflictWarning();
+    }
+
+    void onSize(wxSizeEvent& event) {
+        event.Skip();
+        wrapConflictWarning();
+    }
+
+    int currentConnectionId() const {
+        const int sel = channelChoice_->GetSelection();
+        if (sel > 0 && sel - 1 < static_cast<int>(connections_.size()))
+            return connections_[sel - 1].id;
+        return 0;
+    }
+
+    std::string currentConnectionName() const {
+        const int sel = channelChoice_->GetSelection();
+        if (sel > 0 && sel - 1 < static_cast<int>(connections_.size()))
+            return connections_[sel - 1].name;
+        return std::string();
+    }
+
+    // Текст предупреждения для текущих значений формы (пустой — конфликтов нет).
+    std::string currentConflictWarning() const {
+        return tpm251addr::formatAddressConflictWarning(
+            allDevices_, d_.id, currentConnectionId(),
+            addrCtrl_->GetValue(), currentConnectionName());
+    }
+
+    // Пересобрать перенос строк под текущую ширину окна.
+    void wrapConflictWarning() {
+        if (conflictRaw_.IsEmpty()) return;
+        const int width = std::max(120, GetClientSize().x - 2 * 12 - 4);
+        if (width == conflictWrapWidth_) return;
+        conflictWrapWidth_ = width;
+        conflictWarn_->SetLabel(conflictRaw_);
+        conflictWarn_->Wrap(width);
+        Layout();
+    }
+
+    void updateConflictWarning() {
+        const std::string warning = currentConflictWarning();
+        conflictRaw_ = wxString::FromUTF8(warning.c_str());
+        conflictWrapWidth_ = -1;
+        conflictWarn_->SetLabel(conflictRaw_);
+        if (conflictRaw_.IsEmpty()) {
+            conflictWarn_->Hide();
+            Layout();
+            return;
+        }
+
+        conflictWarn_->Show();
+        wrapConflictWarning();
+        Layout();
+
+        // Длинное предупреждение не должно обрезаться по высоте, если окно
+        // маленькое. Ширину не увеличиваем: текст переносится по текущей.
+        const wxSize need = GetSizer()->GetMinSize();
+        const wxSize cur = GetClientSize();
+        if (need.y > cur.y)
+            SetClientSize(cur.x, need.y);
+    }
+
     void onOk(wxCommandEvent&) {
         wxString name = nameCtrl_->GetValue().Trim().Trim(false);
         if (name.IsEmpty()) {
@@ -167,6 +255,20 @@ private:
             return;
         }
 
+        // Адрес с конфликтом сохранить можно, но сначала предупреждаем ещё раз.
+        const std::string warning = currentConflictWarning();
+        if (!warning.empty()) {
+            const int answer = wxMessageBox(
+                wxString::FromUTF8(warning.c_str()) +
+                    wxT("\n\nВсё равно сохранить этот адрес?"),
+                wxT("Конфликт адресов ТРМ251"),
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+            if (answer != wxYES) {
+                addrCtrl_->SetFocus();
+                return;
+            }
+        }
+
         d_.name          = name.utf8_string();
         d_.connection_id = connectionId;
         d_.addr          = addrCtrl_->GetValue();
@@ -179,6 +281,7 @@ private:
 
     Device&                        d_;
     const std::vector<Connection>& connections_;
+    const std::vector<Device>&     allDevices_;
 
     wxTextCtrl* nameCtrl_ = nullptr;
     wxChoice*   channelChoice_ = nullptr;
@@ -186,6 +289,9 @@ private:
     wxSpinCtrl* recoveryCtrl_ = nullptr;
     NotesField* notesField_ = nullptr;
     wxCheckBox* enableCheck_ = nullptr;
+    wxStaticText* conflictWarn_ = nullptr;
+    wxString conflictRaw_;
+    int conflictWrapWidth_ = -1;
 };
 
 } // namespace
@@ -213,7 +319,9 @@ void DeviceDialog::createControls() {
 
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                            wxLC_REPORT | wxLC_SINGLE_SEL);
-    list_->SetToolTip("Печи и их подключение. Двойной клик - редактирование.");
+    list_->SetToolTip("Печи и их подключение. Двойной клик - редактирование.\n"
+                      "Красный цвет и «(!)» у адреса - диапазон адресов ТРМ251 "
+                      "пересекается с другой печью на том же интерфейсе.");
     list_->AppendColumn("№",          wxLIST_FORMAT_CENTER, 40);
     list_->AppendColumn("Имя",        wxLIST_FORMAT_LEFT, 160);
     list_->AppendColumn("Интерфейс",  wxLIST_FORMAT_LEFT, 220);
@@ -223,6 +331,12 @@ void DeviceDialog::createControls() {
     list_->AppendColumn("Примечание", wxLIST_FORMAT_LEFT, 280);
 
     v->Add(list_, 1, wxEXPAND | wxALL, 8);
+
+    // --- Сводка проверки адресов ---
+    // Без конфликтов здесь серая подсказка о правиле, с конфликтами — красное
+    // предупреждение с именами печей.
+    conflictSummary_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    v->Add(conflictSummary_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
 
     wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
     btnEdit_  = new wxButton(this, wxID_ANY, "Изменить");
@@ -244,6 +358,7 @@ void DeviceDialog::createControls() {
     Bind(wxEVT_LIST_ITEM_DESELECTED, &DeviceDialog::onSelectionChanged, this, list_->GetId());
     Bind(wxEVT_LIST_ITEM_ACTIVATED,  &DeviceDialog::onItemActivated,    this, list_->GetId());
     Bind(wxEVT_LIST_COL_CLICK,       &DeviceDialog::onColumnClick,      this, list_->GetId());
+    Bind(wxEVT_SIZE,                 &DeviceDialog::onSize,             this);
 
     updateButtons();
 }
@@ -298,20 +413,77 @@ void DeviceDialog::fillList() {
         list_->SetColumn(i, info);
     }
 
+    // Печь в конфликте, если её диапазон [Addr..Addr+7] пересекается
+    // с диапазоном другой печи на том же интерфейсе.
+    std::vector<bool> inConflict(items_.size(), false);
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const Device& d = items_[i];
+        inConflict[i] = !tpm251addr::findAddressConflicts(
+            items_, d.id, d.connection_id, d.addr).empty();
+    }
+
     long row = 0;
-    for (const auto& d : items_) {
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const Device& d = items_[i];
+        const bool conflict = inConflict[i];
         long id = list_->InsertItem(row, wxString::Format("%d", d.id));
         list_->SetItem(id, 1, wxString::FromUTF8(d.name));
         list_->SetItem(id, 2, connectionName(d.connection_id) +
                               connectionState(d.connection_id));
-        list_->SetItem(id, 3, wxString::Format("%d", d.addr));
+        list_->SetItem(id, 3, conflict ? wxString::Format("%d (!)", d.addr)
+                                       : wxString::Format("%d", d.addr));
         list_->SetItem(id, 4, wxString::Format("%d", d.recovery_sec));
         list_->SetItem(id, 5, d.enable ? "да" : "");
         list_->SetItem(id, 6, wxString::FromUTF8(d.notes));
 
-        if (!d.enable) list_->SetItemTextColour(id, wxColour(150, 150, 150));
+        if (conflict) list_->SetItemTextColour(id, wxColour(190, 40, 0));
+        else if (!d.enable) list_->SetItemTextColour(id, wxColour(150, 150, 150));
         ++row;
     }
+
+    updateConflictSummary();
+}
+
+// Перенести сводку под текущую ширину окна.
+void DeviceDialog::wrapConflictSummary() {
+    if (summaryRaw_.IsEmpty()) return;
+    const int clientW = GetClientSize().x;
+    const int width = std::max(200, (clientW > 100 ? clientW : 900) - 2 * 10 - 6);
+    if (width == summaryWrapWidth_) return;
+    summaryWrapWidth_ = width;
+    conflictSummary_->SetLabel(summaryRaw_);
+    conflictSummary_->Wrap(width);
+}
+
+// Серая подсказка о правиле адресации; при конфликтах — красное
+// предупреждение с именами печей и их базовыми адресами.
+void DeviceDialog::updateConflictSummary() {
+    const std::string conflicts =
+        tpm251addr::formatAllAddressConflicts(items_, connections_);
+
+    wxFont f = conflictSummary_->GetFont();
+    f.SetWeight(conflicts.empty() ? wxFONTWEIGHT_NORMAL : wxFONTWEIGHT_BOLD);
+    conflictSummary_->SetFont(f);
+
+    if (conflicts.empty()) {
+        conflictSummary_->SetForegroundColour(wxColour(120, 120, 120));
+        summaryRaw_ = wxString::FromUTF8(tpm251addr::addressRuleHint().c_str());
+    } else {
+        conflictSummary_->SetForegroundColour(wxColour(190, 40, 0));
+        summaryRaw_ = wxString::FromUTF8(conflicts.c_str());
+    }
+
+    summaryWrapWidth_ = -1;
+    wrapConflictSummary();
+    Layout();
+}
+
+void DeviceDialog::onSize(wxSizeEvent& event) {
+    event.Skip();
+    if (summaryRaw_.IsEmpty()) return;
+    const int before = summaryWrapWidth_;
+    wrapConflictSummary();
+    if (summaryWrapWidth_ != before) Layout();
 }
 
 void DeviceDialog::reloadList() {
@@ -386,7 +558,7 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
 
     const int keepId = d->id;   // id печи не меняется: по нему и вернёмся
     Device copy = *d;
-    EditDeviceDialog dlg(this, copy, connections_);
+    EditDeviceDialog dlg(this, copy, connections_, items_);
 
     if (dlg.ShowModal() != wxID_OK) {
         // Отмена: запись та же, список не перезагружали - вернуть только фокус

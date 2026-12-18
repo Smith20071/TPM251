@@ -19,6 +19,8 @@ private:
     void fillList();
     void applySort();
     void updateButtons();
+    void updateConflictSummary();
+    void wrapConflictSummary();
     Device* selectedDevice();
     int  selectedId();                    // id выделенной строки или 0
     void selectById(int id, bool focus);  // выделить, прокрутить, (опц.) фокус
@@ -28,6 +30,7 @@ private:
     void onSelectionChanged(wxListEvent&);
     void onColumnClick(wxListEvent&);
     void onItemActivated(wxListEvent&);
+    void onSize(wxSizeEvent&);
 
     wxString connectionName(int connectionId) const;
     wxString connectionState(int connectionId) const;
@@ -42,6 +45,9 @@ private:
     wxListCtrl* list_;
     wxButton*   btnEdit_;
     wxButton*   btnClose_;
+    wxStaticText* conflictSummary_ = nullptr;
+    wxString summaryRaw_;
+    int summaryWrapWidth_ = -1;
 
     int  sortColumn_ = 0;
     bool sortAsc_    = true;
