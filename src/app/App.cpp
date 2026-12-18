@@ -2,6 +2,7 @@
 #include "Version.h"
 #include "ui/MainFrame.h"
 #include "ui/LoginDialog.h"
+#include "ui/SeedCardsDialog.h"
 #include "data/SettingsRepository.h"
 #include "data/DeviceRepository.h"
 #include "data/ConnectionRepository.h"
@@ -43,6 +44,7 @@ bool App::OnInit() {
         wxFileName::Mkdir(dataDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
     wxString dbPath  = dataDir + wxFILE_SEP_PATH + "heatcontrol.db";
     wxString logPath = dataDir + wxFILE_SEP_PATH + "heatcontrol.log";
+    const wxString seedDir = dataDir + wxFILE_SEP_PATH + "seed";
     const bool dbExisted = wxFileName::FileExists(dbPath);
 
     Logger::init(logPath.ToStdString());
@@ -94,13 +96,14 @@ bool App::OnInit() {
     // стартовые справочники из data/seed, чтобы пользователь сразу видел
     // заполненные разделы. Существующие базы никогда не перезаписываются.
     if (!dbExisted || dbState == 2) {
-        const wxString seedDir = dataDir + wxFILE_SEP_PATH + "seed";
         if (!wxFileName::DirExists(seedDir)) {
             Logger::info("Стартовые справочники: папка data/seed не найдена");
         } else {
             wxString summary, seedError;
             if (seeddata::importStarterSet(*db_, seedDir, summary, seedError)) {
                 Logger::info("Стартовые справочники загружены: " + summary);
+                if (!seeddata::markSeedCardsApplied(dataDir, seedDir))
+                    Logger::error("Не удалось сохранить отметку о загруженном cards.csv");
             } else {
                 Logger::error("Стартовые справочники: " + seedError);
                 wxMessageBox(
@@ -141,6 +144,49 @@ bool App::OnInit() {
 
     cfg.last_user_name = dlg.user().name;
     settings.save(cfg);
+
+    // Если data/seed пришёл с обновлением программы, у администратора можно
+    // спросить, какие текстовые поля существующих шаблонов тех. карт заменить.
+    // Остальные справочники и пользовательские данные не трогаем.
+    if (dlg.user().is_admin && dbExisted && dbState != 2) {
+        seeddata::TemplateUpdateOffer offer;
+        wxString offerError;
+        if (!seeddata::checkTemplateUpdate(*db_, dataDir, seedDir, offer, offerError)) {
+            Logger::error("Проверка обновления шаблонов тех. карт: " + offerError);
+        } else if (offer.available) {
+            SeedCardsDialog seedDlg(nullptr, offer.stats);
+            const bool apply = seedDlg.ShowModal() == wxID_OK;
+            if (apply) {
+                const bool updateNotes = seedDlg.UpdateNotes();
+                const bool updatePurpose = seedDlg.UpdatePurpose();
+                seeddata::TemplateTextUpdateReport rep;
+                wxString updateError;
+                if (seeddata::updateTemplateTexts(*db_, offer.cards,
+                                                  updateNotes, updatePurpose,
+                                                  rep, updateError)) {
+                    Logger::info(wxString::Format(
+                        "Шаблоны тех. карт: обновлено примечаний %d, назначений %d",
+                        rep.updatedNotes, rep.updatedPurpose));
+                    EventLog::write(EventType::ImportDone, wxString::Format(
+                        "Обновлены поля шаблонов тех. карт: «Примечание» — %d, "
+                        "«Назначение» — %d", rep.updatedNotes, rep.updatedPurpose));
+                    wxMessageBox(wxString::Format(
+                        "Шаблоны тех. карт обновлены.\n"
+                        "«Примечание»: %d\n«Назначение»: %d",
+                        rep.updatedNotes, rep.updatedPurpose),
+                        "Шаблоны тех. карт", wxOK | wxICON_INFORMATION);
+                } else {
+                    Logger::error("Обновление шаблонов тех. карт: " + updateError);
+                    wxMessageBox("Не удалось обновить шаблоны тех. карт:\n" +
+                                     updateError,
+                                 "Шаблоны тех. карт", wxOK | wxICON_ERROR);
+                }
+            }
+            // Предложение показываем один раз для каждого нового cards.csv;
+            // при отказе его всегда можно загрузить вручную.
+            seeddata::saveCardsFingerprint(dataDir, offer.fingerprint);
+        }
+    }
 
     // Менеджер устройств
     Logger::info("Создание DeviceManager...");

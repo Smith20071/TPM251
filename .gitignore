@@ -16,6 +16,7 @@ build/*
 build/data/heatcontrol.db
 build/data/heatcontrol.db-journal
 build/data/heatcontrol.log
+build/data/seed_cards.applied
 
 # случайный файл-мусор в data
 build/data/1

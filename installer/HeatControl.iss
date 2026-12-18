@@ -4,7 +4,7 @@
 ;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=0.4.6 installer\HeatControl.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.4.11"
+  #define AppVersion "0.4.13"
 #endif
 
 #define MyAppName "HeatControl"

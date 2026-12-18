@@ -78,7 +78,7 @@ private:
         int    line    = 0;
     };
     struct CardRow {
-        std::string name, material, sign, transition;
+        std::string name, material, notes, purpose;
         int hardMin = 0, hardMax = 0;
         std::vector<std::string> ops;
         int line = 0;

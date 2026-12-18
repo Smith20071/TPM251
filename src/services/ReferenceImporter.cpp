@@ -335,7 +335,11 @@ bool ReferenceImporter::loadAll(const std::string& folder, RefImportReport& out)
             const int cMat  = csvutil::findCol(header, {"материал", "марка", "маркастали"});
             const int cMin  = csvutil::findCol(header, {"hrcмин", "твердостьмин"});
             const int cMax  = csvutil::findCol(header, {"hrcмакс", "твердостьмакс"});
+            // Новые имена колонок — как в форме шаблона. Старые имена
+            // («Признак цели», «Переход») продолжаем читать для совместимости.
+            const int cNote = csvutil::findCol(header, {"примечание", "примечания"});
             const int cSign = csvutil::findCol(header, {"признакцели", "признак"});
+            const int cPurpose = csvutil::findCol(header, {"назначение"});
             const int cTr   = csvutil::findCol(header, {"переход"});
             const int cS1   = csvutil::findCol(header, {"шаг1"});
             const int cS2   = csvutil::findCol(header, {"шаг2"});
@@ -353,8 +357,13 @@ bool ReferenceImporter::loadAll(const std::string& folder, RefImportReport& out)
                     if (c.name.empty() || c.material.empty()) continue;
                     if (cMin  >= 0 && cMin  < (int)r.size()) c.hardMin = csvutil::toInt(r[cMin]);
                     if (cMax  >= 0 && cMax  < (int)r.size()) c.hardMax = csvutil::toInt(r[cMax]);
-                    if (cSign >= 0 && cSign < (int)r.size()) c.sign    = r[cSign];
-                    if (cTr   >= 0 && cTr   < (int)r.size()) c.transition = r[cTr];
+                    if (cNote >= 0 && cNote < (int)r.size()) c.notes = r[cNote];
+                    if (c.notes.empty() && cSign >= 0 && cSign < (int)r.size())
+                        c.notes = r[cSign];
+                    if (cPurpose >= 0 && cPurpose < (int)r.size())
+                        c.purpose = r[cPurpose];
+                    if (c.purpose.empty() && cTr >= 0 && cTr < (int)r.size())
+                        c.purpose = r[cTr];
                     for (int idx : {cS1, cS2, cS3})
                         if (idx >= 0 && idx < (int)r.size() && !r[idx].empty())
                             c.ops.push_back(r[idx]);
@@ -690,7 +699,7 @@ bool ReferenceImporter::process(bool write, RefDuplicate dup, RefImportReport& o
             s.i32(1, c.hardMin); s.i32(2, c.hardMax); s.i32(3, op1);
             if (op2 > 0) s.i32(4, op2); else s.null(4);
             if (op3 > 0) s.i32(5, op3); else s.null(5);
-            s.text(6, c.transition); s.text(7, c.sign); s.i32(8, it->second);
+            s.text(6, c.purpose); s.text(7, c.notes); s.i32(8, it->second);
             if (!s.done()) { db_.exec("ROLLBACK"); lastError_ = sqlite3_errmsg(db); return false; }
             out.cards.updated++;
         } else {
@@ -700,7 +709,7 @@ bool ReferenceImporter::process(bool write, RefDuplicate dup, RefImportReport& o
             s.i32(5, op1);
             if (op2 > 0) s.i32(6, op2); else s.null(6);
             if (op3 > 0) s.i32(7, op3); else s.null(7);
-            s.text(8, c.transition); s.text(9, c.sign);
+            s.text(8, c.purpose); s.text(9, c.notes);
             if (!s.done()) { db_.exec("ROLLBACK"); lastError_ = sqlite3_errmsg(db); return false; }
             out.cards.created++;
         }
