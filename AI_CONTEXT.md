@@ -1,6 +1,6 @@
 # HeatControl — точка входа для новой сессии
 
-Актуально на **18.12.2026 23:17** (Asia/Yekaterinburg).
+Актуально на **18.12.2026 23:19** (Asia/Yekaterinburg).
 Проект: `F:\Project\_Electronics\TPM251\V10`. Версия: **0.4.14**
 (`include/Version.h`). Полное описание — `README.md`.
 
@@ -9,21 +9,25 @@
 После значимой работы и в конце сессии файл нужно обновить: дата, версия,
 HEAD, состояние `git status`, релиз, что сделано / что дальше.
 
-## Состояние на 18.12.2026 23:17
+## Состояние на 18.12.2026 23:19
 
 - Ветка `main`, remote `origin` = https://github.com/Smith20071/TPM251.git.
-- HEAD = `42b8a5e` («Версия 0.4.13: карты тех. карт в cards.csv и обновление
-  шаблонов из seed»). Коммит и push для 0.4.14 **не делались**.
-- В рабочем дереве незакоммиченные изменения 0.4.14:
-  - изменены: `README.md`, `build/HeatControl.exe`,
-    `build/data/help/devices.html`, `include/Version.h`,
-    `include/ui/DeviceDialog.h`, `installer/HeatControl.iss`,
-    `installer/README.md`, `src/ui/DeviceDialog.cpp`;
-  - новые: `AI_CONTEXT.md`, `include/services/DeviceAddress.h`,
-    `src/services/DeviceAddress.cpp`, `tools/release_notes/0.4.14.txt`.
+- Коммит 0.4.14 — `321866b` («Версия 0.4.14: предупреждение о конфликте
+  адресов ТРМ251»); он отправлен в `origin/main` 18.12.2026. После него мог
+  появиться служебный коммит обновления этого файла — актуальный HEAD смотреть
+  в `git log -1`. Предыдущий коммит — `42b8a5e` (0.4.13).
+- В коммит `321866b` вошли: `AI_CONTEXT.md`, `README.md`,
+  `build/HeatControl.exe`, `build/data/help/devices.html`, `include/Version.h`,
+  `include/services/DeviceAddress.h`, `include/ui/DeviceDialog.h`,
+  `installer/HeatControl.iss`, `installer/README.md`,
+  `src/services/DeviceAddress.cpp`, `src/ui/DeviceDialog.cpp`,
+  `tools/release_notes/0.4.14.txt`.
+- Рабочее дерево после push чистое; единственный untracked —
+  `build/data/Телеметрия_2026-12-16.csv` (пользовательский экспорт).
 - **Не коммитить:** `build/data/Телеметрия_2026-12-16.csv` — пользовательский
   экспорт (untracked). `scratch/` и `release/` в git не входят.
-- `AI_CONTEXT.md` тоже untracked; включать ли его в будущий коммит — уточнить.
+- `AI_CONTEXT.md` теперь tracked; при следующих изменениях обновлять его
+  и коммитить вместе с работой (по явной просьбе пользователя).
 - `release/0.4.14/` собран локально: `HeatControl.exe`, `help.zip`,
   `resources.zip`, `update.json`; рядом `release/HeatControl-0.4.14.zip`
   (10 615 745 байт) и `release/HeatControl_Setup_0.4.14.exe` (9 718 012 байт).
