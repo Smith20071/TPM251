@@ -11,6 +11,7 @@ public:
     DeviceDialog(wxWindow* parent,
                  DeviceRepository&     repo,
                  ConnectionRepository& connections);
+    bool Changed() const { return changed_; }
 
 private:
     void createControls();
@@ -36,6 +37,7 @@ private:
 
     std::vector<Device>     items_;
     std::vector<Connection> connections_;
+    bool changed_ = false;                  // была ли сохранена правка устройства
 
     wxListCtrl* list_;
     wxButton*   btnEdit_;

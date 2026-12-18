@@ -400,6 +400,7 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
+    changed_ = true;
 
     wxString ch;
     EventLog::diff("Имя",  d->name, copy.name, ch);
@@ -421,7 +422,7 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
 }
 
 void DeviceDialog::onClose(wxCommandEvent&) {
-    EndModal(wxID_OK);
+    EndModal(wxID_CANCEL);
 }
 
 void DeviceDialog::onSelectionChanged(wxListEvent&) {

@@ -114,6 +114,11 @@ bool EventLog::list(int limit, std::vector<LogEntry>& out) {
     return ok;
 }
 
+bool EventLog::listAll(std::vector<LogEntry>& out) {
+    // SQLite LIMIT принимает максимальное значение int — это все записи.
+    return list(2147483647, out);
+}
+
 // ============================================================
 //  Хелперы для сборки строки изменений
 // ============================================================

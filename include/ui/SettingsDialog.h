@@ -8,6 +8,9 @@
 class SettingsDialog : public wxDialog {
 public:
     SettingsDialog(wxWindow* parent, SettingsRepository& repo);
+    bool PollIntervalChanged() const {
+        return settings_.poll_interval_sec != oldSettings_.poll_interval_sec;
+    }
 
 private:
     void createControls();

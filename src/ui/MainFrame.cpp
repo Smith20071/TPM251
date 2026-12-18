@@ -831,9 +831,11 @@ void MainFrame::onSettings(wxCommandEvent&) {
     if (!app) return;
     SettingsRepository repo(app->db());
     SettingsDialog dlg(this, repo);
-    dlg.ShowModal();
-
-    restartDevices();
+    const int rc = dlg.ShowModal();
+    // Перезапуск нужен только после сохранения и только если изменился
+    // период опроса: остальные настройки не меняют работу каналов.
+    if (rc == wxID_OK && dlg.PollIntervalChanged())
+        restartDevices();
 }
 
 void MainFrame::onDevices(wxCommandEvent&) {
@@ -845,7 +847,8 @@ void MainFrame::onDevices(wxCommandEvent&) {
     DeviceDialog dlg(this, repo, connections);
     dlg.ShowModal();
 
-    restartDevices();
+    if (dlg.Changed())
+        restartDevices();
 }
 
 void MainFrame::onConnections(wxCommandEvent&) {
@@ -856,8 +859,10 @@ void MainFrame::onConnections(wxCommandEvent&) {
     ConnectionDialog dlg(this, repo);
     dlg.ShowModal();
 
-    // Параметры каналов могли измениться — перезапускаем опрос
-    restartDevices();
+    // Перезапускаем опрос только если интерфейсы действительно менялись.
+    // Просто закрыть окно (Escape/«Закрыть») — не повод переподключаться.
+    if (dlg.Changed())
+        restartDevices();
 }
 
 // Перезапустить опрос всех печей по текущим настройкам и устройствам

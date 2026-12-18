@@ -13,6 +13,7 @@
 class ConnectionDialog : public wxDialog {
 public:
     ConnectionDialog(wxWindow* parent, ConnectionRepository& repo);
+    bool Changed() const { return changed_; }
 
 private:
     void createControls();
@@ -36,6 +37,7 @@ private:
 
     std::vector<Connection> items_;
     std::vector<int>        deviceCounts_;   // печей на канале (параллельно items_)
+    bool changed_ = false;                  // были ли реально изменения в списке
 
     wxListCtrl* list_;
     wxButton*   btnAdd_;

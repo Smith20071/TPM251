@@ -102,6 +102,9 @@ public:
     // Последние limit записей, новые сверху
     static bool list(int limit, std::vector<LogEntry>& out);
 
+    // Все записи журнала, новые сверху (для фильтрации в окне журнала).
+    static bool listAll(std::vector<LogEntry>& out);
+
     static const std::string& lastError() { return last_error_; }
 
     // Хелперы для сборки строки изменений

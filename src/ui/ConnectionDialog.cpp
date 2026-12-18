@@ -473,6 +473,7 @@ void ConnectionDialog::onAdd(wxCommandEvent&) {
     EventLog::write(EventType::ConnectionUpdated,
         wxString::Format("Добавлен интерфейс: ID %d '%s' (%s)",
             c.id, wxString::FromUTF8(c.name), connectionText(c)));
+    changed_ = true;
     reloadList();
     // Выделяем только что созданный интерфейс
     selectById(c.id, true);
@@ -499,6 +500,7 @@ void ConnectionDialog::onEdit(wxCommandEvent&) {
                      "Ошибка", wxOK | wxICON_ERROR, this);
         return;
     }
+    changed_ = true;
 
     wxString ch;
     EventLog::diff("Название", before.name, copy.name, ch);
@@ -557,12 +559,13 @@ void ConnectionDialog::onRemove(wxCommandEvent&) {
 
     EventLog::write(EventType::ConnectionUpdated,
         wxString::Format("Удалён интерфейс: ID %d '%s'", id, name));
+    changed_ = true;
     reloadList();
     selectById(neighborId, true);
 }
 
 void ConnectionDialog::onClose(wxCommandEvent&) {
-    EndModal(wxID_OK);
+    EndModal(wxID_CANCEL);
 }
 
 void ConnectionDialog::onSelectionChanged(wxListEvent&) {
