@@ -78,6 +78,7 @@ private:
     void onConnections(wxCommandEvent& event);
     void restartDevices();
     void onDeviceProgramFinished(wxThreadEvent& event);
+    void onDeviceExternalCommand(wxThreadEvent& event);
     void onLog(wxCommandEvent& event);
     void onImportDefaults(wxCommandEvent& event);   // новый обработчик
     void onExportReferences(wxCommandEvent& event);
@@ -91,6 +92,7 @@ private:
 
     void onTileTelemetry(wxCommandEvent& event);
     void onTileStart(wxCommandEvent& event);
+    void onTileStartFromStep(wxCommandEvent& event);
     void onTileStop(wxCommandEvent& event);
     void onTileServiceChanged(wxCommandEvent& event);
 

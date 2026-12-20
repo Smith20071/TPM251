@@ -57,6 +57,7 @@ enum class CommandType {
 struct DeviceCommand {
     CommandType         type = CommandType::ReadConfig;
     int                 slot = 1;          // номер программы в ТРМ251 (1..3)
+    int                 start_step = 1;    // с какого шага программы пускать (1..5)
     int                 t_scl = 0;         // масштаб времени (0 = мин, 1 = сек)
     std::vector<Step>   steps;             // для LoadProgram (до 5 шагов)
 };

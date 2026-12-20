@@ -337,6 +337,27 @@ bool ModbusTcpClient::writeHoldingRegisters(uint16_t startAddr,
     return true;
 }
 
+bool ModbusTcpClient::writeSingleRegister(uint16_t addr, uint16_t value) {
+    std::vector<uint8_t> req = {
+        static_cast<uint8_t>((addr >> 8) & 0xFF),
+        static_cast<uint8_t>(addr & 0xFF),
+        static_cast<uint8_t>((value >> 8) & 0xFF),
+        static_cast<uint8_t>(value & 0xFF)
+    };
+
+    std::vector<uint8_t> resp;
+    if (!transaction(0x06, req, resp)) return false;
+
+    if (resp.size() < 4) { setError("short response"); return false; }
+    // Ответ 0x06 формально должен повторять адрес и значение. Однако
+    // некоторые шлюзы/приборы возвращают в эхо текущее состояние регистра,
+    // а не записанное значение. Не считаем расхождение эха ошибкой записи:
+    // истину устанавливает последующее чтение регистров (ChannelThread
+    // проверяет программу и шаг до пуска). Transaction уже проверил MBAP,
+    // адрес прибора и код функции 0x06.
+    return true;
+}
+
 bool ModbusTcpClient::writeSingleCoil(uint16_t addr, bool value) {
     uint16_t v = value ? 0xFF00 : 0x0000;
     std::vector<uint8_t> req = {

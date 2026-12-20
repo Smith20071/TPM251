@@ -9,6 +9,7 @@
 #include <vector>
 #include "data/Models.h"
 #include "modbus/DeviceEvents.h"
+#include "modbus/DeviceModeTracker.h"
 #include "modbus/DeviceState.h"
 #include "modbus/IModbusClient.h"
 
@@ -53,6 +54,7 @@ private:
         std::queue<DeviceCommand> commands;
         int  prevMode = 0;
         bool firstPoll = true;
+        DeviceModeTracker modeTracker;
 
         // Все три программы прочитаны после подключения. Если прибор
         // не отдаёт неактивные слоты в «Работе», повторять попытку каждый
@@ -70,7 +72,10 @@ private:
 
     void updateState(Worker& w, const std::function<void(DeviceState&)>& fn);
     void publishState(const Worker& w);
-    void publishResult(int deviceId, CommandType type, bool ok, const std::string& msg);
+    void publishResult(int deviceId, CommandType type, int slot,
+                       int startStep, bool ok, const std::string& msg);
+    void publishExternalCommand(int deviceId, DeviceModeChange change,
+                                int program);
     void publishError(int deviceId, const wxString& text);
     void markAllDisconnected(const std::string& error);
     void waitInterval();

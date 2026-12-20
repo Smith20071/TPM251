@@ -118,10 +118,12 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(EVT_DEVICE_STATE,          &MainFrame::onDeviceState,          this);
     Bind(EVT_DEVICE_COMMAND_RESULT, &MainFrame::onDeviceCommandResult, this);
     Bind(EVT_DEVICE_PROGRAM_FINISHED, &MainFrame::onDeviceProgramFinished, this);
+    Bind(EVT_DEVICE_EXTERNAL_COMMAND, &MainFrame::onDeviceExternalCommand, this);
     Bind(wxEVT_CLOSE_WINDOW,        &MainFrame::onClose,                this);
 
     Bind(EVT_TILE_TELEMETRY_CLICKED, &MainFrame::onTileTelemetry, this);
     Bind(EVT_TILE_START_CLICKED,     &MainFrame::onTileStart,     this);
+    Bind(EVT_TILE_START_FROM_STEP_CLICKED, &MainFrame::onTileStartFromStep, this);
     Bind(EVT_TILE_STOP_CLICKED,      &MainFrame::onTileStop,      this);
     Bind(EVT_TILE_SERVICE_CHANGED,   &MainFrame::onTileServiceChanged, this);
 
@@ -962,13 +964,100 @@ void MainFrame::onTileStart(wxCommandEvent& event) {
     DeviceCommand cmd;
     cmd.type = CommandType::Start;
     cmd.slot = slot;
+    cmd.start_step = 1;
     devices_.sendCommand(id, cmd);
-
-    EventLog::write(EventType::ProgramStarted,
-        wxString::Format("Печь %d, программа %d", id, slot), id);
 
     Logger::info(wxString::Format(
         "Отправлена команда Start в печь %d: программа %d", id, slot));
+}
+
+// Запуск с шага, выбранного правым кликом по ячейке программы.
+// Нижние кнопки «Старт 1/2/3» по-прежнему всегда начинают с первого шага.
+void MainFrame::onTileStartFromStep(wxCommandEvent& event) {
+    const int id = event.GetInt();
+    const long packed = event.GetExtraLong();
+    const int slot = static_cast<int>(packed / 10);
+    const int startStep = static_cast<int>(packed % 10);
+    if (slot < 1 || slot > 3 || startStep < 1 || startStep > 5) {
+        wxMessageBox("Не удалось определить программу и шаг для запуска.",
+                     "Запуск с шага", wxOK | wxICON_WARNING, this);
+        return;
+    }
+
+    // Окончательно режим проверит поток канала перед записью. Здесь
+    // показываем диалог только для актуального состояния из опроса.
+    const DeviceState st = devices_.getState(id);
+    if (!st.connected || (st.mode != 0 && st.mode != 3)) {
+        wxMessageBox(
+            "Запуск с шага доступен только при связи с печью и в режимах "
+            "«Стоп» или «Завершено».\n\nЕсли печь работает, сначала "
+            "остановите её кнопкой «Стоп».",
+            "Запуск с шага", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    const Step* chosen = nullptr;
+    if (slot >= 1 && slot <= 3) {
+        for (const auto& s : st.slotSteps[slot - 1]) {
+            if (s.number == startStep) {
+                chosen = &s;
+                break;
+            }
+        }
+    }
+    if (!chosen || chosen->temp <= 0) {
+        wxMessageBox(
+            wxString::Format("Шаг %d программы %d не задан в приборе.",
+                             startStep, slot),
+            "Запуск с шага", wxOK | wxICON_WARNING, this);
+        return;
+    }
+
+    wxString text = wxString::Format(
+        "Запустить программу %d на печи %d с шага %d?\n\n"
+        "Шаг %d: %d °C, нагрев %d мин, выдержка %d мин.\n"
+        "Текущая температура печи: %.1f °C.",
+        slot, id, startStep, startStep, chosen->temp, chosen->rate_min,
+        chosen->hold_min, st.temperature);
+
+    if (startStep > 1) {
+        text += wxString::Format(
+            "\n\nШаги 1–%d выполнены не будут — начнётся сразу шаг %d.",
+            startStep - 1, startStep);
+    }
+    if (st.step > startStep) {
+        text += wxString::Format(
+            "\n\nЭто откат: ранее прибор был на шаге %d, теперь выполнение "
+            "начнётся с шага %d.", st.step, startStep);
+    }
+    if (st.temperature > chosen->temp) {
+        text += "\n\nВнимание: текущая температура выше уставки выбранного шага.";
+    }
+    if (st.mode == 3) {
+        text += "\n\nПрибор в состоянии «Завершено»: состояние будет сброшено "
+                "перед пуском.";
+    }
+    text += wxString::Format(
+        "\n\nПрограмма начнёт выполнение с начала шага %d. Время, уже "
+        "отработанное ранее, не восстанавливается.", startStep);
+
+    // Для запуска по ПКМ подтверждение обязательно всегда, независимо от
+    // общей настройки confirm_start: это может быть откат или пропуск шагов.
+    const int r = wxMessageBox(text, "Запуск с шага",
+        wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+    if (r != wxYES) return;
+
+    if (alarmPlaying_) stopAlarm();
+
+    DeviceCommand cmd;
+    cmd.type = CommandType::Start;
+    cmd.slot = slot;
+    cmd.start_step = startStep;
+    devices_.sendCommand(id, cmd);
+
+    Logger::info(wxString::Format(
+        "Отправлена команда Start в печь %d: программа %d, с шага %d",
+        id, slot, startStep));
 }
 
 void MainFrame::onTileStop(wxCommandEvent& event) {
@@ -982,8 +1071,6 @@ void MainFrame::onTileStop(wxCommandEvent& event) {
     DeviceCommand cmd;
     cmd.type = CommandType::Stop;
     devices_.sendCommand(id, cmd);
-    EventLog::write(EventType::ProgramStarted,
-        wxString::Format("Печь %d", id), id);
     Logger::info(wxString::Format("Отправлена команда Stop в печь %d", id));
 }
 
@@ -1197,6 +1284,21 @@ void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
     } else {
         SetStatusText(wxString::Format("Печь %d: %s",
             res.deviceId, wxString::FromUTF8(res.message)), 2);
+
+        // Команды из программы пишем в журнал только после успешного
+        // подтверждения прибором. Иначе неудачный пуск оставался бы в
+        // журнале как состоявшийся, а «Стоп» раньше писался как запуск.
+        if (res.type == CommandType::Start) {
+            EventLog::write(EventType::ProgramStarted,
+                wxString::Format("Печь %d, программа %d, с шага %d",
+                                 res.deviceId, res.slot, res.startStep),
+                res.deviceId);
+        } else if (res.type == CommandType::Stop) {
+            EventLog::write(EventType::ProgramStopped,
+                wxString::Format("Печь %d: остановка из программы",
+                                 res.deviceId),
+                res.deviceId);
+        }
     }
 }
 
@@ -1415,6 +1517,39 @@ void MainFrame::onDeviceProgramFinished(wxThreadEvent& event) {
     SetStatusText(wxString::Format("Печь %d: программа завершена", deviceId), 2);
 
     startAlarm(AlarmKind::Finished, deviceId);
+}
+
+// Пуск/остановка, которые оператор выполнил непосредственно на приборе.
+// Пишет поток канала по смене режима; текущий пользователь программы к
+// такой команде отношения не имеет, поэтому оператор в журнале пустой.
+void MainFrame::onDeviceExternalCommand(wxThreadEvent& event) {
+    const ExternalCommandInfo info =
+        event.GetPayload<ExternalCommandInfo>();
+    if (info.deviceId <= 0) return;
+
+    wxString details;
+    EventType eventType;
+    if (info.type == CommandType::Start) {
+        if (info.program >= 1 && info.program <= 3) {
+            details = wxString::Format(
+                "Печь %d: запуск с панели прибора, программа %d",
+                info.deviceId, info.program);
+        } else {
+            details = wxString::Format(
+                "Печь %d: запуск с панели прибора", info.deviceId);
+        }
+        eventType = EventType::ProgramStarted;
+    } else if (info.type == CommandType::Stop) {
+        details = wxString::Format(
+            "Печь %d: остановка с панели прибора", info.deviceId);
+        eventType = EventType::ProgramStopped;
+    } else {
+        return;
+    }
+
+    EventLog::writeWithoutOperator(eventType, details, info.deviceId);
+    Logger::info("Внешняя команда: " + details);
+    SetStatusText(details, 2);
 }
 
 // ============================================================

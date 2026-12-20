@@ -28,6 +28,10 @@ public:
     virtual bool writeHoldingRegisters(uint16_t startAddr,
                                        const std::vector<uint16_t>& values) = 0;
 
+    // Функция 0x06. Для оперативных параметров ТРМ251 (program/step и др.)
+    // инструкция предписывает запись одиночного регистра, а не 0x10.
+    virtual bool writeSingleRegister(uint16_t addr, uint16_t value) = 0;
+
     // Функция 0x05
     virtual bool writeSingleCoil(uint16_t addr, bool value) = 0;
 

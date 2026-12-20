@@ -251,7 +251,7 @@ bool ModbusRtuClient::transaction(uint8_t function,
         if (!readExact(&byteCount, 1)) return false;
         raw.push_back(byteCount);
         total = 3 + byteCount + 2;
-    } else if (raw[1] == 0x10 || raw[1] == 0x05) {
+    } else if (raw[1] == 0x10 || raw[1] == 0x05 || raw[1] == 0x06) {
         total = 8;                      // адрес, функция, адрес(2), знач(2), CRC(2)
     } else {
         setError(portName_ + ": неожиданный код функции в ответе 0x" +
@@ -357,6 +357,24 @@ bool ModbusRtuClient::writeHoldingRegisters(uint16_t startAddr,
         setError(portName_ + ": ответ на запись не совпал с запросом");
         return false;
     }
+    return true;
+}
+
+bool ModbusRtuClient::writeSingleRegister(uint16_t addr, uint16_t value) {
+    std::vector<uint8_t> req = {
+        static_cast<uint8_t>((addr >> 8) & 0xFF),
+        static_cast<uint8_t>(addr & 0xFF),
+        static_cast<uint8_t>((value >> 8) & 0xFF),
+        static_cast<uint8_t>(value & 0xFF)
+    };
+
+    std::vector<uint8_t> resp;
+    if (!transaction(0x06, req, resp)) return false;
+
+    if (resp.size() < 4) { setError("короткий ответ на запись регистра"); return false; }
+    // Эхо 0x06 не проверяем: некоторые приборы/шлюзы возвращают в нём не
+    // записанное значение, а текущее состояние. Достоверный результат даёт
+    // чтение регистров, которое ChannelThread выполняет до пуска.
     return true;
 }
 

@@ -99,6 +99,12 @@ public:
                       const wxString& details = "",
                       int device_id = 0);
 
+    // Событие произошло не по действию текущего пользователя (например,
+    // команда с панели прибора): в колонке «Оператор» будет пусто.
+    static void writeWithoutOperator(EventType type,
+                                     const wxString& details = "",
+                                     int device_id = 0);
+
     // Последние limit записей, новые сверху
     static bool list(int limit, std::vector<LogEntry>& out);
 
@@ -116,6 +122,9 @@ public:
     static wxString stepsToString(const std::vector<Step>& steps);
 
 private:
+    static void writeImpl(EventType type, const wxString& details,
+                          int device_id, int operator_id);
+
     static Database*   db_;
     static int         user_id_;
     static std::string user_name_;

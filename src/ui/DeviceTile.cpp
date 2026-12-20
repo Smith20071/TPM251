@@ -6,6 +6,7 @@
 
 wxDEFINE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);
+wxDEFINE_EVENT(EVT_TILE_START_FROM_STEP_CLICKED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);
 
@@ -161,10 +162,16 @@ DeviceTile::DeviceTile(wxWindow* parent, int deviceId)
     Bind(wxEVT_PAINT,     &DeviceTile::onPaint, this);
     Bind(wxEVT_LEFT_DOWN, &DeviceTile::onLeftDown, this);
     Bind(wxEVT_MOTION,    &DeviceTile::onMouseMove, this);
+    Bind(wxEVT_LEAVE_WINDOW, &DeviceTile::onMouseLeave, this);
+    Bind(wxEVT_CONTEXT_MENU, &DeviceTile::onContextMenu, this);
     Bind(wxEVT_SIZE,      &DeviceTile::onSize, this);
     blinkTimer_.SetOwner(this);
     Bind(wxEVT_TIMER,     &DeviceTile::onBlinkTimer, this);
     btnStop_->Bind(wxEVT_BUTTON, &DeviceTile::onStopBtn, this);
+
+    for (int k = 0; k < 3; ++k)
+        for (int i = 0; i < 5; ++i)
+            stepRects_[k][i] = wxRect();
 
     layoutButtons();
 }
@@ -176,6 +183,10 @@ void DeviceTile::setState(const DeviceState& state) {
     if (!service_) return;   // печь не обслуживается - данные не принимаем
 
     state_ = state;
+    if (!startFromStepAllowed() ||
+        (hoverStepSlot_ != 0 &&
+         !stepConfigured(hoverStepSlot_, hoverStepNumber_)))
+        clearStepHover();
 
     // Добавляем точку в историю, если есть время и связь
     if (state.connected && !state.lastUpdate.empty()) {
@@ -271,6 +282,7 @@ void DeviceTile::setService(bool on) {
         history_.clear();
         for (int k = 0; k < 3; ++k) btnStart_[k]->Enable(false);
         btnStop_->Enable(false);
+        clearStepHover();
         setLinkRecovery(false, false, 0, wxDateTime());
     }
     Refresh();
@@ -324,13 +336,116 @@ void DeviceTile::onLeftDown(wxMouseEvent& e) {
 
 void DeviceTile::onMouseMove(wxMouseEvent& e) {
     const wxRect sw = switchRect();
-    const bool over = !sw.IsEmpty() && sw.Contains(e.GetPosition());
-    if (over != mouseOverSwitch_) {
-        mouseOverSwitch_ = over;
-        SetCursor(over ? wxCursor(wxCURSOR_HAND) : wxCursor(wxCURSOR_ARROW));
+    const bool overSwitch = !sw.IsEmpty() && sw.Contains(e.GetPosition());
+    if (overSwitch != mouseOverSwitch_) {
+        mouseOverSwitch_ = overSwitch;
         Refresh();   // подсветить выключатель под курсором
     }
+
+    int slot = 0, step = 0;
+    const bool overStep = startFromStepAllowed() &&
+                          stepCellAt(e.GetPosition(), slot, step) &&
+                          stepConfigured(slot, step);
+    const bool hoverChanged = overStep
+        ? (hoverStepSlot_ != slot || hoverStepNumber_ != step)
+        : (hoverStepSlot_ != 0);
+    if (hoverChanged) {
+        hoverStepSlot_ = overStep ? slot : 0;
+        hoverStepNumber_ = overStep ? step : 0;
+        Refresh();
+    }
+
+    // Ненавязчивая подсказка: рука и короткий tooltip только над шагом,
+    // с которого сейчас действительно можно запустить программу.
+    if (overStep) {
+        const wxString tip = wxString::Format("ПКМ — запуск с шага %d", step);
+        if (stepToolTip_ != tip) {
+            SetToolTip(tip);
+            stepToolTip_ = tip;
+        }
+    } else if (!stepToolTip_.empty()) {
+        UnsetToolTip();
+        stepToolTip_.clear();
+    }
+
+    SetCursor((overSwitch || overStep) ? wxCursor(wxCURSOR_HAND)
+                                      : wxCursor(wxCURSOR_ARROW));
     e.Skip();
+}
+
+void DeviceTile::onMouseLeave(wxMouseEvent& e) {
+    if (mouseOverSwitch_) {
+        mouseOverSwitch_ = false;
+        Refresh();
+    }
+    clearStepHover();
+    SetCursor(wxCursor(wxCURSOR_ARROW));
+    e.Skip();
+}
+
+void DeviceTile::onContextMenu(wxContextMenuEvent& e) {
+    if (!startFromStepAllowed()) {
+        e.Skip();
+        return;
+    }
+
+    wxPoint screenPos = e.GetPosition();
+    if (screenPos == wxDefaultPosition) screenPos = wxGetMousePosition();
+    const wxPoint pos = ScreenToClient(screenPos);
+    int slot = 0, step = 0;
+    if (!stepCellAt(pos, slot, step) || !stepConfigured(slot, step)) {
+        e.Skip();
+        return;
+    }
+
+    wxMenu menu;
+    wxMenuItem* item = menu.Append(wxID_ANY,
+        wxString::Format("Запуск с шага %d", step));
+    const int id = item->GetId();
+    int chosen = 0;
+    menu.Bind(wxEVT_MENU, [&chosen](wxCommandEvent& ev) {
+        chosen = ev.GetId();
+    }, id);
+    PopupMenu(&menu, pos);
+
+    if (chosen == id) postStartFromStep(slot, step);
+}
+
+bool DeviceTile::startFromStepAllowed() const {
+    return service_ && state_.connected &&
+           (state_.mode == 0 || state_.mode == 3);
+}
+
+bool DeviceTile::stepConfigured(int slot, int step) const {
+    if (slot < 1 || slot > 3 || step < 1 || step > 5) return false;
+    for (const auto& s : state_.slotSteps[slot - 1])
+        if (s.number == step) return s.temp > 0;
+    return false;
+}
+
+bool DeviceTile::stepCellAt(const wxPoint& pos, int& slot, int& step) const {
+    for (int k = 0; k < 3; ++k) {
+        for (int i = 0; i < 5; ++i) {
+            if (!stepRects_[k][i].IsEmpty() &&
+                stepRects_[k][i].Contains(pos)) {
+                slot = k + 1;
+                step = i + 1;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void DeviceTile::clearStepHover() {
+    const bool hadHover = hoverStepSlot_ != 0;
+    hoverStepSlot_ = 0;
+    hoverStepNumber_ = 0;
+    if (!stepToolTip_.empty()) {
+        UnsetToolTip();
+        stepToolTip_.clear();
+    }
+    if (hadHover) Refresh();
 }
 
 // Прямоугольник выключателя: нижняя строка панели, слева
@@ -387,6 +502,14 @@ void DeviceTile::postStart(int slot) {
     wxCommandEvent evt(EVT_TILE_START_CLICKED);
     evt.SetInt(deviceId_);
     evt.SetExtraLong(slot);
+    evt.SetEventObject(this);
+    wxPostEvent(GetParent(), evt);
+}
+
+void DeviceTile::postStartFromStep(int slot, int step) {
+    wxCommandEvent evt(EVT_TILE_START_FROM_STEP_CLICKED);
+    evt.SetInt(deviceId_);
+    evt.SetExtraLong(slot * 10 + step);
     evt.SetEventObject(this);
     wxPostEvent(GetParent(), evt);
 }
@@ -454,6 +577,10 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
     const int smallH  = dc.GetTextExtent("60/60").y;
     const int headerH = smallH + 4;
     const int rowH    = tempH + smallH + 9;
+    // Между строками программ нужен просвет: иначе рамка выбранной
+    // (зелёной/синей) строки визуально сливается с соседней строкой.
+    const int rowGap  = 6;
+    const int rowPitch = rowH + rowGap;
 
     // Заголовок таблицы
     dc.SetTextForeground(wxColour(125, 125, 125));
@@ -468,7 +595,7 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
     y += headerH;
 
     for (int k = 0; k < 3; ++k) {
-        const int yy = y + k * rowH;
+        const int yy = y + k * rowPitch;
         const auto& steps = state_.slotSteps[k];
         const bool loaded   = state_.connected && state_.slotLoaded(k + 1);
         const bool selected = state_.connected && state_.program == k + 1;
@@ -479,16 +606,6 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
         if (finished) {
             dc.SetPen(*wxTRANSPARENT_PEN);
             dc.SetBrush(wxBrush(wxColour(233, 239, 252)));
-            dc.DrawRoundedRectangle(x - 2, yy, w + 4, rowH - 2, 4);
-        }
-
-        // Рамка: выполняется — зелёная, завершена — синяя, выбрана — серая
-        if (selected) {
-            const wxColour frame = running  ? kGreen
-                                  : finished ? kBlue
-                                             : wxColour(150, 150, 150);
-            dc.SetPen(wxPen(frame, (running || finished) ? 2 : 1));
-            dc.SetBrush(*wxTRANSPARENT_BRUSH);
             dc.DrawRoundedRectangle(x - 2, yy, w + 4, rowH - 2, 4);
         }
 
@@ -504,6 +621,7 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
             const int bw = cellW - 2;
             const int by = yy + 1;
             const int bh = rowH - 3;
+            stepRects_[k][i] = wxRect(bx, by, bw, bh);
 
             int temp = 0, rate = 0, hold = 0;
             for (const auto& s : steps)
@@ -513,6 +631,9 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
                 }
 
             const bool cur = running && temp > 0 && state_.step == i + 1;
+            const bool hovered = hoverStepSlot_ == k + 1 &&
+                                 hoverStepNumber_ == i + 1 &&
+                                 temp > 0 && startFromStepAllowed();
 
             wxColour fill   = wxColour(236, 236, 236);
             wxColour border = wxColour(214, 214, 214);
@@ -527,6 +648,11 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
                 fill    = kGreen;
                 border  = kGreen;
                 textCol = *wxWHITE;
+            }
+            if (hovered) {
+                fill    = wxColour(232, 241, 255);
+                border  = wxColour(70, 130, 200);
+                textCol = wxColour(35, 75, 130);
             }
 
             dc.SetPen(wxPen(border));
@@ -551,8 +677,21 @@ int DeviceTile::drawPrograms(wxDC& dc, int x, int y, int w) {
                 dc.DrawText(t2, bx + (bw - s2.x) / 2, by + bh - smallH - 2);
             }
         }
+
+        // Рамку выбранной программы рисуем ПОСЛЕ ячеек шагов. Иначе нижняя
+        // часть рамки совпадает с нижним краем ячеек, и они перекрывают её
+        // заливкой — у работающей (зелёной) строки пропадало обрамление снизу.
+        // Цвет: выполняется — зелёный, завершена — синий, выбрана — серый.
+        if (selected) {
+            const wxColour frame = running  ? kGreen
+                                  : finished ? kBlue
+                                             : wxColour(150, 150, 150);
+            dc.SetPen(wxPen(frame, (running || finished) ? 2 : 1));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawRoundedRectangle(x - 2, yy, w + 4, rowH - 2, 4);
+        }
     }
-    y += 3 * rowH;
+    y += 3 * rowH + 2 * rowGap;
 
     return y - y0;
 }

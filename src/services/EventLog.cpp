@@ -20,6 +20,16 @@ void EventLog::setUser(const User& u) {
 }
 
 void EventLog::write(EventType type, const wxString& details, int device_id) {
+    writeImpl(type, details, device_id, user_id_);
+}
+
+void EventLog::writeWithoutOperator(EventType type, const wxString& details,
+                                    int device_id) {
+    writeImpl(type, details, device_id, 0);
+}
+
+void EventLog::writeImpl(EventType type, const wxString& details,
+                         int device_id, int operator_id) {
     if (!db_) {
         last_error_ = "EventLog: database not initialized";
         return;
@@ -40,8 +50,8 @@ void EventLog::write(EventType type, const wxString& details, int device_id) {
     sqlite3_bind_int (stmt, 1, static_cast<int>(type));
     sqlite3_bind_text(stmt, 2, det.c_str(), -1, SQLITE_TRANSIENT);
 
-    if (user_id_ > 0)
-        sqlite3_bind_int(stmt, 3, user_id_);
+    if (operator_id > 0)
+        sqlite3_bind_int(stmt, 3, operator_id);
     else
         sqlite3_bind_null(stmt, 3);
 

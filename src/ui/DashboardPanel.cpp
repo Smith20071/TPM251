@@ -23,6 +23,7 @@ DashboardPanel::DashboardPanel(wxWindow* parent)
     // Пробрасываем события плиток наверх в MainFrame
     Bind(EVT_TILE_TELEMETRY_CLICKED, &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_START_CLICKED,     &DashboardPanel::forwardTileEvent, this);
+    Bind(EVT_TILE_START_FROM_STEP_CLICKED, &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_STOP_CLICKED,      &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_SERVICE_CHANGED,   &DashboardPanel::forwardTileEvent, this);
 

@@ -7,6 +7,7 @@
 
 wxDECLARE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);   // extraLong = номер программы
+wxDECLARE_EVENT(EVT_TILE_START_FROM_STEP_CLICKED, wxCommandEvent); // extraLong = программа * 10 + шаг
 wxDECLARE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);   // extraLong = 1 включить / 0 выключить
 
@@ -45,11 +46,19 @@ private:
     void onPaint(wxPaintEvent&);
     void onLeftDown(wxMouseEvent&);
     void onMouseMove(wxMouseEvent&);
+    void onMouseLeave(wxMouseEvent&);
+    void onContextMenu(wxContextMenuEvent&);
     void onStopBtn(wxCommandEvent&);
     void onBlinkTimer(wxTimerEvent&);
     void onSize(wxSizeEvent&);
 
     void postStart(int slot);
+    void postStartFromStep(int slot, int step);
+    // ПКМ по заполненной ячейке шага: только при связи и режимах Стоп/Завершено.
+    bool startFromStepAllowed() const;
+    bool stepConfigured(int slot, int step) const;
+    bool stepCellAt(const wxPoint& pos, int& slot, int& step) const;
+    void clearStepHover();
     void layoutButtons();
     // Выключатель обслуживания: дорожка и положение кружка
     wxRect switchRect() const;
@@ -74,6 +83,10 @@ private:
     // false — печь не обслуживается: не опрашивается, плитка остаётся на месте
     bool service_ = true;
     bool mouseOverSwitch_ = false;
+    wxRect stepRects_[3][5];
+    int hoverStepSlot_ = 0;   // 0 = нет наведённой ячейки; иначе 1..3
+    int hoverStepNumber_ = 0; // 1..5
+    wxString stepToolTip_;
 
     // Восстановление связи: прогресс-полоска и мигающая надпись
     bool       linkActive_   = false;

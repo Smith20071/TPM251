@@ -10,6 +10,7 @@
 //    0x01 — Read Coils
 //    0x03 — Read Holding Registers
 //    0x05 — Write Single Coil
+//    0x06 — Write Single Register
 //    0x10 — Write Multiple Holding Registers
 //  Ошибки — через коды возврата + lastError().
 // ============================================================
@@ -44,6 +45,9 @@ public:
     // Функция 0x10
     bool writeHoldingRegisters(uint16_t startAddr,
                                const std::vector<uint16_t>& values) override;
+
+    // Функция 0x06
+    bool writeSingleRegister(uint16_t addr, uint16_t value) override;
 
     // Функция 0x05
     bool writeSingleCoil(uint16_t addr, bool value) override;

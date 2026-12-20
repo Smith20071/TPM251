@@ -13,6 +13,7 @@ wxDEFINE_EVENT(EVT_DEVICE_STATE,            wxThreadEvent);
 wxDEFINE_EVENT(EVT_DEVICE_COMMAND_RESULT,   wxThreadEvent);
 wxDEFINE_EVENT(EVT_DEVICE_PROGRAM_FINISHED, wxThreadEvent);
 wxDEFINE_EVENT(EVT_DEVICE_ERROR,            wxThreadEvent);
+wxDEFINE_EVENT(EVT_DEVICE_EXTERNAL_COMMAND, wxThreadEvent);
 
 namespace {
 
@@ -164,16 +165,41 @@ void ChannelThread::publishState(const Worker& w) {
     wxQueueEvent(sink_, evt);
 }
 
-void ChannelThread::publishResult(int deviceId, CommandType type, bool ok,
+void ChannelThread::publishResult(int deviceId, CommandType type, int slot,
+                                  int startStep, bool ok,
                                   const std::string& msg) {
     if (!sink_) return;
     CommandResult res;
     res.deviceId = deviceId;
     res.type     = type;
+    res.slot     = slot;
+    res.startStep = startStep;
     res.success  = ok;
-    res.message  = msg;
+    // Поток канала формирует строки в CP1251, а UI читает payload через
+    // wxString::FromUTF8. Без перекодировки русский текст ошибок/статуса
+    // превращался в мусор.
+    res.message  = asUtf8(msg);
     auto* evt = new wxThreadEvent(EVT_DEVICE_COMMAND_RESULT);
     evt->SetPayload(res);
+    wxQueueEvent(sink_, evt);
+}
+
+void ChannelThread::publishExternalCommand(int deviceId,
+                                            DeviceModeChange change,
+                                            int program) {
+    if (!sink_) return;
+    if (change != DeviceModeChange::ExternalStart &&
+        change != DeviceModeChange::ExternalStop)
+        return;
+
+    ExternalCommandInfo info;
+    info.deviceId = deviceId;
+    info.type = (change == DeviceModeChange::ExternalStart)
+                    ? CommandType::Start
+                    : CommandType::Stop;
+    info.program = program;
+    auto* evt = new wxThreadEvent(EVT_DEVICE_EXTERNAL_COMMAND);
+    evt->SetPayload(info);
     wxQueueEvent(sink_, evt);
 }
 
@@ -336,6 +362,7 @@ void ChannelThread::pollWorker(Worker& w) {
     const bool justFinished = (w.prevMode == 1 && mode == 3);
     const bool justAlarmed  = (w.prevMode != 2 && mode == 2);
     w.prevMode = mode;
+    const DeviceModeChange externalChange = w.modeTracker.observePoll(mode, program);
 
     updateState(w, [&](DeviceState& s) {
         s.connected   = true;
@@ -376,6 +403,7 @@ void ChannelThread::pollWorker(Worker& w) {
         }
     }
     if (justAlarmed) publishError(w.device.id, "Авария печи");
+    publishExternalCommand(w.device.id, externalChange, program);
 }
 
 // ============================================================
@@ -396,7 +424,7 @@ bool ChannelThread::processCommands(Worker& w) {
     std::string msg;
 
     if (!ensureConnected()) {
-        publishResult(w.device.id, cmd.type, false,
+        publishResult(w.device.id, cmd.type, cmd.slot, cmd.start_step, false,
                       "нет связи: " + client_->lastError());
         return true;
     }
@@ -477,8 +505,10 @@ bool ChannelThread::processCommands(Worker& w) {
             }
 
             // 7. Выбрать программу
-            if (!client_->writeHoldingRegisters(0x000F,
-                    { static_cast<uint16_t>(cmd.slot) })) {
+            // Номер текущей программы — оперативный параметр: по инструкции
+            // ТРМ251 его пишут функций 0x06, а не 0x10.
+            if (!client_->writeSingleRegister(0x000F,
+                    static_cast<uint16_t>(cmd.slot))) {
                 msg = "ошибка записи номера программы: " + client_->lastError();
                 break;
             }
@@ -511,10 +541,33 @@ bool ChannelThread::processCommands(Worker& w) {
                 msg = "не указан номер программы для запуска";
                 break;
             }
+            if (cmd.start_step < 1 || cmd.start_step > 5) {
+                msg = "не указан номер шага для запуска (должен быть 1..5)";
+                break;
+            }
 
             std::vector<uint16_t> m;
             if (!client_->readHoldingRegisters(0x0011, 1, m)) {
                 msg = "не удалось прочитать режим: " + client_->lastError();
+                break;
+            }
+
+            // До любых записей проверяем, что выбранный шаг действительно
+            // задан в программе. Иначе пуск с пустого шага может привести
+            // к неожиданному поведению прибора.
+            const uint16_t stepAddr = static_cast<uint16_t>(
+                slotBase(cmd.slot) + (cmd.start_step - 1) * 4);
+            std::vector<uint16_t> stepTemp;
+            if (!client_->readHoldingRegisters(stepAddr, 1, stepTemp) ||
+                stepTemp.empty()) {
+                msg = "не удалось прочитать шаг " +
+                      std::to_string(cmd.start_step) + " программы " +
+                      std::to_string(cmd.slot) + ": " + client_->lastError();
+                break;
+            }
+            if (stepTemp[0] == 0) {
+                msg = "шаг " + std::to_string(cmd.start_step) + " программы " +
+                      std::to_string(cmd.slot) + " не задан в приборе";
                 break;
             }
 
@@ -534,22 +587,137 @@ bool ChannelThread::processCommands(Worker& w) {
             }
 
             // Выбрать программу и запустить её
-            if (!client_->writeHoldingRegisters(0x000F,
-                    { static_cast<uint16_t>(cmd.slot) })) {
+            // 0x000F и 0x0010 — оперативные параметры. По таблице Б.1
+            // инструкции ТРМ251 запись оперативных параметров выполняется
+            // функцией 0x06. Функция 0x10 (запись группы) для них не годится:
+            // прибор подтверждал запись, но значение не менялось.
+            if (!client_->writeSingleRegister(0x000F,
+                    static_cast<uint16_t>(cmd.slot))) {
                 msg = "ошибка выбора программы: " + client_->lastError();
                 break;
             }
+
+            // Номер текущего шага можно записывать только в режиме «Стоп».
+            // Пишем его после выбора программы: выбор программы может
+            // сбросить шаг на первый.
+            if (!client_->writeSingleRegister(0x0010,
+                    static_cast<uint16_t>(cmd.start_step))) {
+                msg = "ошибка выбора начального шага: " + client_->lastError();
+                break;
+            }
+
+            // До пуска убеждаемся, что прибор действительно принял выбор
+            // программы и шага. Если значение не изменилось, не запускаем
+            // печь с неизвестного шага вообще: сообщаем ошибку и выходим.
+            std::vector<uint16_t> selected;
+            if (!client_->readHoldingRegisters(0x000F, 2, selected) ||
+                selected.size() < 2) {
+                msg = "не удалось проверить выбранный шаг перед пуском: " +
+                      client_->lastError();
+                break;
+            }
+            const int selectedProgram = selected[0];
+            const int selectedStep = selected[1];
+            if (selectedProgram != cmd.slot ||
+                selectedStep != cmd.start_step) {
+                updateState(w, [&](DeviceState& s) {
+                    s.program = selectedProgram;
+                    s.step = selectedStep;
+                });
+                msg = "прибор не принял выбор программы " +
+                      std::to_string(cmd.slot) + " и шага " +
+                      std::to_string(cmd.start_step) + " (установлены программа " +
+                      std::to_string(selectedProgram) + ", шаг " +
+                      std::to_string(selectedStep) + "); пуск не выполнялся";
+                break;
+            }
+
             if (!client_->writeSingleCoil(0x0050, true)) {
                 msg = "ошибка запуска: " + client_->lastError();
                 break;
             }
 
-            updateState(w, [&](DeviceState& s) {
-                s.program = cmd.slot;
-                s.mode    = 1;
-            });
-            ok  = true;
-            msg = "программа " + std::to_string(cmd.slot) + " запущена";
+            // Катушка принята — пуск инициирован нашей командой, даже если
+            // подтверждение ниже не удастся. Это не даст журналу ошибочно
+            // записать такой пуск как внешний.
+            w.modeTracker.noteOwnCommandSucceeded(CommandType::Start, cmd.slot);
+
+            // Запись принята прибором, но это ещё не значит, что он реально
+            // начал с выбранного шага. Читаем состояние до подтверждения.
+            bool confirmed = false;
+            bool gotState = false;
+            bool sawWrongRunning = false;
+            int gotMode = -1, gotProgram = -1, gotStep = -1;
+            int wrongProgram = -1, wrongStep = -1;
+            std::string readErr;
+            for (int attempt = 0; attempt < 10 && !confirmed; ++attempt) {
+                wxMilliSleep(100);
+                std::vector<uint16_t> st;
+                if (!client_->readHoldingRegisters(0x0003, 15, st) ||
+                    st.size() < 15) {
+                    readErr = client_->lastError();
+                    continue;
+                }
+                gotState = true;
+                gotProgram = st[12];
+                gotStep = st[13];
+                gotMode = st[14];
+                if (gotMode == 1 && gotProgram == cmd.slot &&
+                    gotStep == cmd.start_step) {
+                    confirmed = true;
+                } else if (gotMode == 1 && !sawWrongRunning) {
+                    sawWrongRunning = true;
+                    wrongProgram = gotProgram;
+                    wrongStep = gotStep;
+                }
+            }
+
+            if (confirmed) {
+                updateState(w, [&](DeviceState& s) {
+                    s.program = cmd.slot;
+                    s.step    = gotStep;
+                    s.mode    = 1;
+                });
+                ok = true;
+                msg = "программа " + std::to_string(cmd.slot) +
+                      " запущена с шага " + std::to_string(cmd.start_step);
+                break;
+            }
+
+            if (sawWrongRunning) {
+                msg = "прибор начал выполнение с шага " +
+                      std::to_string(wrongStep) + " программы " +
+                      std::to_string(wrongProgram) + " вместо шага " +
+                      std::to_string(cmd.start_step) + " программы " +
+                      std::to_string(cmd.slot);
+            } else if (gotState) {
+                msg = "прибор не подтвердил запуск с шага " +
+                      std::to_string(cmd.start_step) + " (режим " +
+                      std::to_string(gotMode) + ", программа " +
+                      std::to_string(gotProgram) + ", шаг " +
+                      std::to_string(gotStep) + ")";
+            } else {
+                msg = "не удалось подтвердить запуск с шага " +
+                      std::to_string(cmd.start_step) + ": " +
+                      (readErr.empty() ? std::string("нет ответа") : readErr);
+            }
+
+            // Безопасный откат: если шаг не подтвердился, не оставляем печь
+            // работающей по неизвестному сценарию.
+            if (client_->writeSingleCoil(0x0050, false)) {
+                w.modeTracker.noteOwnCommandSucceeded(CommandType::Stop, 0);
+                updateState(w, [](DeviceState& s) { s.mode = 0; });
+                msg += "; выполнение остановлено";
+            } else {
+                msg += "; не удалось остановить: " + client_->lastError();
+                if (gotState) {
+                    updateState(w, [&](DeviceState& s) {
+                        s.mode = gotMode;
+                        s.program = gotProgram;
+                        s.step = gotStep;
+                    });
+                }
+            }
         } while (false);
         break;
     }
@@ -587,7 +755,12 @@ bool ChannelThread::processCommands(Worker& w) {
 
     } // switch
 
-    publishResult(w.device.id, cmd.type, ok, msg);
+    // Успешный Stop не должен выглядеть в журнале как команда с панели.
+    // Start отмечается сразу после принятой катушки (см. выше).
+    if (ok && cmd.type == CommandType::Stop)
+        w.modeTracker.noteOwnCommandSucceeded(cmd.type, cmd.slot);
+
+    publishResult(w.device.id, cmd.type, cmd.slot, cmd.start_step, ok, msg);
     publishState(w);
     return true;
 }
