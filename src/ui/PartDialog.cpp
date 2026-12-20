@@ -3,6 +3,7 @@
 #include "ui/SelectDefaultDialog.h"
 #include "ui/PrintPreviewDialog.h"
 #include "services/EventLog.h"
+#include "services/ExclusionWarnings.h"
 #include "services/RecipeExporter.h"
 #include "services/PrintForms.h"
 #include "data/CurveRepository.h"
@@ -19,6 +20,7 @@
 #include <wx/filename.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 // ============================================================
@@ -57,26 +59,110 @@ int pickFurnaceIndex(const std::vector<Device>& furnaces, DeviceManager* devices
 class CurvePanel : public wxPanel {
 public:
     explicit CurvePanel(wxWindow* parent)
-        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, 250))
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, 150))
     {
         SetBackgroundColour(*wxWHITE);
         Bind(wxEVT_PAINT, &CurvePanel::onPaint, this);
         Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Refresh(); e.Skip(); });
+        Bind(wxEVT_LEFT_DOWN, &CurvePanel::onLeftDown, this);
+        Bind(wxEVT_MOTION, &CurvePanel::onMouseMove, this);
+        Bind(wxEVT_LEFT_UP, &CurvePanel::onLeftUp, this);
+        Bind(wxEVT_MOUSE_CAPTURE_LOST, &CurvePanel::onCaptureLost, this);
     }
 
     void setData(std::vector<CurvePoint> points, std::vector<Exclusion> zones) {
         points_ = std::move(points);
         zones_  = std::move(zones);
-        mark_   = 0;
+        markHrc_ = 0;
+        markTemp_ = 0;
+        lastPicked_ = -1;
+        dragging_ = false;
+        plotRect_ = wxRect();
         Refresh();
     }
 
-    void setMark(int temp) {
-        mark_ = temp;
+    void setSelection(int hrc, int temp) {
+        markHrc_ = hrc;
+        markTemp_ = temp;
         Refresh();
     }
+
+    void clearSelection() {
+        markHrc_ = 0;
+        markTemp_ = 0;
+        Refresh();
+    }
+
+    void setPickHandler(std::function<void(int)> handler) {
+        pickHandler_ = std::move(handler);
+    }
+
+    // Прямоугольник области графика (обновляется при отрисовке).
+    wxRect plotArea() const { return plotRect_; }
+    int viewTempMin() const { return tMin_; }
+    int viewTempMax() const { return tMax_; }
+    double viewHardnessMin() const { return hMin_; }
+    double viewHardnessMax() const { return hMax_; }
 
 private:
+    void onLeftDown(wxMouseEvent& e) {
+        if (points_.size() < 2 || !plotRect_.Contains(e.GetPosition())) {
+            e.Skip();
+            return;
+        }
+        dragging_ = true;
+        lastPicked_ = -1;
+        if (!HasCapture()) CaptureMouse();
+        pickAtY(e.GetY(), true);
+    }
+
+    void onMouseMove(wxMouseEvent& e) {
+        if (dragging_) {
+            pickAtY(e.GetY(), false);
+            return;
+        }
+        SetCursor(plotRect_.Contains(e.GetPosition())
+                      ? wxCursor(wxCURSOR_HAND)
+                      : wxCursor(wxCURSOR_ARROW));
+        e.Skip();
+    }
+
+    void onLeftUp(wxMouseEvent& e) {
+        if (dragging_) {
+            dragging_ = false;
+            if (HasCapture()) ReleaseMouse();
+        }
+        e.Skip();
+    }
+
+    void onCaptureLost(wxMouseCaptureLostEvent&) {
+        dragging_ = false;
+    }
+
+    // Мышь выбирает твёрдость (ось Y), а температура (ось X) получается
+    // расчётом. Поэтому курсор и полоса выбора — горизонтальные.
+    void pickAtY(int y, bool force) {
+        if (!pickHandler_ || points_.size() < 2) return;
+        const double frac = std::max(0.0, std::min(1.0,
+            static_cast<double>(plotRect_.GetBottom() - y) /
+                std::max(1, plotRect_.height - 1)));
+        const double wanted = hMin_ + frac * (hMax_ - hMin_);
+
+        double actualMin = points_.front().hardness;
+        double actualMax = points_.front().hardness;
+        for (const auto& p : points_) {
+            actualMin = std::min(actualMin, p.hardness);
+            actualMax = std::max(actualMax, p.hardness);
+        }
+        int lo = static_cast<int>(std::ceil(actualMin - 1e-9));
+        int hi = static_cast<int>(std::floor(actualMax + 1e-9));
+        if (lo > hi) lo = hi = static_cast<int>(std::lround((actualMin + actualMax) / 2.0));
+        const int hrc = std::max(lo, std::min(hi, static_cast<int>(std::lround(wanted))));
+        if (!force && hrc == lastPicked_) return;
+        lastPicked_ = hrc;
+        pickHandler_(hrc);
+    }
+
     void onPaint(wxPaintEvent&) {
         wxAutoBufferedPaintDC dc(this);
         dc.SetBackground(*wxWHITE_BRUSH);
@@ -86,19 +172,30 @@ private:
         const int left = 56, right = 16, top = 18, bottom = 36;
         const int w = sz.x - left - right;
         const int h = sz.y - top - bottom;
-        if (w < 80 || h < 60) return;
+        if (w < 80 || h < 60) {
+            plotRect_ = wxRect();
+            return;
+        }
 
         if (points_.size() < 2) {
+            plotRect_ = wxRect();
             dc.SetTextForeground(wxColour(120, 120, 120));
             dc.DrawText(points_.empty()
-                            ? "Для этой марки и режима нет справочных точек"
+                            ? "Для этой марки нет справочных точек"
                             : "Для расчёта нужно минимум две точки — есть только одна",
                         left, top + h / 2);
             return;
         }
 
+        // По X показываем весь материал целиком и все его предупреждающие
+        // зоны, а справа оставляем запас за самой высокой известной точкой:
+        // реальный отпуск может быть и выше 650 °C.
         int tMin = points_.front().temp;
         int tMax = points_.back().temp;
+        for (const auto& z : zones_) {
+            tMin = std::min(tMin, z.temp_from);
+            tMax = std::max(tMax, z.temp_to);
+        }
         double hMin = points_.front().hardness;
         double hMax = points_.front().hardness;
         for (const auto& p : points_) {
@@ -106,10 +203,15 @@ private:
             hMax = std::max(hMax, p.hardness);
         }
         tMin = std::max(0, tMin - 20);
-        tMax += 20;
+        tMax += 100;
         hMin = std::floor(hMin) - 2.0;
         hMax = std::ceil(hMax) + 2.0;
         if (hMax - hMin < 6.0) { hMin -= 3.0; hMax += 3.0; }
+        hMin_ = hMin;
+        hMax_ = hMax;
+        tMin_ = tMin;
+        tMax_ = tMax;
+        plotRect_ = wxRect(left, top, w, h);
 
         auto xOf = [&](int temp) {
             return left + (temp - tMin) * w / std::max(1, tMax - tMin);
@@ -162,19 +264,52 @@ private:
         for (const auto& p : points_)
             dc.DrawCircle(xOf(p.temp), yOf(p.hardness), 4);
 
-        // расчётная температура
-        if (mark_ > 0) {
-            const int x = xOf(mark_);
-            dc.SetPen(wxPen(wxColour(200, 0, 0), 1, wxPENSTYLE_SHORT_DASH));
-            dc.DrawLine(x, top, x, top + h);
-            dc.SetTextForeground(wxColour(200, 0, 0));
-            dc.DrawText(wxString::Format("%d °C", mark_), x + 4, top + 2);
+        // Выбор целевой твёрдости: горизонтальная полоса на уровне HRC и
+        // точка пересечения с кривой. Температура читается по оси X и
+        // подписывается у точки.
+        if (markHrc_ > 0) {
+            const wxColour red(200, 0, 0);
+            const int yy = yOf(markHrc_);
+            dc.SetPen(wxPen(red, 1, wxPENSTYLE_SHORT_DASH));
+            dc.DrawLine(left, yy, left + w, yy);
+            dc.SetTextForeground(red);
+            dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                              wxFONTWEIGHT_BOLD));
+            const wxString hLabel = wxString::Format("Цель %d HRC", markHrc_);
+            const wxSize hs = dc.GetTextExtent(hLabel);
+            dc.DrawText(hLabel, left + 6,
+                        (yy - hs.y - 3 >= top + 2) ? yy - hs.y - 3 : yy + 3);
+
+            if (markTemp_ > 0) {
+                const int x = xOf(markTemp_);
+                if (x >= left && x <= left + w) {
+                    dc.SetPen(wxPen(red, 2));
+                    dc.SetBrush(wxBrush(red));
+                    dc.DrawCircle(x, yy, 4);
+                    const wxString tLabel = wxString::Format("%d °C", markTemp_);
+                    const wxSize ts = dc.GetTextExtent(tLabel);
+                    int tx = x + 8;
+                    if (tx + ts.x > left + w - 2) tx = x - ts.x - 8;
+                    int ty = yy - ts.y - 6;
+                    if (ty < top + 2) ty = yy + 4;
+                    dc.DrawText(tLabel, tx, ty);
+                }
+            }
         }
     }
 
     std::vector<CurvePoint> points_;
     std::vector<Exclusion>  zones_;
-    int mark_ = 0;
+    std::function<void(int)> pickHandler_;
+    wxRect plotRect_;
+    int tMin_ = 0;
+    int tMax_ = 0;
+    double hMin_ = 0.0;
+    double hMax_ = 1.0;
+    int markHrc_ = 0;
+    int markTemp_ = 0;
+    int lastPicked_ = -1;
+    bool dragging_ = false;
 };
 
 // ============================================================
@@ -413,7 +548,7 @@ public:
 
         updatePointsTab();
         WindowState::attach(this, "dlg.edit_part",
-                            wxSize(880, 720), wxSize(760, 620));
+                            wxSize(880, 720), wxSize(760, 720));
 
         if (selectNameFirst) {
             nameCtrl_->SelectAll();
@@ -601,7 +736,6 @@ private:
         wxBoxSizer* ps = new wxBoxSizer(wxVERTICAL);
 
         curvePanel_ = new CurvePanel(pointsPage_);
-        ps->Add(curvePanel_, 1, wxEXPAND | wxALL, 6);
 
         wxBoxSizer* row = new wxBoxSizer(wxHORIZONTAL);
         row->Add(new wxStaticText(pointsPage_, wxID_ANY, "Целевая твёрдость, HRC:"),
@@ -617,8 +751,11 @@ private:
         btnCalc_ = new wxButton(pointsPage_, wxID_ANY, "Рассчитать температуру");
         row->Add(btnCalc_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
-        btnApplyTemp_ = new wxButton(pointsPage_, wxID_ANY, "Подставить в шаг");
+        btnApplyTemp_ = new wxButton(pointsPage_, wxID_ANY, "Вставить в шаг");
         btnApplyTemp_->Enable(false);
+        btnApplyTemp_->SetToolTip("Записать расчётную температуру в ближайший шаг. "
+                                  "Если для температуры есть предупреждение, "
+                                  "его текст будет добавлен в конец примечания рецепта.");
         row->Add(btnApplyTemp_, 0, wxALIGN_CENTER_VERTICAL);
 
         ps->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT, 6);
@@ -626,9 +763,30 @@ private:
         calcResult_ = new wxStaticText(pointsPage_, wxID_ANY, "");
         ps->Add(calcResult_, 0, wxLEFT | wxRIGHT | wxTOP, 8);
 
-        warnText_ = new wxStaticText(pointsPage_, wxID_ANY, "");
-        warnText_->SetForegroundColour(wxColour(180, 0, 0));
-        ps->Add(warnText_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
+        // График и прокручиваемое поле предупреждения — рядом по горизонтали.
+        // Так оба видны при штатной высоте окна 720 px и даже у уже сохранённых
+        // окон меньшего размера (минимальная высота поднята до 720).
+        wxBoxSizer* plotRow = new wxBoxSizer(wxHORIZONTAL);
+        plotRow->Add(curvePanel_, 1, wxEXPAND | wxALL, 6);
+
+        wxStaticBoxSizer* warnBox = new wxStaticBoxSizer(
+            wxVERTICAL, pointsPage_, "Предупреждение оператору");
+        warnText_ = new wxTextCtrl(warnBox->GetStaticBox(), wxID_ANY, "",
+                                   wxDefaultPosition, wxSize(300, 96),
+                                   wxTE_MULTILINE | wxTE_READONLY |
+                                   wxTE_WORDWRAP | wxVSCROLL);
+        warnText_->SetBackgroundColour(wxColour(255, 249, 235));
+        warnText_->SetToolTip("Текст предупреждения для рассчитанной температуры. "
+                              "Поле можно прокручивать; кнопка «Вставить в шаг» "
+                              "добавит этот текст в примечание рецепта.");
+        warnBox->Add(warnText_, 1, wxEXPAND | wxALL, 4);
+        plotRow->Add(warnBox, 0, wxEXPAND | wxALL, 6);
+        ps->Add(plotRow, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+        resetWarningPreview();
+        curvePanel_->setPickHandler([this](int hrc) {
+            targetHrcCtrl_->SetValue(hrc);
+            calculateTemperature();
+        });
 
         pointsPage_->SetSizer(ps);
 
@@ -681,10 +839,15 @@ private:
         calcTemp_ = 0;
 
         if (curves_ && currentMaterialId() > 0) {
-            curves_->listByMaterialMode(currentMaterialId(), currentModeId(), points_);
+            // Кривая отпуска для марки — общая. Низкий/средний/высокий отпуск
+            // в справочнике задают лишь участки одной зависимости; график и
+            // расчёт должны видеть весь диапазон, а не обрываться на 450 °C
+            // только потому, что в рецепте выбран «средний» отпуск.
+            curves_->listByMaterialMode(currentMaterialId(), 0, points_);
         }
         if (exclusions_ && currentMaterialId() > 0) {
-            exclusions_->listByMaterial(currentMaterialId(), zones_);
+            exclusions_->listByMaterialAndMode(currentMaterialId(),
+                                               currentModeId(), zones_);
         }
 
         curvePanel_->setData(points_, zones_);
@@ -699,23 +862,30 @@ private:
         }
 
         calcResult_->SetLabel(points_.empty()
-            ? "Для этой марки и режима нет справочных точек."
+            ? "Для этой марки нет справочных точек."
             : wxString::Format("Точек в справочнике: %d. Введите твёрдость и нажмите «Рассчитать».",
                                static_cast<int>(points_.size())));
-        warnText_->SetLabel("");
+        activeWarnings_.clear();
+        resetWarningPreview();
         btnApplyTemp_->Enable(false);
     }
 
     void onCalc(wxCommandEvent&) {
+        calculateTemperature();
+    }
+
+    void calculateTemperature() {
         const int target = targetHrcCtrl_->GetValue();
         calcTemp_ = 0;
-        warnText_->SetLabel("");
+        activeWarnings_.clear();
+        warnText_->SetForegroundColour(wxColour(70, 70, 70));
+        warnText_->SetValue("Температура не рассчитана — предупреждения не подбирались.");
 
         int temp = 0;
         if (!CurveRepository::tempForHardness(points_, target, temp)) {
             calcResult_->SetLabel(wxString::Format(
                 "Твёрдость %d HRC вне диапазона справочных точек — рассчитать нельзя.", target));
-            curvePanel_->setMark(0);
+            curvePanel_->clearSelection();
             btnApplyTemp_->Enable(false);
             return;
         }
@@ -723,19 +893,20 @@ private:
         calcTemp_ = temp;
         calcResult_->SetLabel(wxString::Format(
             "Для твёрдости %d HRC температура отпуска около %d °C.", target, temp));
-        curvePanel_->setMark(temp);
+        curvePanel_->setSelection(target, temp);
         btnApplyTemp_->Enable(true);
 
-        // предупреждения о нежелательных зонах
-        wxString warn;
-        for (const auto& z : zones_) {
-            if (temp < z.temp_from || temp > z.temp_to) continue;
-            warn += wxString::Format("%s (%d–%d °C): %s\n",
-                                     wxString::FromUTF8(z.kind), z.temp_from, z.temp_to,
-                                     wxString::FromUTF8(z.warning));
+        // Подходят все зоны, накрывающие температуру (границы включительно).
+        // У каждой свой вид и текст; неподходящие диапазоны не показываем.
+        activeWarnings_ = exclusion_warnings::formatForTemperature(zones_, temp);
+        if (!activeWarnings_.IsEmpty()) {
+            warnText_->SetForegroundColour(wxColour(170, 0, 0));
+            warnText_->SetValue("Внимание!\n" + activeWarnings_);
+        } else {
+            warnText_->SetForegroundColour(wxColour(70, 70, 70));
+            warnText_->SetValue("Для рассчитанной температуры предупреждений нет.");
         }
-        if (!warn.IsEmpty())
-            warnText_->SetLabel("Внимание:\n" + warn);
+        warnText_->SetInsertionPoint(0);
     }
 
     void onApplyTemp(wxCommandEvent&) {
@@ -752,8 +923,27 @@ private:
         }
         tempCtrl_[best]->SetValue(calcTemp_);
 
-        calcResult_->SetLabel(wxString::Format(
-            "Температура %d °C записана в шаг %d.", calcTemp_, best + 1));
+        wxString result = wxString::Format(
+            "Температура %d °C записана в шаг %d.", calcTemp_, best + 1);
+        if (!activeWarnings_.IsEmpty()) {
+            const exclusion_warnings::NoteAppendResult appended =
+                exclusion_warnings::appendToNote(notesField_->note(),
+                                                 activeWarnings_);
+            if (appended.added) {
+                notesField_->setNote(appended.notes);
+                result += " Предупреждение добавлено в примечание рецепта.";
+            } else {
+                result += " Такое предупреждение уже есть в примечании.";
+            }
+        }
+        calcResult_->SetLabel(result);
+    }
+
+    void resetWarningPreview() {
+        if (!warnText_) return;
+        warnText_->SetForegroundColour(wxColour(90, 90, 90));
+        warnText_->SetValue("Здесь появится предупреждение после расчёта температуры.");
+        warnText_->SetInsertionPoint(0);
     }
 
     void fillFromPart(const Part& p) {
@@ -1134,10 +1324,11 @@ private:
     wxButton*     btnCalc_ = nullptr;
     wxButton*     btnApplyTemp_ = nullptr;
     wxStaticText* calcResult_ = nullptr;
-    wxStaticText* warnText_ = nullptr;
+    wxTextCtrl*   warnText_ = nullptr;
 
     std::vector<CurvePoint> points_;
     std::vector<Exclusion>  zones_;
+    wxString activeWarnings_;
     int calcTemp_ = 0;
 };
 

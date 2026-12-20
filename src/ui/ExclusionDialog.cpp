@@ -92,7 +92,8 @@ private:
                                       wxDefaultPosition, wxSize(-1, 90),
                                       wxTE_MULTILINE);
         warningCtrl_->SetToolTip("Этот текст увидит оператор на вкладке «Точки», "
-                                 "если расчётная температура попадёт в зону.");
+                                 "если расчётная температура попадёт в зону. "
+                                 "Кнопка «Вставить в шаг» добавит его в примечание рецепта.");
         warnBox->Add(warningCtrl_, 1, wxEXPAND | wxALL, 6);
         v->Add(warnBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 

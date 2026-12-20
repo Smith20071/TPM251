@@ -19,7 +19,7 @@ public:
     bool listAll(std::vector<CurvePoint>& out);
 
     // Кусочно-линейная интерполяция: температура отпуска для заданной твёрдости.
-    // points — точки одного режима, отсортированные по температуре.
+    // points — точки марки (все виды отпуска вместе), отсортированные по температуре.
     // Возвращает false, если твёрдость вне диапазона точек.
     static bool tempForHardness(const std::vector<CurvePoint>& points,
                                 double targetHrc, int& outTemp);

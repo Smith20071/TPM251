@@ -55,8 +55,8 @@ private:
         for (const auto& m : modes_)
             modeChoice_->Append(wxString::FromUTF8(m.name));
         modeChoice_->SetToolTip("Вид отпуска: низкий, средний, высокий. "
-                                "Кривая строится отдельно для каждой пары "
-                                "«марка + режим».");
+                                "В карточке рецепта общая кривая строится по всем "
+                                "режимам марки; режим нужен для группировки точек.");
         grid->Add(modeChoice_, 1, wxEXPAND);
 
         grid->Add(new wxStaticText(this, wxID_ANY, "Температура, °C:"),
