@@ -8,6 +8,7 @@
 #include "services/PrintForms.h"
 #include "utils/Logger.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/grid.h>
@@ -51,6 +52,7 @@ public:
         SetSizer(v);
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); }, wxID_OK);
         CentreOnParent();
+        HelpManager::bindF1(this, "notes");
     }
 };
 
@@ -206,6 +208,7 @@ public:
         fillFromRoute(r_);
         WindowState::attach(this, "dlg.edit_route",
                             wxSize(940, 700), wxSize(760, 560));
+        HelpManager::bindF1(this, "routes");
     }
 
 private:
@@ -789,6 +792,7 @@ RouteDialog::RouteDialog(wxWindow* parent,
     reloadList();
     WindowState::attach(this, "dlg.routes",
                         wxSize(1000, 600), wxSize(820, 460));
+    HelpManager::bindF1(this, "routes");
 }
 
 void RouteDialog::createControls() {

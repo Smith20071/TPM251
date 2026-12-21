@@ -1,5 +1,6 @@
 #include "ui/ImportRoutesDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -30,6 +31,7 @@ ImportRoutesDialog::ImportRoutesDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.import_routes",
                         wxSize(900, 600), wxSize(720, 480));
+    HelpManager::bindF1(this, "exchange");
 }
 
 void ImportRoutesDialog::createControls() {

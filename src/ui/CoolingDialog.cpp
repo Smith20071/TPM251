@@ -2,6 +2,7 @@
 #include "ui/CoolingDialog.h"
 #include "ui/NotesView.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -50,6 +51,7 @@ public:
         nameCtrl_->SetFocus();
         WindowState::attach(this, "dlg.edit_cooling",
                             wxSize(420, 300), wxSize(400, 270));
+        HelpManager::bindF1(this, "dictionaries/cooling");
     }
 
 private:
@@ -89,6 +91,7 @@ CoolingDialog::CoolingDialog(wxWindow* parent, CoolingRepository& repo, bool can
     reloadList();
     WindowState::attach(this, "dlg.cooling",
                         wxSize(700, 500), wxSize(520, 340));
+    HelpManager::bindF1(this, "dictionaries/cooling");
 }
 
 void CoolingDialog::createControls() {

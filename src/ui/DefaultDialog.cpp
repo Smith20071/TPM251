@@ -321,6 +321,7 @@ DefaultDialog::DefaultDialog(wxWindow* parent,
     reloadList();
     WindowState::attach(this, "dlg.defaults",
                         wxSize(1000, 600), wxSize(700, 420));
+    HelpManager::bindF1(this, "dictionaries/defaults");
 }
 
 void DefaultDialog::createControls() {

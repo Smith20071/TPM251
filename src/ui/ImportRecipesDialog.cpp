@@ -1,5 +1,6 @@
 #include "ui/ImportRecipesDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -30,6 +31,7 @@ ImportRecipesDialog::ImportRecipesDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.import_recipes",
                         wxSize(900, 640), wxSize(720, 500));
+    HelpManager::bindF1(this, "exchange");
 }
 
 void ImportRecipesDialog::createControls() {

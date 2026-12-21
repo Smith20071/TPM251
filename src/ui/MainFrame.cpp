@@ -130,6 +130,9 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     // Геометрия окна: размер и положение в базе, как у остальных окон
     WindowState::attach(this, "main", wxSize(1200, 800), wxSize(900, 600));
 
+    // F1 в главном окне открывает содержание справки (как пункт меню).
+    HelpManager::bindF1(this, "index");
+
     // Иконка в трее
     trayIcon_ = new wxTaskBarIcon(wxTBI_DEFAULT_TYPE);
     trayIcon_->SetIcon(wxIcon(app_xpm), "HeatControl");

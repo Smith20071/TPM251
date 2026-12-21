@@ -1,5 +1,6 @@
 #include "ui/TelemetryDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include "ui/SelectRunDialog.h"
 #include "data/SettingsRepository.h"
 #include "app/App.h"
@@ -540,6 +541,7 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.telemetry",
                         wxSize(1200, 750), wxSize(800, 500));
+    HelpManager::bindF1(this, "telemetry");
 }
 
 TelemetryDialog::~TelemetryDialog() {

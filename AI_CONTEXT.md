@@ -1,7 +1,7 @@
 # HeatControl — точка входа для новой сессии
 
-Актуально на **21.12.2026 08:20** (Asia/Yekaterinburg).
-Проект: `F:\Project\_Electronics\TPM251\V11`. Версия: **0.4.21**
+Актуально на **21.12.2026 08:39** (Asia/Yekaterinburg).
+Проект: `F:\Project\_Electronics\TPM251\V11`. Версия: **0.4.22**
 (`include/Version.h`). Полное описание — `README.md`.
 
 **Рабочая папка новых сессий — `F:\Project\_Electronics\TPM251\V11`.**
@@ -15,16 +15,13 @@
 После значимой работы и в конце сессии файл нужно обновить: дата, версия,
 HEAD, состояние `git status`, релиз, что сделано / что дальше.
 
-## Состояние на 21.12.2026 08:20
+## Состояние на 21.12.2026 08:39
 
 - Ветка `main`, remote `origin` = https://github.com/Smith20071/TPM251.git.
-- 21.12.2026 изменения справки закоммичены в `2750dfa` («Справка: запуск
-  программы с произвольного шага», 9 файлов) и отправлены в `origin/main`;
-  поверх — служебный коммит с актуализацией этого файла (также отправлен).
-  Ветка `main` синхронизирована с `origin/main`. Перед `2750dfa` — `d1b9bea`
-  («AI_CONTEXT: зафиксировать коммит и push версии 0.4.21»), `624308a` (код
-  0.4.21, 20 файлов), `8b2dc21` (служебный AI_CONTEXT 0.4.19), `01df694`
-  (код 0.4.19), `b4e7b10`.
+- HEAD и `origin/main` — `2d828b4` («AI_CONTEXT: зафиксировать коммит и push
+  справки 0.4.21»), ветка синхронизирована. Перед ним `2750dfa` («Справка:
+  запуск программы с произвольного шага», 9 файлов), `d1b9bea`, `624308a`
+  (код 0.4.21, 20 файлов), `8b2dc21`, `01df694`, `b4e7b10`.
 - При создании копии V11 в ней был HEAD `624308a`; вручную (не автоматически)
   выполнен `git fetch origin` и `git merge --ff-only origin/main` до
   `d1b9bea`. Рабочее дерево V11 после этого чистое, кроме untracked
@@ -34,6 +31,11 @@ HEAD, состояние `git status`, релиз, что сделано / чт�
   ниже). Изменения закоммичены и отправлены по явной просьбе «Комит и пуш»
   (`2750dfa`); код и exe не менялись. В тот же коммит вошли отметка
   `AI_CONTEXT.md` о переезде в V11 от 20.12 и описание этой сессии.
+- **21.12.2026 08:23–08:39 — задача «F1 из каждой формы», версия 0.4.22.**
+  Реализована, собрана и упакована локально (подробности — раздел «Задача
+  21.12.2026 — F1…» ниже). Изменения **не закоммичены и не отправлены**:
+  просьбы о коммите/push в этой задаче не было. `origin/main` остаётся
+  `2d828b4`.
 - **Версии 0.4.15–0.4.21 закоммичены и отправлены в `origin/main`.**
   0.4.15 (журнал внешних Start/Stop) сделана 18.12, 0.4.16 (запуск с шага)
   — 20.12, 0.4.17 — срочное исправление протокола запуска с шага после
@@ -54,13 +56,36 @@ HEAD, состояние `git status`, релиз, что сделано / чт�
 - Untracked остаётся только пользовательский экспорт
   `build/data/Телеметрия_2026-12-16.csv` — **его не коммитить**. `scratch/`
   и `release/` в git не входят. В коммит `2750dfa` вошли: `AI_CONTEXT.md`
-  (переезд в V11 + эта сессия), 7 файлов
+  (переезд в V11 + прошлая сессия), 7 файлов
   `build/data/help/*.html` (`devices`, `faq`, `getting_started`, `index`,
   `journal`, `recipes`, `routes`) и `tools/release_notes/0.4.21.txt`.
-  Код, exe, README, seed и пользовательская база не менялись. Tracked-изменений
-  после коммитов нет; рабочее дерево чистое, кроме untracked экспорта.
+  Сейчас рабочее дерево содержит незакоммиченную версию 0.4.22: изменены
+  30 файлов `src/ui/*.cpp`, `include/utils/HelpManager.h`,
+  `src/utils/HelpManager.cpp`, `include/Version.h`, `README.md`,
+  `installer/HeatControl.iss` (BOM `EF BB BF` на месте), `installer/README.md`,
+  `build/data/help/index.html`, `build/HeatControl.exe`, этот `AI_CONTEXT.md`;
+  новые (ещё не добавленные в git) — `build/data/help/notes.html` и
+  `tools/release_notes/0.4.22.txt`. Seed, пользовательская база и экспорт не
+  менялись.
 - `AI_CONTEXT.md` tracked; при следующих изменениях обновлять его и
   коммитить вместе с работой (по явной просьбе пользователя).
+- **Актуальный локальный релиз — `release/0.4.22/`** (собран 21.12.2026 08:39):
+  `HeatControl.exe` (25 673 622 байт, SHA-256
+  `e4e42f6e9a62663ad55158bc31bc4748225188c3aebe3980c465292cbcb036be`),
+  `help.zip` (2 098 845 байт, SHA-256
+  `a4ea1101ce37e413789c4006aa05cee4a38f1755e59fb504770f6f6837b5d12d`),
+  `resources.zip` (2 228 197 байт, SHA-256
+  `f4df92234a594bc3e44ff702e45c8771a6ab044b5b1bacfc585d0dab12a75614`),
+  `update.json` (2 725 байт, изменений 6). Рядом
+  `release/HeatControl-0.4.22.zip` (10 646 201 байт, SHA-256
+  `3dfeb135331a0cc2540313a070dfa232dbcfa4c0d24e1dba8b8804e35c4a6a59`) и
+  `release/HeatControl_Setup_0.4.22.exe` (9 734 039 байт, SHA-256
+  `d5d5647ab1334130aecbfaebd4bb74bf35ba6c3cbac81ecead0c4d1a12b2f2af`).
+  `build/HeatControl.exe` и `release/0.4.22/HeatControl.exe` побайтно совпадают.
+  В `help.zip`/`resources.zip`/установочном ZIP входит новая страница
+  `notes.html`; `resources.zip` по-прежнему включает актуальный
+  `build/data/seed/zones.csv`. На Яндекс.Диск ничего не загружалось
+  (пользователь загружает сам).
 - `release/0.4.21/` пересобран 21.12.2026 08:15 с обновлённой справкой:
   `HeatControl.exe` (25 670 812 байт, SHA-256
   `b7e963f0863e04465cfc6fc99b912ce3eb9eee73c969b131b52aeb1baed9377d` — тот же
@@ -85,7 +110,115 @@ HEAD, состояние `git status`, релиз, что сделано / чт�
 - В дереве README в `TPM251/V9/` — старая подпись каталога, это не ошибка
   сборки.
 
-## Задача 21.12.2026 — запуск с произвольного шага в справке
+## Задача 21.12.2026 08:23 — F1 открывает справку из каждой формы (0.4.22)
+
+Запрос: «Справка должна открываться по F1 из программы. При этом из каждой
+формы должна открываться сразу та страница, которая отвечает за
+соответствующий раздел/форму».
+
+До задачи `HelpManager::bindF1` вызывался только в `EditDefaultDialog`;
+`MainFrame` открывал `index` лишь пунктом меню, остальные формы F1 не
+обрабатывали. Сделано:
+
+- `HelpManager::bindF1(this, "<страница>")` добавлен в конструкторы всех
+  форм-классов (46 классов `wxDialog`/`wxFrame` в `src/ui`, затронуто 30
+  `.cpp`) и в модальное окно «Что нового» (`UpdateDialog::ShowWhatsNew`).
+  Привязка ставится после создания контролов; `bindF1` задаёт форме имя
+  контекста и ловит `wxEVT_CHAR_HOOK`, поэтому F1 работает и когда фокус в
+  дочернем поле/списке/таблице.
+- Карта «форма → страница»:
+  - `MainFrame` → `index`; `LoginDialog` → `getting_started`.
+  - `MaterialDialog`/`EditMaterialDialog` → `dictionaries/materials`;
+    `ModeDialog`/`EditModeDialog` → `dictionaries/modes`;
+    `CoolingDialog`/`EditCoolingDialog` → `dictionaries/cooling`;
+    `DefaultDialog`/`EditDefaultDialog`/`SelectDefaultDialog` →
+    `dictionaries/defaults`; `DefaultRouteDialog`/`EditDefaultRouteDialog`/
+    `SelectDefaultRouteDialog` → `default_routes`;
+    `CurveDialog`/`EditCurvePointDialog` → `curves`;
+    `ExclusionDialog`/`EditExclusionDialog` → `exclusions`.
+  - `PartDialog`/`EditPartDialog`/`StepsFromFurnaceDialog` → `recipes`;
+    `RouteDialog`/`EditRouteDialog` → `routes`.
+  - `ConnectionDialog`/`EditConnectionDialog` → `connections`;
+    `DeviceDialog`/`EditDeviceDialog` → `devices`; `SettingsDialog` →
+    `settings`; `LogDialog` → `journal`; `TelemetryDialog`/`SelectRunDialog`/
+    `ExportTelemetryDialog` → `telemetry`.
+  - `ImportReferencesDialog` → `import`; `ImportRecipesDialog`/
+    `ImportRoutesDialog`/`ImportSettingsDialog` → `exchange`; старый
+    `ImportDefaultsDialog` (из меню недоступен) → `dictionaries/defaults`.
+  - `UserDialog`/`EditUserDialog`/`ChangePasswordDialog` → `users`.
+  - `PrintPreviewDialog` выбирает динамически: `doc_.isRoute` → `routes`,
+    иначе → `recipes`.
+  - `UpdateDialog` (F1 обработан в его `onCharHook` до Escape),
+    `ShowWhatsNew`, `SeedCardsDialog` → `updates`.
+  - `NoteLinkDialog`, оба `NoteViewDialog` (в `NotesView.cpp` и внутренний в
+    `RouteDialog.cpp`) → новая страница `notes`.
+  - `DefaultDialog`/`EditDefaultDialog` сохраняют прежнюю особую привязку:
+    форма → `dictionaries/defaults`, а F1 на сетке шагов → `edit_default.html`
+    с якорем выбранной колонки (`field_temp`, `field_min_rate`, …).
+- `HelpManager::bindF1`: в URL добавляется якорь только если у фокусного
+  контрола есть осмысленное имя `field_*`; служебные имена wxWidgets (`text`,
+  `button`, `panel`, …) больше не дают несуществующих `#text`. Комментарий в
+  `HelpManager.h` обновлён. `showHelp`, путь `data/help`, обработка ошибок и
+  лог прежние.
+- Новый `build/data/help/notes.html` — «Примечания и ссылки»: просмотр и
+  редактирование примечания, Ctrl+Enter/Esc, «Вставить ссылку…» (адрес и
+  название, формат `[Название](адрес)`), сохранение в базу по OK карточки,
+  печать в тех. карте. Ссылка на страницу добавлена в `index.html` (раздел
+  «Основы»); внизу `index.html` уточнено, что F1 работает в любой форме.
+- Версия поднята до **0.4.22**: `include/Version.h`, fallback
+  `installer/HeatControl.iss` (BOM `EF BB BF` сохранён, проверить при правке:
+  `apply_patch` его снимает, восстанавливать байтами),
+  `installer/README.md`; `README.md` — возможности/справка/пример
+  `update.json`, статус 0.4.22; из «Не сделано» удалён пункт «F1 во всех
+  диалогах»; новый `tools/release_notes/0.4.22.txt` (6 пунктов).
+- Сборка: `cmd /c "... mingw32-make.exe > scratch\build.log 2>&1"` — exit 0,
+  0 предупреждений/ошибок. `build/HeatControl.exe` 25 673 622 байт, SHA-256
+  `e4e42f6e9a62663ad55158bc31bc4748225188c3aebe3980c465292cbcb036be`.
+- Проверки (фактические):
+  - **F1-пробник**: `& scratch\run_f1_help_tests.ps1` — **OK=57, FAIL=0**.
+    Исходники `scratch/test_f1_help.cpp`, инструментированная копия
+    `scratch/HelpManager_probe.cpp` (реальный код HelpManager, но
+    `ShellExecuteW` перехвачен и URL записывается; браузер не открывается),
+    временная БД `scratch/test_f1_help.db` со стартовым набором. Проверено:
+    все публичные диалоги напрямую; 14 вложенных форм редактирования/пароля/
+    «Шаги из печи» — через штатные модальные окна, открытые кнопками
+    «Добавить»/«Изменить»/«Сменить пароль»; оба вида `PrintPreviewDialog`
+    (рецепт/карта); `UpdateDialog`, `ShowWhatsNew`, `SeedCardsDialog`;
+    `NoteLinkDialog`/`NoteViewDialog`; `MainFrame`. Дополнительно: F1 из
+    дочернего текстового поля двух диалогов всплывает до формы; F1 на сетке
+    `EditDefaultDialog` даёт `edit_default.html#field_temp`. Итого рантайм
+    покрыл 45 из 46 классов-форм + «Что нового»; не проверялся рантаймом
+    только внутренний `NoteViewDialog` из `RouteDialog.cpp` (его привязка
+    `HelpManager::bindF1(this, "notes")` проверена чтением кода).
+  - `& scratch\run_exclusion_warning_tests.ps1` — **24 OK, FAIL=0**;
+    `& scratch\run_exclusion_warning_ui_tests.ps1` — **51 OK, FAIL=0**.
+  - Регрессия: tracker **61 OK**, external journal **18 OK**, external
+    commands/integration **58 OK**, device address **59 OK**,
+    `run_update_tests.ps1` exit 0 (в выводе `test_update_dialog` 21,
+    `test_update_settings` 27, `test_log_filter` 12,
+    `test_template_update` 12, `test_seed` mat=26 modes=9 cool=5 tpl=85
+    steps=94 cards=55 points=168 zones=7).
+  - HTML: 26 файлов (25 старых + `notes.html`) разобраны `HTMLParser`, 0
+    ошибок структуры, все внутренние ссылки/якоря существуют. Изменённые
+    файлы справки — UTF-8 без BOM, LF (часть старых неизмененных файлов
+    имеет CRLF — это было и раньше).
+- `tools/make_release.py` exit 0 21.12.2026 08:39: созданы
+  `release/0.4.22/` (4 файла), `release/HeatControl-0.4.22.zip`,
+  `release/HeatControl_Setup_0.4.22.exe`; размеры/SHA-256 — в состоянии
+  выше. Проверено чтением ZIP: `help.zip` 68 файлов, `resources.zip` 78,
+  установочный ZIP 80 (включая `entries`), везде есть обновлённый
+  `notes.html` и индекс; `update.json` согласован с файлами. На Диск ничего
+  не загружалось. Актуальный локальный релиз — **0.4.22**; `release/0.4.21`
+  оставлен как история.
+- **Коммит и push не делались** (просьбы не было). Рабочее дерево содержит
+  незакоммиченные изменения 0.4.22; untracked экспорт
+  `build/data/Телеметрия_2026-12-16.csv` не трогать/не коммитить. Дальше:
+  проверить F1 в собранной программе, затем по явной просьбе закоммитить и
+  отправить (не забыть новые `notes.html` и `tools/release_notes/0.4.22.txt`,
+  не включать экспорт), обновить AI_CONTEXT служебным коммитом; для
+  публикации загрузить архивы 0.4.22.
+
+## Предыдущая задача — запуск с произвольного шага в справке
 
 Запрос пользователя: «В последних изменениях реализована функция запуск
 программы печи с произвольного шага. Это необходимо отразить в хелпе».

@@ -2,6 +2,7 @@
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <algorithm>
 
 // ============================================================
@@ -62,6 +63,7 @@ public:
         nameCtrl_->SetFocus();
         WindowState::attach(this, "dlg.edit_user",
                             wxSize(440, 320), wxSize(420, 280));
+        HelpManager::bindF1(this, "users");
     }
 
 private:
@@ -122,6 +124,7 @@ public:
         Bind(wxEVT_BUTTON, &ChangePasswordDialog::onOk, this, wxID_OK);
         pass1Ctrl_->SetFocus();
         CentreOnParent();
+        HelpManager::bindF1(this, "users");
     }
 
     const wxString& password() const { return password_; }
@@ -168,6 +171,7 @@ UserDialog::UserDialog(wxWindow* parent, UserRepository& repo,
     reloadList();
     WindowState::attach(this, "dlg.users",
                         wxSize(720, 500), wxSize(560, 360));
+    HelpManager::bindF1(this, "users");
 }
 
 void UserDialog::createControls() {

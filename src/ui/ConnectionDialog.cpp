@@ -2,6 +2,7 @@
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/msw/registry.h>
@@ -54,6 +55,7 @@ public:
         updateTypePanels();
         WindowState::attach(this, "dlg.edit_connection",
                             wxSize(560, 600), wxSize(520, 520));
+        HelpManager::bindF1(this, "connections");
     }
 
 private:
@@ -317,6 +319,7 @@ ConnectionDialog::ConnectionDialog(wxWindow* parent, ConnectionRepository& repo)
     reloadList();
     WindowState::attach(this, "dlg.connections",
                         wxSize(900, 480), wxSize(640, 360));
+    HelpManager::bindF1(this, "connections");
 }
 
 void ConnectionDialog::createControls() {

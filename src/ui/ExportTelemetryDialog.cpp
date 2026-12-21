@@ -4,6 +4,7 @@
 #include "services/EventLog.h"
 #include "utils/Logger.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 
 #include <sqlite3.h>
 #include <wx/filedlg.h>
@@ -37,6 +38,7 @@ ExportTelemetryDialog::ExportTelemetryDialog(wxWindow* parent, Database& db)
 
     WindowState::attach(this, "dlg.export_telemetry",
                         wxSize(640, 380), wxSize(580, 330));
+    HelpManager::bindF1(this, "telemetry");
 }
 
 void ExportTelemetryDialog::createControls() {

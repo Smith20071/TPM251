@@ -25,7 +25,7 @@ python tools/make_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.ex
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" `
-    /DAppVersion=0.4.21 installer\HeatControl.iss
+    /DAppVersion=0.4.22 installer\HeatControl.iss
 ```
 
 Версию обычно передаёт `make_release.py` из `include/Version.h`.

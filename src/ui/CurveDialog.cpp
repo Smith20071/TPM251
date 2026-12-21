@@ -2,6 +2,7 @@
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -32,6 +33,7 @@ public:
         fillFromPoint(p_);
         WindowState::attach(this, "dlg.edit_curve",
                             wxSize(620, 620), wxSize(560, 520));
+        HelpManager::bindF1(this, "curves");
     }
 
 private:
@@ -289,6 +291,7 @@ CurveDialog::CurveDialog(wxWindow* parent,
     reloadList();
     WindowState::attach(this, "dlg.curves",
                         wxSize(1200, 640), wxSize(760, 420));
+    HelpManager::bindF1(this, "curves");
 }
 
 void CurveDialog::createControls() {

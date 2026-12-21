@@ -1,5 +1,6 @@
 #include "ui/ImportDefaultsDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include "services/EventLog.h"
 #include <wx/filedlg.h>
 #include <wx/filename.h>
@@ -25,6 +26,7 @@ ImportDefaultsDialog::ImportDefaultsDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.import_defaults",
                         wxSize(800, 600), wxSize(640, 460));
+    HelpManager::bindF1(this, "dictionaries/defaults");
 }
 
 void ImportDefaultsDialog::createControls() {

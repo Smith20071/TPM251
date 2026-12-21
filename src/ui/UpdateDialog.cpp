@@ -2,6 +2,7 @@
 #include "Version.h"
 #include "services/UpdateInstaller.h"
 #include "utils/Logger.h"
+#include "utils/HelpManager.h"
 
 #include <wx/filename.h>
 #include <wx/gauge.h>
@@ -530,6 +531,10 @@ void UpdateDialog::onCloseWindow(wxCloseEvent& event) {
 }
 
 void UpdateDialog::onCharHook(wxKeyEvent& event) {
+    if (event.GetKeyCode() == WXK_F1) {
+        HelpManager::showHelp(this, "updates");
+        return;
+    }
     if (event.GetKeyCode() == WXK_ESCAPE) {
         if (state_ == State::Checking || state_ == State::Downloading)
             cancelActive();
@@ -573,5 +578,6 @@ void UpdateDialog::ShowWhatsNew(wxWindow* parent,
 
     dlg.SetSizer(root);
     dlg.CentreOnParent();
+    HelpManager::bindF1(&dlg, "updates");
     dlg.ShowModal();
 }

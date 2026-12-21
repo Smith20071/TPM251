@@ -1,5 +1,6 @@
 #include "ui/ImportReferencesDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -32,6 +33,7 @@ ImportReferencesDialog::ImportReferencesDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.import_refs",
                         wxSize(900, 640), wxSize(720, 500));
+    HelpManager::bindF1(this, "import");
 }
 
 void ImportReferencesDialog::createControls() {

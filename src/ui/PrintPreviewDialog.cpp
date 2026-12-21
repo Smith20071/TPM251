@@ -1,5 +1,6 @@
 #include "ui/PrintPreviewDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 
 #include <wx/wx.h>
 #include <wx/dcmemory.h>
@@ -80,6 +81,9 @@ PrintPreviewDialog::PrintPreviewDialog(wxWindow* parent, PrintForms::Document do
 
     WindowState::attach(this, "dlg.print_preview", wxSize(980, 900), wxSize(760, 600));
     Centre();
+    // Один и тот же предпросмотр открывается из рецептов и из карт:
+    // страница справки — по виду печатной формы.
+    HelpManager::bindF1(this, doc_.isRoute ? "routes" : "recipes");
 }
 
 void PrintPreviewDialog::onPrint(wxCommandEvent&) {

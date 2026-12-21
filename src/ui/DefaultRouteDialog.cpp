@@ -2,6 +2,7 @@
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <algorithm>
@@ -34,6 +35,7 @@ public:
         fillFromRoute(r_);
         WindowState::attach(this, "dlg.edit_default_route",
                             wxSize(760, 660), wxSize(640, 520));
+        HelpManager::bindF1(this, "default_routes");
     }
 
 private:
@@ -328,6 +330,7 @@ DefaultRouteDialog::DefaultRouteDialog(wxWindow* parent,
     reloadList();
     WindowState::attach(this, "dlg.default_routes",
                         wxSize(1100, 600), wxSize(760, 420));
+    HelpManager::bindF1(this, "default_routes");
 }
 
 void DefaultRouteDialog::createControls() {

@@ -1,5 +1,6 @@
 #include "ui/SettingsDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include "services/EventLog.h"
 #include <algorithm>
 
@@ -20,6 +21,7 @@ SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     fillControls();
     WindowState::attach(this, "dlg.settings",
                         wxSize(640, 680), wxSize(620, 620));
+    HelpManager::bindF1(this, "settings");
 }
 
 void SettingsDialog::createControls() {

@@ -1,6 +1,7 @@
 #include "ui/NotesView.h"
 #include "utils/NotesMarkup.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/clipbrd.h>
 
 // ============================================================
@@ -59,6 +60,7 @@ NoteLinkDialog::NoteLinkDialog(wxWindow* parent)
 
     addressCtrl_->SetFocus();
     CentreOnParent();
+    HelpManager::bindF1(this, "notes");
 }
 
 wxString NoteLinkDialog::address() const {
@@ -137,6 +139,7 @@ NoteViewDialog::NoteViewDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.note_view",
                         wxSize(680, 460), wxSize(480, 320));
+    HelpManager::bindF1(this, "notes");
 }
 
 void NoteViewDialog::onLinkClicked(wxHtmlLinkEvent& event) {

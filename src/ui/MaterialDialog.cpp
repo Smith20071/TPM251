@@ -3,6 +3,7 @@
 #include "services/EventLog.h"
 #include "utils/NotesMarkup.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -71,6 +72,7 @@ public:
         nameCtrl_->SetFocus();
         WindowState::attach(this, "dlg.edit_material",
                             wxSize(500, 520), wxSize(470, 430));
+        HelpManager::bindF1(this, "dictionaries/materials");
     }
 
 private:
@@ -114,6 +116,7 @@ MaterialDialog::MaterialDialog(wxWindow* parent, MaterialRepository& repo, bool 
     reloadList();
     WindowState::attach(this, "dlg.materials",
                         wxSize(700, 500), wxSize(520, 340));
+    HelpManager::bindF1(this, "dictionaries/materials");
 }
 
 void MaterialDialog::createControls() {

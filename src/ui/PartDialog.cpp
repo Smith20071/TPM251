@@ -10,6 +10,7 @@
 #include "data/ExclusionRepository.h"
 #include "utils/Logger.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/notebook.h>
@@ -370,6 +371,7 @@ public:
         refresh();
         updateOk();
         CentreOnParent();
+        HelpManager::bindF1(this, "recipes");
     }
 
     int deviceId() const { return currentDeviceId(); }
@@ -549,6 +551,7 @@ public:
         updatePointsTab();
         WindowState::attach(this, "dlg.edit_part",
                             wxSize(880, 720), wxSize(760, 720));
+        HelpManager::bindF1(this, "recipes");
 
         if (selectNameFirst) {
             nameCtrl_->SelectAll();
@@ -1426,6 +1429,7 @@ PartDialog::PartDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.parts",
                         wxSize(1080, 620), wxSize(820, 460));
+    HelpManager::bindF1(this, "recipes");
 }
 
 void PartDialog::createControls() {

@@ -2,6 +2,7 @@
 #include "data/UserRepository.h"
 #include "app/App.h"
 #include "ui/AppIcon.xpm"
+#include "utils/HelpManager.h"
 
 LoginDialog::LoginDialog(wxWindow* parent, const wxString& lastName)
     : wxDialog(parent, wxID_ANY, "Вход в HeatControl",
@@ -38,6 +39,7 @@ LoginDialog::LoginDialog(wxWindow* parent, const wxString& lastName)
     if (lastName.IsEmpty()) nameCtrl_->SetFocus();
     else                    passCtrl_->SetFocus();
     CentreOnParent();
+    HelpManager::bindF1(this, "getting_started");
 }
 
 void LoginDialog::onOk(wxCommandEvent&) {

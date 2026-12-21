@@ -2,6 +2,7 @@
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -73,6 +74,7 @@ public:
         nameCtrl_->SetFocus();
         WindowState::attach(this, "dlg.edit_mode",
                             wxSize(460, 340), wxSize(440, 320));
+        HelpManager::bindF1(this, "dictionaries/modes");
     }
 
 private:
@@ -114,6 +116,7 @@ ModeDialog::ModeDialog(wxWindow* parent, ModeRepository& repo, bool canEdit)
     reloadList();
     WindowState::attach(this, "dlg.modes",
                         wxSize(700, 500), wxSize(520, 340));
+    HelpManager::bindF1(this, "dictionaries/modes");
 }
 
 void ModeDialog::createControls() {

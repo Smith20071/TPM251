@@ -1,5 +1,6 @@
 #include "ui/SelectRunDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include "data/Database.h"
 #include <sqlite3.h>
 #include <wx/statline.h>
@@ -20,6 +21,7 @@ SelectRunDialog::SelectRunDialog(wxWindow* parent,
     reloadList();
     WindowState::attach(this, "dlg.select_run",
                         wxSize(900, 600), wxSize(700, 420));
+    HelpManager::bindF1(this, "telemetry");
 }
 
 void SelectRunDialog::createControls() {

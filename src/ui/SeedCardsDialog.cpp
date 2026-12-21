@@ -1,4 +1,5 @@
 #include "ui/SeedCardsDialog.h"
+#include "utils/HelpManager.h"
 
 SeedCardsDialog::SeedCardsDialog(wxWindow* parent,
                                  const seeddata::TemplateTextStats& stats)
@@ -52,6 +53,7 @@ SeedCardsDialog::SeedCardsDialog(wxWindow* parent,
 
     Bind(wxEVT_CHECKBOX, &SeedCardsDialog::onCheckChanged, this);
     updateOkButton();
+    HelpManager::bindF1(this, "updates");
 }
 
 bool SeedCardsDialog::UpdateNotes() const {

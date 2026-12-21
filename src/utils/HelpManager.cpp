@@ -35,7 +35,11 @@ void HelpManager::bindF1(wxWindow* form, const wxString& contextName) {
                 wxWindow* focused = wxWindow::FindFocus();
                 wxString anchor;
                 if (focused && focused != form) {
-                    anchor = focused->GetName();
+                    // Якоря есть только у полей с осмысленным именем field_xxx.
+                    // Служебные имена wxWidgets (text, button, panel...) не
+                    // превращаем в заведомо несуществующие фрагменты URL.
+                    const wxString name = focused->GetName();
+                    if (name.StartsWith("field_")) anchor = name;
                 }
 
                 HelpManager::showHelp(form, context, anchor);

@@ -1,5 +1,6 @@
 #include "ui/ImportSettingsDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -30,6 +31,7 @@ ImportSettingsDialog::ImportSettingsDialog(wxWindow* parent,
 
     WindowState::attach(this, "dlg.import_settings",
                         wxSize(900, 600), wxSize(720, 480));
+    HelpManager::bindF1(this, "exchange");
 }
 
 void ImportSettingsDialog::createControls() {

@@ -1,5 +1,6 @@
 #include "ui/LogDialog.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include "services/EventLog.h"
 
 #include <algorithm>
@@ -37,6 +38,7 @@ LogDialog::LogDialog(wxWindow* parent)
     reloadList();
     WindowState::attach(this, "dlg.log",
                         wxSize(1120, 620), wxSize(900, 500));
+    HelpManager::bindF1(this, "journal");
 }
 
 void LogDialog::createControls() {

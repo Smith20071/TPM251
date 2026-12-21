@@ -3,6 +3,7 @@
 #include "services/EventLog.h"
 #include "services/DeviceAddress.h"
 #include "utils/WindowState.h"
+#include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
 #include <algorithm>
 
@@ -31,6 +32,7 @@ public:
         updateControlsState();
         WindowState::attach(this, "dlg.edit_device",
                             wxSize(560, 540), wxSize(470, 400));
+        HelpManager::bindF1(this, "devices");
         updateConflictWarning();
         nameCtrl_->SetFocus();
     }
@@ -312,6 +314,7 @@ DeviceDialog::DeviceDialog(wxWindow* parent,
     reloadList();
     WindowState::attach(this, "dlg.devices",
                         wxSize(900, 500), wxSize(640, 360));
+    HelpManager::bindF1(this, "devices");
 }
 
 void DeviceDialog::createControls() {
