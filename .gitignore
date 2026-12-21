@@ -27,3 +27,7 @@ scratch/
 
 # готовые папки релизов (собираются tools/make_release.py)
 release/
+
+# внутренние рабочие заметки — только локально, не отправлять в GitHub
+AI_CONTEXT.md
+HANDOFF_V8.md
