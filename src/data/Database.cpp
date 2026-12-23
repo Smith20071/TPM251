@@ -216,6 +216,16 @@ CREATE TABLE devices (
     addr         INTEGER NOT NULL DEFAULT 16,
     connection_id INTEGER REFERENCES connections(id),
     enable       INTEGER NOT NULL DEFAULT 0 CHECK(enable IN (0,1)),
+    max_temp     REAL    NOT NULL DEFAULT 0,
+    pid_test_no  INTEGER NOT NULL DEFAULT 0,
+    pid_setpoint REAL    NOT NULL DEFAULT 0,
+    pid_hys      REAL    NOT NULL DEFAULT 1,
+    pid_thp      REAL    NOT NULL DEFAULT 1,
+    pid_tl       REAL    NOT NULL DEFAULT 0.05,
+    pid_max_time_min INTEGER NOT NULL DEFAULT 240,
+    pid_min_cycles   INTEGER NOT NULL DEFAULT 3,
+    pid_auto_cycles  INTEGER NOT NULL DEFAULT 1,
+    pid_last_result  TEXT    NOT NULL DEFAULT '',
     sort_order   INTEGER NOT NULL DEFAULT 0,
     notes        TEXT,
     last_part_id INTEGER REFERENCES parts(id),
@@ -231,6 +241,7 @@ CREATE TABLE app_settings (
     last_layout        INTEGER NOT NULL DEFAULT 4 CHECK(last_layout IN (1,2,4,8)),
     last_device_id     INTEGER,
     telemetry_scale    INTEGER NOT NULL DEFAULT 10,
+    telemetry_temp_max INTEGER NOT NULL DEFAULT 1300,
     close_action       TEXT    NOT NULL DEFAULT 'tray',
     history_depth_days INTEGER NOT NULL DEFAULT 30,
     sound_enabled      INTEGER NOT NULL DEFAULT 1 CHECK(sound_enabled IN (0,1)),
@@ -276,7 +287,10 @@ CREATE TABLE telemetry (
     created_at TEXT    NOT NULL,
     temp       REAL    NOT NULL,
     setpoint   REAL,
-    output     INTEGER
+    output     INTEGER,
+    target_setpoint REAL,
+    pid_test_no INTEGER NOT NULL DEFAULT 0,
+    mode       INTEGER
 );
 
 CREATE INDEX idx_parts_material    ON parts(material_id);
@@ -714,6 +728,10 @@ bool Database::initSchema() {
     }
 
     // 2c. Мягкая миграция полей справочников (шаблоны, точки отпуска, запреты).
+    // В старых базах нет целевой уставки шага — добавляем nullable-колонку.
+    if (!ensureColumn(db_, "telemetry", "target_setpoint", "target_setpoint REAL"))
+        return false;
+
     {
         struct { const char* table; const char* column; const char* ddl; } cols[] = {
             { "defaults",   "hard_min",   "hard_min INTEGER NOT NULL DEFAULT 0" },
@@ -732,6 +750,18 @@ bool Database::initSchema() {
             { "exclusions", "source",     "source TEXT NOT NULL DEFAULT ''" },
             { "devices",    "service",    "service INTEGER NOT NULL DEFAULT 1" },
             { "devices",    "recovery_sec", "recovery_sec INTEGER NOT NULL DEFAULT 30" },
+            { "devices",    "max_temp",   "max_temp REAL NOT NULL DEFAULT 0" },
+            { "devices",    "pid_test_no", "pid_test_no INTEGER NOT NULL DEFAULT 0" },
+            { "devices",    "pid_setpoint", "pid_setpoint REAL NOT NULL DEFAULT 0" },
+            { "devices",    "pid_hys",    "pid_hys REAL NOT NULL DEFAULT 1" },
+            { "devices",    "pid_thp",    "pid_thp REAL NOT NULL DEFAULT 1" },
+            { "devices",    "pid_tl",     "pid_tl REAL NOT NULL DEFAULT 0.05" },
+            { "devices",    "pid_max_time_min", "pid_max_time_min INTEGER NOT NULL DEFAULT 240" },
+            { "devices",    "pid_min_cycles",   "pid_min_cycles INTEGER NOT NULL DEFAULT 3" },
+            { "devices",    "pid_auto_cycles",  "pid_auto_cycles INTEGER NOT NULL DEFAULT 1" },
+            { "devices",    "pid_last_result",  "pid_last_result TEXT NOT NULL DEFAULT ''" },
+            { "telemetry",  "pid_test_no", "pid_test_no INTEGER NOT NULL DEFAULT 0" },
+            { "telemetry",  "mode",       "mode INTEGER" },
         };
         for (const auto& c : cols)
             if (!ensureColumn(db_, c.table, c.column, c.ddl)) return false;
@@ -755,6 +785,7 @@ bool Database::initSchema() {
             { "update_last_run_version", "update_last_run_version TEXT NOT NULL DEFAULT ''" },
             { "update_pending_version", "update_pending_version TEXT NOT NULL DEFAULT ''" },
             { "update_pending_changes", "update_pending_changes TEXT NOT NULL DEFAULT ''" },
+            { "telemetry_temp_max", "telemetry_temp_max INTEGER NOT NULL DEFAULT 1300" },
         };
         for (const auto& c : cols)
             if (!ensureColumn(db_, "app_settings", c.column, c.ddl)) return false;
@@ -824,6 +855,10 @@ bool Database::initSchema() {
                 { 68, "Импорт технологических карт" },
                 { 69, "Экспорт настроек" },
                 { 70, "Импорт настроек" },
+                { 71, "ПИД: старт теста" },
+                { 72, "ПИД: рекомендация" },
+                { 73, "ПИД: тест прерван" },
+                { 74, "ПИД: недостаточно данных" },
                 { 60, "Прочее событие 1" },
                 { 61, "Прочее событие 2" },
                 { 62, "Прочее событие 3" },
@@ -866,6 +901,10 @@ bool Database::initSchema() {
             { 68, "Импорт технологических карт" },
             { 69, "Экспорт настроек" },
             { 70, "Импорт настроек" },
+            { 71, "ПИД: старт теста" },
+            { 72, "ПИД: рекомендация" },
+            { 73, "ПИД: тест прерван" },
+            { 74, "ПИД: недостаточно данных" },
         };
         sqlite3_stmt* ins = nullptr;
         if (sqlite3_prepare_v2(db_,

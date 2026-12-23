@@ -35,17 +35,32 @@ const int kScaleCount = 9;
 const double kGraphTempMin = 0.0;
 const double kGraphTempMax = 1300.0;
 
-// Шаг подписи оси температуры: круглые числа (100, 200, 300, ...),
-// подбирается под высоту графика, чтобы подписи не налезали друг на друга
-int chooseTempStep(int plotHeight) {
-    static const int steps[] = { 100, 200, 300, 400, 500, 600, 800, 1000, 1300 };
+// Ручной масштаб оси температуры: верхняя граница, °C.
+const int kTempScaleMax[] = { 100, 200, 300, 500, 750, 1000, 1300 };
+const int kTempScaleCount = 7;
+
+// Шаг подписи оси температуры подбирается под верхнюю границу и высоту
+// графика, чтобы подписи не налезали друг на друга.
+int chooseTempStep(int maxTemp, int plotHeight) {
+    static const int steps[] = { 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000 };
     const int maxIntervals = std::max(2, plotHeight / 36);
     for (int s : steps) {
-        const int intervals = (1300 + s - 1) / s;
+        const int intervals = (maxTemp + s - 1) / s;
         if (intervals <= maxIntervals) return s;
     }
-    return 1300;
+    return maxTemp > 0 ? maxTemp : 100;
 }
+
+// Уставку шага показываем только пока прибор в «Работе». Для новых строк
+// есть колонка mode; у старых строк её нет — тогда признаком служит
+// мгновенная уставка, которая и раньше читалась только в режиме 1.
+bool showTargetSetpoint(const TelemetryPoint& p) {
+    if (!p.has_target_setpoint) return false;
+    if (p.has_mode) return p.mode == 1;
+    return p.has_setpoint;
+}
+
+const wxColour kPowerColour(150, 80, 180);
 
 } // namespace
 
@@ -76,6 +91,13 @@ public:
         Refresh();
     }
 
+    void setTempMax(int maxTemp) {
+        if (maxTemp <= 0) maxTemp = 1300;
+        if (tempMax_ == maxTemp) return;
+        tempMax_ = maxTemp;
+        Refresh();
+    }
+
 private:
     void onWheel(wxMouseEvent& e) {
         wxMouseEvent copy(e);
@@ -101,7 +123,9 @@ private:
         dc.SetBackground(wxBrush(*wxWHITE));
         dc.Clear();
 
-        const int padL = 55, padR = 20, padT = 10, padB = 25;
+        // Сверху оставлено место для легенды и четырёх строк текущих значений;
+        // справа — для второй шкалы (мощность 0…100 %) и её заголовка.
+        const int padL = 55, padR = 66, padT = 116, padB = 25;
         wxRect plot(padL, padT, W - padL - padR, H - padT - padB);
         if (plot.width <= 10 || plot.height <= 10) return;
 
@@ -110,10 +134,10 @@ private:
         dc.DrawRectangle(plot);
 
         dc.SetPen(wxPen(wxColour(225, 225, 225), 1));
-        const int tempStep = chooseTempStep(plot.height);
-        for (int v = tempStep; v < 1300; v += tempStep) {
+        const int tempStep = chooseTempStep(tempMax_, plot.height);
+        for (int v = tempStep; v < tempMax_; v += tempStep) {
             const int y = plot.y + plot.height -
-                          static_cast<int>(static_cast<double>(v) / 1300.0 * plot.height);
+                          static_cast<int>(static_cast<double>(v) / tempMax_ * plot.height);
             dc.DrawLine(plot.x, y, plot.x + plot.width, y);
         }
         for (int i = 1; i < 6; ++i) {
@@ -132,10 +156,10 @@ private:
 
         const auto& pts = *view_;
 
-        // Ось температуры фиксированная: 0..1300 °C — при прокрутке и смене
-        // масштаба кривая не «прыгает» по вертикали
+        // Ось температуры: 0..tempMax_. Масштаб выбирает пользователь;
+        // при прокрутке и смене временного масштаба он не меняется.
         const double mn = kGraphTempMin;
-        const double mx = kGraphTempMax;
+        const double mx = static_cast<double>(tempMax_);
 
         time_t tFrom = from_.GetTicks();
         time_t tTo   = to_.GetTicks();
@@ -156,9 +180,38 @@ private:
             if (norm > 1) norm = 1;
             return plot.y + plot.height - static_cast<int>(norm * plot.height);
         };
+        auto yForPower = [&](double pct) -> int {
+            double norm = pct / 100.0;
+            if (norm < 0.0) norm = 0.0;
+            if (norm > 1.0) norm = 1.0;
+            return plot.y + plot.height - static_cast<int>(norm * plot.height);
+        };
 
-        // Уставка (синяя)
-        dc.SetPen(wxPen(wxColour(80, 120, 200), 1));
+        // Мощность (фиолетовая непрерывная кривая, правая ось 0…100 %).
+        // В ПИД это плавная величина (скважность ШИМ), в CPr — частный случай
+        // 0/100 %, поэтому соединяем соседние точки отрезками, не ступенькой.
+        dc.SetPen(wxPen(kPowerColour, 2));
+        wxPoint prevO; bool haveO = false;
+        for (const auto& p : pts) {
+            if (!p.has_output) { haveO = false; continue; }
+            wxPoint pt(xFor(wxString::FromUTF8(p.created_at)),
+                       yForPower(p.output / 10.0));
+            if (haveO) dc.DrawLine(prevO, pt);
+            prevO = pt; haveO = true;
+        }
+
+        // Целевая уставка текущего шага (синяя сплошная) — основная уставка.
+        dc.SetPen(wxPen(wxColour(45, 110, 210), 2));
+        wxPoint prevTgt; bool haveTgt = false;
+        for (const auto& p : pts) {
+            if (!showTargetSetpoint(p)) continue;
+            wxPoint pt(xFor(wxString::FromUTF8(p.created_at)), yFor(p.target_setpoint));
+            if (haveTgt) dc.DrawLine(prevTgt, pt);
+            prevTgt = pt; haveTgt = true;
+        }
+
+        // Мгновенная уставка прибора (голубой пунктир; бывает только в «Работа»).
+        dc.SetPen(wxPen(wxColour(0, 150, 70), 1, wxPENSTYLE_SHORT_DASH));
         wxPoint prevS; bool haveS = false;
         for (const auto& p : pts) {
             if (!p.has_setpoint) continue;
@@ -180,11 +233,36 @@ private:
         dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_NORMAL));
         dc.SetTextForeground(wxColour(60, 60, 60));
-        for (int v = 0; v <= 1300; v += tempStep) {
+        for (int v = 0; v <= tempMax_; v += tempStep) {
             const int y = yFor(static_cast<double>(v));
             wxString s = wxString::Format("%d", v);
             wxSize ts = dc.GetTextExtent(s);
             dc.DrawText(s, plot.x - ts.x - 5, y - ts.y / 2);
+        }
+
+        // Правая ось — мощность, всегда 0…100 %. Своя, независимая от
+        // температуры шкала; горизонтальную сетку по ней не рисуем, чтобы
+        // не было двух несовпадающих сеток.
+        {
+            const int right = plot.x + plot.width;
+            const int powerStep = (plot.height >= 160) ? 20 : 50;
+            dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                              wxFONTWEIGHT_NORMAL));
+            for (int v = 0; v <= 100; v += powerStep) {
+                const int y = yForPower(static_cast<double>(v));
+                dc.SetPen(wxPen(kPowerColour, 1));
+                dc.DrawLine(right, y, right + 4, y);
+                dc.SetTextForeground(kPowerColour);
+                wxString s = wxString::Format("%d", v);
+                wxSize ts = dc.GetTextExtent(s);
+                dc.DrawText(s, right + 7, y - ts.y / 2);
+            }
+            const wxString title = wxT("Мощность, %");
+            dc.SetTextForeground(kPowerColour);
+            // Заголовок правой оси — вертикально в поле правого отступа:
+            // не пересекается с блоком текущих значений сверху и с «100».
+            dc.DrawRotatedText(title, W - 12,
+                               plot.y + plot.height / 2 + 44, 90);
         }
 
         // Ось X
@@ -197,25 +275,73 @@ private:
             dc.DrawText(s, x - ts.x / 2, plot.y + plot.height + 4);
         }
 
-        // Легенда
-        dc.SetPen(wxPen(wxColour(200, 60, 60), 2));
-        dc.DrawLine(plot.x + 10, plot.y + 10, plot.x + 30, plot.y + 10);
-        dc.SetTextForeground(wxColour(60, 60, 60));
-        dc.DrawText("Температура", plot.x + 35, plot.y + 4);
+        // Легенда — в верхней полосе над графиком (раскладка по ширине текста)
+        {
+            int legendY = 24;
+            dc.SetFont(wxFont(9, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                              wxFONTWEIGHT_NORMAL));
+            int lx = plot.x;
+            auto legendItem = [&](const wxColour& colour, int width, wxPenStyle style,
+                                  const wxString& label) {
+                const int itemW = 27 + dc.GetTextExtent(label).x + 16;
+                if (lx > plot.x && lx + itemW > plot.x + plot.width) {
+                    lx = plot.x;
+                    legendY += 16;
+                }
+                dc.SetPen(wxPen(colour, width, style));
+                dc.DrawLine(lx, legendY, lx + 22, legendY);
+                dc.SetTextForeground(wxColour(60, 60, 60));
+                dc.DrawText(label, lx + 27, legendY - 7);
+                lx += 27 + dc.GetTextExtent(label).x + 16;
+            };
+            legendItem(wxColour(200, 60, 60), 2, wxPENSTYLE_SOLID,
+                       wxT("Температура"));
+            legendItem(wxColour(45, 110, 210), 2, wxPENSTYLE_SOLID,
+                       wxT("Целевая уставка"));
+            legendItem(wxColour(0, 150, 70), 1, wxPENSTYLE_SHORT_DASH,
+                       wxT("Мгновенная уставка"));
+            legendItem(kPowerColour, 2, wxPENSTYLE_SOLID,
+                       wxT("Мощность (правая ось)"));
+        }
 
-        dc.SetPen(wxPen(wxColour(80, 120, 200), 1));
-        dc.DrawLine(plot.x + 130, plot.y + 10, plot.x + 150, plot.y + 10);
-        dc.DrawText("Уставка", plot.x + 155, plot.y + 4);
-
-        // Текущая температура (последняя точка)
+        // Текущие значения — справа вверху, над графиком.
         {
             const auto& last = pts.back();
-            dc.SetFont(wxFont(16, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+            const int right = plot.x + plot.width;
+            int y = 0;
+
+            dc.SetFont(wxFont(15, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                               wxFONTWEIGHT_BOLD));
             dc.SetTextForeground(wxColour(200, 60, 60));
-            wxString cur = wxString::Format("%.1f °C", last.temp);
+            wxString cur = wxString::Format("Темп: %.1f °C", last.temp);
             wxSize ts = dc.GetTextExtent(cur);
-            dc.DrawText(cur, plot.x + plot.width - ts.x - 10, plot.y + 8);
+            dc.DrawText(cur, right - ts.x, y);
+            y += ts.y + 1;
+
+            dc.SetFont(wxFont(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                              wxFONTWEIGHT_BOLD));
+            dc.SetTextForeground(wxColour(45, 110, 210));
+            wxString target = showTargetSetpoint(last)
+                ? wxString::Format("Уст.: %.1f °C", last.target_setpoint)
+                : wxString("Уст.: —");
+            ts = dc.GetTextExtent(target);
+            dc.DrawText(target, right - ts.x, y);
+            y += ts.y + 1;
+
+            dc.SetTextForeground(wxColour(0, 135, 65));
+            wxString inst = last.has_setpoint
+                ? wxString::Format("Мгнв.: %.1f °C", last.setpoint)
+                : wxString("Мгнв.: —");
+            ts = dc.GetTextExtent(inst);
+            dc.DrawText(inst, right - ts.x, y);
+            y += ts.y + 1;
+
+            dc.SetTextForeground(kPowerColour);
+            wxString power = last.has_output
+                ? wxString::Format("Мощн.: %.1f %%", last.output / 10.0)
+                : wxString("Мощн.: —");
+            ts = dc.GetTextExtent(power);
+            dc.DrawText(power, right - ts.x, y);
         }
 
         // === Tooltip: значение под курсором ===
@@ -247,12 +373,26 @@ private:
                 dc.SetPen(*wxTRANSPARENT_PEN);
                 dc.SetBrush(wxBrush(wxColour(200, 60, 60)));
                 dc.DrawCircle(px, py, 4);
+                if (p.has_output) {
+                    const int pOw = yForPower(p.output / 10.0);
+                    dc.SetBrush(wxBrush(kPowerColour));
+                    dc.DrawCircle(px, pOw, 4);
+                }
 
                 // Подпись рядом с курсором
                 wxDateTime t = parseIso(p.created_at);
                 wxString label = wxString::Format("%s  %.1f °C",
                                                   t.Format("%d.%m %H:%M:%S"),
                                                   p.temp);
+                if (showTargetSetpoint(p))
+                    label += wxString::Format("  |  цель %.1f °C",
+                                              p.target_setpoint);
+                if (p.has_setpoint)
+                    label += wxString::Format("  |  мгн. %.1f °C",
+                                              p.setpoint);
+                if (p.has_output)
+                    label += wxString::Format("  |  мощн. %.1f %%",
+                                              p.output / 10.0);
                 dc.SetFont(wxFont(9, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                                   wxFONTWEIGHT_BOLD));
                 wxSize ts = dc.GetTextExtent(label);
@@ -277,6 +417,7 @@ private:
     const std::vector<TelemetryPoint>* view_ = nullptr;
     wxDateTime from_, to_;
     wxPoint    mousePos_ = wxPoint(-1, -1);
+    int        tempMax_ = 1300;
 };
 
 // ============================================================
@@ -513,17 +654,24 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
     // хвост и думал, что истории нет. Масштаб при открытии подхватываем
     // из настроек, если он больше старого значения по умолчанию (10 мин).
     int windowMin = 60;
+    int tempMax = 1300;
     if (App* app = dynamic_cast<App*>(wxTheApp)) {
         SettingsRepository sr(app->db());
         AppSettings cfg;
-        if (sr.load(cfg) && cfg.telemetry_scale > 10)
-            windowMin = cfg.telemetry_scale;
+        if (sr.load(cfg)) {
+            if (cfg.telemetry_scale > 10) windowMin = cfg.telemetry_scale;
+            if (cfg.telemetry_temp_max > 0) tempMax = cfg.telemetry_temp_max;
+        }
     }
 
     int scaleIndex = 0;
     for (int i = 0; i < kScaleCount; ++i)
         if (kScaleMinutes[i] == windowMin) { scaleIndex = i; break; }
     windowMinutes_ = kScaleMinutes[scaleIndex];
+    int tempScaleIndex = kTempScaleCount - 1;
+    for (int i = 0; i < kTempScaleCount; ++i)
+        if (kTempScaleMax[i] == tempMax) { tempScaleIndex = i; break; }
+    tempMax_ = kTempScaleMax[tempScaleIndex];
 
     rangeTo_   = wxDateTime::Now();
     rangeFrom_ = rangeTo_ - wxTimeSpan::Minutes(
@@ -532,6 +680,8 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
 
     createControls();
     scaleChoice_->SetSelection(scaleIndex);
+    tempScaleChoice_->SetSelection(tempScaleIndex);
+    chart_->setTempMax(tempMax_);
     setRangeControls(rangeFrom_, rangeTo_);
     applyRange();
 
@@ -612,7 +762,15 @@ void TelemetryDialog::createControls() {
     scaleChoice_->Append("10 часов");
     scaleChoice_->Append("24 часа");
     scaleChoice_->SetSelection(2);
-    top->Add(scaleChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20);
+    top->Add(scaleChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 14);
+
+    top->Add(new wxStaticText(this, wxID_ANY, "Температура:"),
+             0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    tempScaleChoice_ = new wxChoice(this, wxID_ANY);
+    for (int i = 0; i < kTempScaleCount; ++i)
+        tempScaleChoice_->Append(wxString::Format("0–%d °C", kTempScaleMax[i]));
+    tempScaleChoice_->SetToolTip("Верхняя граница шкалы температуры на графике.");
+    top->Add(tempScaleChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 14);
 
     top->AddStretchSpacer();
 
@@ -640,6 +798,7 @@ void TelemetryDialog::createControls() {
     Layout();
 
     Bind(wxEVT_CHOICE,       &TelemetryDialog::onScaleChanged, this, scaleChoice_->GetId());
+    Bind(wxEVT_CHOICE,       &TelemetryDialog::onTempScaleChanged, this, tempScaleChoice_->GetId());
     Bind(wxEVT_BUTTON,       &TelemetryDialog::onApply,        this, btnApply_->GetId());
     Bind(wxEVT_BUTTON,       &TelemetryDialog::onRunsClicked,  this, btnRuns_->GetId());
     Bind(wxEVT_BUTTON,       &TelemetryDialog::onNowClicked,   this, btnNow_->GetId());
@@ -797,8 +956,8 @@ void TelemetryDialog::rebuildView() {
         };
 
         long curKey = bucketKey(parseIso(filtered[0].created_at));
-        double sumT = 0, sumS = 0, sumO = 0;
-        int cnt = 0;
+        double sumT = 0, sumS = 0, sumO = 0, sumTgt = 0;
+        int cnt = 0, cntS = 0, cntO = 0, cntTgt = 0;
         wxDateTime bucketStart = parseIso(filtered[0].created_at);
 
         auto flush = [&]() {
@@ -807,13 +966,20 @@ void TelemetryDialog::rebuildView() {
             p.device_id  = deviceId_;
             p.created_at = toIso(bucketStart);
             p.temp       = sumT / cnt;
-            p.setpoint   = sumS / cnt;
-            p.output     = static_cast<int>(sumO / cnt);
-            p.has_setpoint = true;
-            p.has_output   = true;
+            p.has_setpoint = cntS > 0;
+            if (cntS > 0) p.setpoint = sumS / cntS;
+            p.has_output   = cntO > 0;
+            if (cntO > 0) p.output = static_cast<int>(sumO / cntO);
+            p.has_target_setpoint = cntTgt > 0;
+            if (cntTgt > 0) p.target_setpoint = sumTgt / cntTgt;
+            // Целевая уставка в bucket уже отобрана как «только Работа»,
+            // поэтому помечаем агрегат как рабочий — иначе повторная проверка
+            // режима спрятала бы корректную уставку.
+            p.has_mode = true;
+            p.mode = (cntTgt > 0) ? 1 : 0;
             view_.push_back(std::move(p));
-            sumT = sumS = sumO = 0;
-            cnt = 0;
+            sumT = sumS = sumO = sumTgt = 0;
+            cnt = cntS = cntO = cntTgt = 0;
         };
 
         for (const auto& p : filtered) {
@@ -825,8 +991,9 @@ void TelemetryDialog::rebuildView() {
                 bucketStart = t;
             }
             sumT += p.temp;
-            sumS += p.setpoint;
-            sumO += p.output;
+            if (p.has_setpoint) { sumS += p.setpoint; ++cntS; }
+            if (p.has_output)   { sumO += p.output;   ++cntO; }
+            if (showTargetSetpoint(p)) { sumTgt += p.target_setpoint; ++cntTgt; }
             ++cnt;
         }
         flush();
@@ -868,6 +1035,7 @@ void TelemetryDialog::rebuildOverview() {
         p.output     = 0;
         p.has_setpoint = false;
         p.has_output   = false;
+        p.has_target_setpoint = false;
         overview_.push_back(std::move(p));
         sumT = 0; cnt = 0;
     };
@@ -970,6 +1138,23 @@ void TelemetryDialog::onScaleChanged(wxCommandEvent&) {
     rebuildView();
     updateOverviewWindow();
     updateNavigation();
+}
+
+void TelemetryDialog::onTempScaleChanged(wxCommandEvent&) {
+    int sel = tempScaleChoice_->GetSelection();
+    if (sel < 0 || sel >= kTempScaleCount) sel = kTempScaleCount - 1;
+    tempMax_ = kTempScaleMax[sel];
+    if (chart_) chart_->setTempMax(tempMax_);
+
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (app) {
+        SettingsRepository sr(app->db());
+        AppSettings cfg;
+        if (sr.load(cfg)) {
+            cfg.telemetry_temp_max = tempMax_;
+            sr.save(cfg);
+        }
+    }
 }
 
 void TelemetryDialog::onApply(wxCommandEvent&) {

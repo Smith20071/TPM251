@@ -4,7 +4,7 @@
 ;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=0.4.6 installer\HeatControl.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.4.22"
+#define AppVersion "0.4.33"
 #endif
 
 #define MyAppName "HeatControl"
@@ -26,6 +26,9 @@ DefaultGroupName={#MyAppName}
 DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=yes
+; Первая страница установщика — та же памятка READ_ME.txt, которая кладётся
+; в папку программы. В её начале указаны логин и пароль для первого входа.
+InfoBeforeFile=READ_ME.txt
 AllowNoIcons=yes
 PrivilegesRequired=admin
 OutputDir=..\release
@@ -47,12 +50,18 @@ RestartApplications=no
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
+[Messages]
+WizardInfoBefore=HeatControl — памятка перед установкой
+InfoBeforeLabel=Прочитайте памятку: в начале указаны логин и пароль для первого входа.
+InfoBeforeClickLabel=Нажмите «Далее», чтобы выбрать папку и продолжить установку.
+ShowReadmeCheck=Открыть README (логин и пароль для первого входа)
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
 Source: "..\build\HeatControl.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "READ_ME.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "READ_ME.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "..\build\data\help\*"; DestDir: "{app}\data\help"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\data\sounds\*"; DestDir: "{app}\data\sounds"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\data\seed\*"; DestDir: "{app}\data\seed"; Flags: ignoreversion recursesubdirs createallsubdirs

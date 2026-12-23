@@ -227,6 +227,17 @@ struct Device {
     bool        enable = false;      // печь есть в системе (настройки, админ)
     bool        service = true;      // разрешено обслуживание (галочка на плитке)
     int         recovery_sec = 30;   // сколько ждать связи перед тревогой
+    // --- Подбор ПИД по автоколебаниям (вкладка «Подбор ПИД») ---
+    double      max_temp = 0.0;          // защитный предел, °C; 0 = не задан
+    int         pid_test_no = 0;         // скрытый счётчик испытаний печи
+    double      pid_setpoint = 0.0;      // уставка теста, °C
+    double      pid_hys = 1.0;           // HYS.C, °C (задаётся на приборе; заводское 1)
+    double      pid_thp = 1.0;           // tHP, с (для будущего ПИД, не для CPr)
+    double      pid_tl = 0.05;           // t.L, с
+    int         pid_max_time_min = 240;  // максимум времени теста, мин (10..1440)
+    int         pid_min_cycles = 3;      // минимум полных циклов (3..5)
+    bool        pid_auto_cycles = true;  // автоматически решать по устойчивости
+    std::string pid_last_result;         // последний результат теста (текст для вкладки)
     int         sort_order = 0;
     std::string notes;
     int         last_part_id = 0;    // последний выбранный рецепт (0 = нет)
@@ -271,6 +282,7 @@ struct AppSettings {
     int last_layout = 4;             // 1, 2, 4, 8
     int last_device_id = 0;          // 0 = не выбрана (или 1..8)
     int telemetry_scale = 10;        // масштаб графика телеметрии, мин
+    int telemetry_temp_max = 1300;   // верх шкалы температуры графика, °C
     std::string close_action = "tray"; // "tray" или "close"
     int history_depth_days = 30;     // глубина истории в списке запусков, дней
     bool sound_enabled = true;       // звуковое оповещение включено
@@ -317,4 +329,9 @@ struct TelemetryPoint {
     int         output = 0;
     bool        has_setpoint = false;
     bool        has_output = false;
+    double      target_setpoint = 0.0;
+    bool        has_target_setpoint = false;
+    int         pid_test_no = 0;         // номер активного ПИД-теста (0 — обычная строка)
+    int         mode = -1;               // режим прибора при опросе; -1 = неизвестен (старые строки)
+    bool        has_mode = false;
 };

@@ -1,4 +1,5 @@
 #include "modbus/ModbusRtuClient.h"
+#include "modbus/ModbusHex.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -254,8 +255,8 @@ bool ModbusRtuClient::transaction(uint8_t function,
     } else if (raw[1] == 0x10 || raw[1] == 0x05 || raw[1] == 0x06) {
         total = 8;                      // адрес, функция, адрес(2), знач(2), CRC(2)
     } else {
-        setError(portName_ + ": неожиданный код функции в ответе 0x" +
-                 std::to_string(raw[1]));
+        setError(portName_ + ": неожиданный код функции в ответе " +
+                 modbus_text::hexByte(raw[1]));
         return false;
     }
 
@@ -276,9 +277,9 @@ bool ModbusRtuClient::transaction(uint8_t function,
 
     // --- Исключение Modbus ---
     if (raw[1] & 0x80) {
-        setError(portName_ + ": исключение Modbus 0x" +
-                 std::to_string(raw[2]) + " (функция 0x" +
-                 std::to_string(raw[1] & 0x7F) + ")");
+        setError(portName_ + ": исключение Modbus " +
+                 modbus_text::hexByte(raw[2]) + " (функция " +
+                 modbus_text::hexByte(raw[1] & 0x7F) + ")");
         return false;
     }
 

@@ -6,11 +6,18 @@
 #include "data/DeviceRepository.h"
 #include "data/ConnectionRepository.h"
 
+class PidTestController;
+class DeviceManager;
+class Database;
+
 class DeviceDialog : public wxDialog {
 public:
     DeviceDialog(wxWindow* parent,
                  DeviceRepository&     repo,
-                 ConnectionRepository& connections);
+                 ConnectionRepository& connections,
+                 PidTestController*    pidController = nullptr,
+                 DeviceManager*        deviceManager = nullptr,
+                 Database*             db = nullptr);
     bool Changed() const { return changed_; }
 
 private:
@@ -37,6 +44,9 @@ private:
 
     DeviceRepository&     repo_;
     ConnectionRepository& connectionsRepo_;
+    PidTestController*    pidController_ = nullptr;
+    DeviceManager*        deviceManager_ = nullptr;
+    Database*             db_ = nullptr;
 
     std::vector<Device>     items_;
     std::vector<Connection> connections_;

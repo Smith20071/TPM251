@@ -1,10 +1,12 @@
 #include "ui/DeviceDialog.h"
+#include "ui/PidSetupPanel.h"
 #include "ui/NotesView.h"
 #include "services/EventLog.h"
 #include "services/DeviceAddress.h"
 #include "utils/WindowState.h"
 #include "utils/HelpManager.h"
 #include <wx/spinctrl.h>
+#include <wx/notebook.h>
 #include <algorithm>
 
 // ============================================================
@@ -18,20 +20,26 @@ class EditDeviceDialog : public wxDialog {
 public:
     EditDeviceDialog(wxWindow* parent, Device& d,
                      const std::vector<Connection>& connections,
-                     const std::vector<Device>& allDevices)
+                     const std::vector<Device>& allDevices,
+                     PidTestController* pidController,
+                     DeviceManager* deviceManager,
+                     Database* db)
         : wxDialog(parent, wxID_ANY,
                    wxString::Format("Редактирование: %s", wxString::FromUTF8(d.name)),
-                   wxDefaultPosition, wxSize(560, 540),
+                   wxDefaultPosition, wxSize(720, 760),
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
         , d_(d)
         , connections_(connections)
         , allDevices_(allDevices)
+        , pidController_(pidController)
+        , deviceManager_(deviceManager)
+        , db_(db)
     {
         createControls();
         fillFromDevice(d_);
         updateControlsState();
         WindowState::attach(this, "dlg.edit_device",
-                            wxSize(560, 540), wxSize(470, 400));
+                            wxSize(720, 760), wxSize(620, 600));
         HelpManager::bindF1(this, "devices");
         updateConflictWarning();
         nameCtrl_->SetFocus();
@@ -39,6 +47,10 @@ public:
 
 private:
     void createControls() {
+        wxBoxSizer* outer = new wxBoxSizer(wxVERTICAL);
+        wxNotebook* notebook = new wxNotebook(this, wxID_ANY);
+
+        wxPanel* page = new wxPanel(notebook);
         wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
         wxFlexGridSizer* grid = new wxFlexGridSizer(5, 2, 8, 8);
@@ -46,17 +58,17 @@ private:
         grid->AddGrowableRow(4, 1);   // «Примечание» тянется вместе с окном
 
         // --- Имя ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "Имя:"),
+        grid->Add(new wxStaticText(page, wxID_ANY, "Имя:"),
                   0, wxALIGN_CENTER_VERTICAL);
-        nameCtrl_ = new wxTextCtrl(this, wxID_ANY);
+        nameCtrl_ = new wxTextCtrl(page, wxID_ANY);
         nameCtrl_->SetToolTip("Понятное имя печи, отображается на плитке "
                               "(например, «Малая печь», «Печь №1»).");
         grid->Add(nameCtrl_, 1, wxEXPAND);
 
         // --- Канал связи ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "Интерфейс:"),
+        grid->Add(new wxStaticText(page, wxID_ANY, "Интерфейс:"),
                   0, wxALIGN_CENTER_VERTICAL);
-        channelChoice_ = new wxChoice(this, wxID_ANY);
+        channelChoice_ = new wxChoice(page, wxID_ANY);
         channelChoice_->Append("(не назначен)");
         for (const auto& c : connections_)
             channelChoice_->Append(wxString::FromUTF8(c.name));
@@ -67,9 +79,9 @@ private:
         grid->Add(channelChoice_, 1, wxEXPAND);
 
         // --- Адрес прибора ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "Адрес прибора (Addr):"),
+        grid->Add(new wxStaticText(page, wxID_ANY, "Адрес прибора (Addr):"),
                   0, wxALIGN_CENTER_VERTICAL);
-        addrCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+        addrCtrl_ = new wxSpinCtrl(page, wxID_ANY, wxEmptyString,
                                    wxDefaultPosition, wxDefaultSize,
                                    wxSP_ARROW_KEYS, 1, 247, 16);
         addrCtrl_->SetToolTip(
@@ -81,9 +93,9 @@ private:
         grid->Add(addrCtrl_, 0);
 
         // --- Время восстановления связи ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "Восстановление связи, с:"),
+        grid->Add(new wxStaticText(page, wxID_ANY, "Восстановление связи, с:"),
                   0, wxALIGN_CENTER_VERTICAL);
-        recoveryCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+        recoveryCtrl_ = new wxSpinCtrl(page, wxID_ANY, wxEmptyString,
                                        wxDefaultPosition, wxSize(90, -1),
                                        wxSP_ARROW_KEYS, 0, 600, 30);
         recoveryCtrl_->SetToolTip(
@@ -94,16 +106,16 @@ private:
         grid->Add(recoveryCtrl_, 0);
 
         // --- Примечание ---
-        grid->Add(new wxStaticText(this, wxID_ANY, "Примечание:"),
+        grid->Add(new wxStaticText(page, wxID_ANY, "Примечание:"),
                   0, wxALIGN_TOP);
-        notesField_ = new NotesField(this, wxSize(-1, 140));
+        notesField_ = new NotesField(page, wxSize(-1, 140));
         grid->Add(notesField_, 1, wxEXPAND);
 
         v->Add(grid, 1, wxEXPAND | wxALL, 12);
 
         // --- Предупреждение о конфликте адресов на линии ---
         // Показывается только при пересечении диапазонов Addr…Addr+7.
-        conflictWarn_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
+        conflictWarn_ = new wxStaticText(page, wxID_ANY, wxEmptyString);
         {
             wxFont wf = conflictWarn_->GetFont();
             wf.SetWeight(wxFONTWEIGHT_BOLD);
@@ -114,7 +126,7 @@ private:
         v->Add(conflictWarn_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         // --- Включено ---
-        enableCheck_ = new wxCheckBox(this, wxID_ANY, "Устройство включено (подключаться)");
+        enableCheck_ = new wxCheckBox(page, wxID_ANY, "Устройство включено (подключаться)");
         enableCheck_->SetToolTip(
             "Включённая печь появляется на плитке главного окна. Опрос "
             "оператор разрешает выключателем «Включена / Отключена» на самой "
@@ -123,7 +135,7 @@ private:
         v->Add(enableCheck_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
         // --- Предупреждение ---
-        wxStaticText* warn = new wxStaticText(this, wxID_ANY,
+        wxStaticText* warn = new wxStaticText(page, wxID_ANY,
             "Внимание: интерфейс и адрес нельзя менять, пока устройство включено.\n"
             "Сначала снимите галочку «Включено».");
         wxFont f = warn->GetFont();
@@ -132,9 +144,26 @@ private:
         warn->SetForegroundColour(wxColour(120, 120, 120));
         v->Add(warn, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
-        v->Add(CreateButtonSizer(wxOK | wxCANCEL), 0,
+        page->SetSizer(v);
+        notebook->AddPage(page, "Печь", true);
+
+        wxPanel* pidPage = new wxPanel(notebook);
+        wxBoxSizer* pv = new wxBoxSizer(wxVERTICAL);
+        if (pidController_ && deviceManager_ && db_) {
+            pidPanel_ = new PidSetupPanel(pidPage, d_.id, pidController_,
+                                          deviceManager_, db_);
+            pv->Add(pidPanel_, 1, wxEXPAND);
+        } else {
+            pv->Add(new wxStaticText(pidPage, wxID_ANY,
+                "Подбор ПИД недоступен в этом режиме."), 0, wxALL, 12);
+        }
+        pidPage->SetSizer(pv);
+        notebook->AddPage(pidPage, "Подбор ПИД", false);
+
+        outer->Add(notebook, 1, wxEXPAND | wxALL, 8);
+        outer->Add(CreateButtonSizer(wxOK | wxCANCEL), 0,
                wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
-        SetSizer(v);
+        SetSizer(outer);
 
         Bind(wxEVT_BUTTON, &EditDeviceDialog::onOk, this, wxID_OK);
         Bind(wxEVT_CHECKBOX, &EditDeviceDialog::onEnableToggle, this);
@@ -277,6 +306,7 @@ private:
         d_.recovery_sec  = recoveryCtrl_->GetValue();
         d_.enable        = enable;
         d_.notes         = notesField_->note().utf8_string();
+        if (pidPanel_) pidPanel_->applyToDevice(d_);
 
         EndModal(wxID_OK);
     }
@@ -284,6 +314,9 @@ private:
     Device&                        d_;
     const std::vector<Connection>& connections_;
     const std::vector<Device>&     allDevices_;
+    PidTestController*             pidController_ = nullptr;
+    DeviceManager*                 deviceManager_ = nullptr;
+    Database*                      db_ = nullptr;
 
     wxTextCtrl* nameCtrl_ = nullptr;
     wxChoice*   channelChoice_ = nullptr;
@@ -294,6 +327,7 @@ private:
     wxStaticText* conflictWarn_ = nullptr;
     wxString conflictRaw_;
     int conflictWrapWidth_ = -1;
+    PidSetupPanel* pidPanel_ = nullptr;
 };
 
 } // namespace
@@ -303,12 +337,18 @@ private:
 // ============================================================
 DeviceDialog::DeviceDialog(wxWindow* parent,
                            DeviceRepository& repo,
-                           ConnectionRepository& connections)
+                           ConnectionRepository& connections,
+                           PidTestController* pidController,
+                           DeviceManager* deviceManager,
+                           Database* db)
     : wxDialog(parent, wxID_ANY, "Устройства (печи)",
                wxDefaultPosition, wxSize(900, 500),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
     , connectionsRepo_(connections)
+    , pidController_(pidController)
+    , deviceManager_(deviceManager)
+    , db_(db)
 {
     createControls();
     reloadList();
@@ -561,7 +601,8 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
 
     const int keepId = d->id;   // id печи не меняется: по нему и вернёмся
     Device copy = *d;
-    EditDeviceDialog dlg(this, copy, connections_, items_);
+    EditDeviceDialog dlg(this, copy, connections_, items_,
+                         pidController_, deviceManager_, db_);
 
     if (dlg.ShowModal() != wxID_OK) {
         // Отмена: запись та же, список не перезагружали - вернуть только фокус

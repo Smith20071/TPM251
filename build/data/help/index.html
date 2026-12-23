@@ -63,6 +63,11 @@ figcaption { font-size: 12px; color: #555; margin-top: 4px; }
 <li><a href="devices.html#start-from-step">Запуск программы с произвольного
 шага</a> — правый клик по заполненной ячейке шага на плитке: подтверждение,
 пропуск предыдущих шагов и откат.</li>
+<li><a href="pid_tuning.html">Подбор ПИД по автоколебаниям</a> — вкладка
+«Подбор ПИД» в карточке печи и меню «Программы → Подбор ПИД…»: подготовка
+ТРМ251 (CPr, P.StP=0, P.min=0, HYS.C, dEL=0, HoLd=0), tHP/t.L для SSR,
+проведение теста, критерии устойчивости, Tyreus–Luyben и расшифровка
+результата в журнале.</li>
 </ul>
 
 <h2>Справочники</h2>
@@ -85,6 +90,9 @@ figcaption { font-size: 12px; color: #555; margin-top: 4px; }
 
 <h2>Настройки</h2>
 <ul class="section">
+<li><a href="trm251_setup.html">Подключение ТРМ251</a> — пошаговая настройка
+прибора с лицевой панели, USB-RS485 (RTU) и Wi-Fi/Ethernet Modbus-шлюза
+(TCP).</li>
 <li><a href="connections.html">Интерфейсы связи</a> — TCP-шлюзы и COM-порты
 RS485: через что программа видит приборы.</li>
 <li><a href="devices.html">Устройства (печи)</a> — какая печь на каком

@@ -3,6 +3,9 @@
 #include "utils/HelpManager.h"
 #include "services/EventLog.h"
 
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
+
 #include <algorithm>
 #include <map>
 #include <utility>
@@ -29,11 +32,89 @@ std::vector<ChoiceOption> sortedOptions(const std::map<int, wxString>& source) {
 
 } // namespace
 
-LogDialog::LogDialog(wxWindow* parent)
+// ============================================================
+//  Окно полного текста записи журнала. Открывается двойным кликом:
+//  длинные «Подробности» переносятся на несколько строк и прокручиваются.
+// ============================================================
+namespace {
+
+class EventDetailsDialog : public wxDialog {
+public:
+    EventDetailsDialog(wxWindow* parent, const LogEntry& e)
+        : wxDialog(parent, wxID_ANY, "Запись журнала",
+                   wxDefaultPosition, wxSize(760, 520),
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
+    {
+        wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
+        wxFlexGridSizer* grid = new wxFlexGridSizer(4, 2, 8, 12);
+        grid->AddGrowableCol(1, 1);
+        auto addRow = [&](const wxString& label, const wxString& value) {
+            wxStaticText* l = new wxStaticText(this, wxID_ANY, label);
+            wxFont f = l->GetFont();
+            f.SetWeight(wxFONTWEIGHT_BOLD);
+            l->SetFont(f);
+            grid->Add(l, 0, wxALIGN_TOP);
+            grid->Add(new wxStaticText(this, wxID_ANY, value), 1, wxEXPAND);
+        };
+        addRow("Время:", wxString::FromUTF8(e.created_at.c_str()));
+        addRow("Печь:", e.device_id > 0
+                            ? wxString::FromUTF8(e.device_name.c_str())
+                            : wxString("—"));
+        addRow("Событие:", wxString::FromUTF8(e.event_name.c_str()));
+        addRow("Оператор:", !e.operator_name.empty()
+                                ? wxString::FromUTF8(e.operator_name.c_str())
+                                : wxString("Без оператора"));
+        v->Add(grid, 0, wxEXPAND | wxALL, 12);
+
+        v->Add(new wxStaticText(this, wxID_ANY,
+                 "Подробности (текст можно выделить и скопировать):"),
+               0, wxLEFT | wxRIGHT | wxTOP, 12);
+        wxString details = wxString::FromUTF8(e.details.c_str());
+        if (details.IsEmpty()) details = "(нет подробностей)";
+        text_ = new wxTextCtrl(this, wxID_ANY, details,
+            wxDefaultPosition, wxDefaultSize,
+            wxTE_MULTILINE | wxTE_READONLY | wxTE_BESTWRAP | wxVSCROLL | wxTE_NOHIDESEL);
+        text_->SetMinSize(wxSize(560, 280));
+        text_->SetBackgroundColour(*wxWHITE);
+        v->Add(text_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 12);
+
+        wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
+        wxButton* btnCopy = new wxButton(this, wxID_ANY, "Копировать текст");
+        wxButton* btnClose = new wxButton(this, wxID_CANCEL, "Закрыть");
+        h->Add(btnCopy, 0);
+        h->AddStretchSpacer();
+        h->Add(btnClose, 0);
+        v->Add(h, 0, wxEXPAND | wxALL, 12);
+        SetSizer(v);
+        SetMinSize(wxSize(560, 380));
+
+        btnCopy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            if (!wxTheClipboard->Open()) return;
+            wxTheClipboard->SetData(new wxTextDataObject(text_->GetValue()));
+            wxTheClipboard->Close();
+        });
+        btnClose->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            EndModal(wxID_CANCEL);
+        });
+        SetEscapeId(wxID_CANCEL);
+        CentreOnParent();
+        text_->SetFocus();
+        text_->SetInsertionPoint(0);
+    }
+
+private:
+    wxTextCtrl* text_ = nullptr;
+};
+
+} // namespace
+
+LogDialog::LogDialog(wxWindow* parent, int presetDeviceId, bool pidOnly)
     : wxDialog(parent, wxID_ANY, "Журнал событий",
                wxDefaultPosition, wxSize(1120, 620),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
 {
+    presetDeviceId_ = presetDeviceId;
+    presetPidOnly_ = pidOnly;
     createControls();
     reloadList();
     WindowState::attach(this, "dlg.log",
@@ -58,6 +139,12 @@ void LogDialog::createControls() {
     eventChoice_ = new wxChoice(this, wxID_ANY);
     eventChoice_->SetMinSize(wxSize(230, -1));
     filterRow->Add(eventChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+
+    pidOnlyCheck_ = new wxCheckBox(this, wxID_ANY, "Только ПИД");
+    pidOnlyCheck_->SetToolTip("Показать только события группы «ПИД»: старт теста, "
+                              "рекомендация, прерывание, недостаточно данных.");
+    pidOnlyCheck_->SetValue(presetPidOnly_);
+    filterRow->Add(pidOnlyCheck_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 
     filterRow->Add(new wxStaticText(this, wxID_ANY, "Оператор:"),
                    0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
@@ -107,7 +194,9 @@ void LogDialog::createControls() {
     v->Add(periodRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
 
     list_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                           wxLC_REPORT | wxLC_SINGLE_SEL);
+                           wxLC_REPORT);
+    list_->SetToolTip("Двойной клик по строке — открыть запись полностью: "
+                      "длинные подробности переносятся по строкам и прокручиваются.");
     list_->AppendColumn("Время",       wxLIST_FORMAT_LEFT, 140);
     list_->AppendColumn("Печь",        wxLIST_FORMAT_LEFT, 120);
     list_->AppendColumn("Событие",     wxLIST_FORMAT_LEFT, 200);
@@ -118,10 +207,15 @@ void LogDialog::createControls() {
 
     wxBoxSizer* h = new wxBoxSizer(wxHORIZONTAL);
     wxButton* btnRefresh = new wxButton(this, wxID_ANY, "Обновить");
+    wxButton* btnCopy = new wxButton(this, wxID_ANY, "Копировать");
+    btnCopy->SetToolTip("Скопировать выделенные строки (можно несколько, Ctrl/Cmd-клик) "
+                        "в буфер обмена как TSV с заголовком. Ctrl+C. "
+                        "Колонки: Время, Печь, Событие, Оператор, Подробности.");
     wxButton* btnClose   = new wxButton(this, wxID_CANCEL, "Закрыть");
     countLabel_ = new wxStaticText(this, wxID_ANY, "");
 
     h->Add(btnRefresh, 0, wxRIGHT, 6);
+    h->Add(btnCopy, 0, wxRIGHT, 6);
     h->AddStretchSpacer();
     h->Add(countLabel_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
     h->Add(btnClose, 0);
@@ -132,6 +226,7 @@ void LogDialog::createControls() {
     setPeriodEnabled(false);
 
     Bind(wxEVT_BUTTON, &LogDialog::onRefresh, this, btnRefresh->GetId());
+    Bind(wxEVT_BUTTON, &LogDialog::onCopy, this, btnCopy->GetId());
     Bind(wxEVT_BUTTON, &LogDialog::onResetFilters, this, btnReset->GetId());
     Bind(wxEVT_BUTTON, &LogDialog::onClose,   this, wxID_CANCEL);
     Bind(wxEVT_LIST_COL_CLICK, &LogDialog::onColumnClick, this, list_->GetId());
@@ -139,12 +234,17 @@ void LogDialog::createControls() {
     Bind(wxEVT_CHOICE, &LogDialog::onFilterChanged, this, deviceChoice_->GetId());
     Bind(wxEVT_CHOICE, &LogDialog::onFilterChanged, this, eventChoice_->GetId());
     Bind(wxEVT_CHOICE, &LogDialog::onFilterChanged, this, operatorChoice_->GetId());
+    Bind(wxEVT_CHECKBOX, &LogDialog::onFilterChanged, this, pidOnlyCheck_->GetId());
     Bind(wxEVT_TEXT,   &LogDialog::onFilterChanged, this, searchCtrl_->GetId());
     Bind(wxEVT_CHECKBOX, &LogDialog::onPeriodToggled, this, periodCheck_->GetId());
     Bind(wxEVT_DATE_CHANGED, &LogDialog::onPeriodChanged, this, dateFromCtrl_->GetId());
     Bind(wxEVT_DATE_CHANGED, &LogDialog::onPeriodChanged, this, dateToCtrl_->GetId());
     Bind(wxEVT_TIME_CHANGED, &LogDialog::onPeriodChanged, this, timeFromCtrl_->GetId());
     Bind(wxEVT_TIME_CHANGED, &LogDialog::onPeriodChanged, this, timeToCtrl_->GetId());
+
+    list_->Bind(wxEVT_KEY_DOWN, &LogDialog::onListKeyDown, this);
+    list_->Bind(wxEVT_CONTEXT_MENU, &LogDialog::onListContextMenu, this);
+    list_->Bind(wxEVT_LIST_ITEM_ACTIVATED, &LogDialog::onItemActivated, this);
 }
 
 int LogDialog::selectedId(wxChoice* choice, const std::vector<int>& ids,
@@ -167,7 +267,9 @@ void LogDialog::selectId(wxChoice* choice, const std::vector<int>& ids, int id) 
 }
 
 void LogDialog::rebuildChoices() {
-    const int prevDevice = selectedId(deviceChoice_, deviceIds_, -1);
+    const int prevDevice = firstChoices_ && presetDeviceId_ > 0
+                               ? presetDeviceId_
+                               : selectedId(deviceChoice_, deviceIds_, -1);
     const int prevEvent = selectedId(eventChoice_, eventIds_, 0);
     const int prevOperator = selectedId(operatorChoice_, operatorIds_, -1);
 
@@ -194,6 +296,8 @@ void LogDialog::rebuildChoices() {
             operatorMap[e.operator_id] = label;
         }
     }
+    if (presetDeviceId_ > 0 && !deviceMap.count(presetDeviceId_))
+        deviceMap[presetDeviceId_] = wxString::Format("Печь %d", presetDeviceId_);
 
     const auto deviceOptions = sortedOptions(deviceMap);
     const auto eventOptions = sortedOptions(eventMap);
@@ -232,6 +336,7 @@ void LogDialog::rebuildChoices() {
     selectId(operatorChoice_, operatorIds_, prevOperator);
 
     updatingControls_ = false;
+    firstChoices_ = false;
 }
 
 void LogDialog::initializePeriod() {
@@ -276,6 +381,7 @@ LogFilter LogDialog::currentFilter() const {
     f.device_id = selectedId(deviceChoice_, deviceIds_, -1);
     f.event_id = selectedId(eventChoice_, eventIds_, 0);
     f.operator_id = selectedId(operatorChoice_, operatorIds_, -1);
+    f.pid_only = pidOnlyCheck_ && pidOnlyCheck_->IsChecked();
     f.search = searchCtrl_->GetValue().Trim().Trim(false);
     f.hasPeriod = periodCheck_->IsChecked();
 
@@ -298,6 +404,77 @@ LogFilter LogDialog::currentFilter() const {
         f.to = to.Format("%Y-%m-%d %H:%M:%S");
     }
     return f;
+}
+
+void LogDialog::copySelectedRows() {
+    std::vector<LogEntry> selected;
+    long row = -1;
+    while ((row = list_->GetNextItem(row, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED)) != -1) {
+        if (row >= 0 && row < static_cast<long>(items_.size()))
+            selected.push_back(items_[row]);
+    }
+    if (selected.empty()) {
+        wxBell();
+        return;
+    }
+    if (!wxTheClipboard->Open()) return;
+    wxTheClipboard->SetData(new wxTextDataObject(buildLogTsv(selected)));
+    wxTheClipboard->Close();
+}
+
+void LogDialog::selectAllRows() {
+    const long n = list_->GetItemCount();
+    for (long i = 0; i < n; ++i)
+        list_->SetItemState(i, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+}
+
+void LogDialog::onCopy(wxCommandEvent&) {
+    copySelectedRows();
+}
+
+void LogDialog::onSelectAll(wxCommandEvent&) {
+    selectAllRows();
+}
+
+void LogDialog::onListKeyDown(wxKeyEvent& event) {
+    const int key = event.GetKeyCode();
+    if (event.ControlDown() && (key == 'C' || key == 'c')) {
+        copySelectedRows();
+        return;
+    }
+    if (event.ControlDown() && (key == 'A' || key == 'a')) {
+        selectAllRows();
+        return;
+    }
+    event.Skip();
+}
+
+void LogDialog::onListContextMenu(wxContextMenuEvent&) {
+    wxMenu menu;
+    wxMenuItem* openItem = menu.Append(wxID_OPEN, "Открыть запись");
+    wxMenuItem* allItem0 = menu.AppendSeparator();
+    (void)allItem0;
+    wxMenuItem* copyItem = menu.Append(wxID_COPY, "Копировать выделенные строки\tCtrl+C");
+    wxMenuItem* allItem = menu.Append(wxID_SELECTALL, "Выбрать всё\tCtrl+A");
+    menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        long row = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+        if (row < 0)
+            row = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_FOCUSED);
+        if (row >= 0) showEntryDetails(static_cast<int>(row));
+    }, openItem->GetId());
+    menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) { copySelectedRows(); }, copyItem->GetId());
+    menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) { selectAllRows(); }, allItem->GetId());
+    list_->PopupMenu(&menu, list_->ScreenToClient(wxGetMousePosition()));
+}
+
+void LogDialog::onItemActivated(wxListEvent& event) {
+    showEntryDetails(static_cast<int>(event.GetIndex()));
+}
+
+void LogDialog::showEntryDetails(int row) {
+    if (row < 0 || row >= static_cast<int>(items_.size())) return;
+    EventDetailsDialog dlg(this, items_[row]);
+    dlg.ShowModal();
 }
 
 void LogDialog::applyFilters() {
@@ -423,6 +600,7 @@ void LogDialog::onResetFilters(wxCommandEvent&) {
     if (!eventIds_.empty()) eventChoice_->SetSelection(0);
     if (!operatorIds_.empty()) operatorChoice_->SetSelection(0);
     searchCtrl_->Clear();
+    pidOnlyCheck_->SetValue(false);
     periodCheck_->SetValue(false);
     setPeriodEnabled(false);
     initializePeriod();

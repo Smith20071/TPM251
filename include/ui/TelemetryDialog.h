@@ -37,6 +37,7 @@ private:
     bool isLiveRange() const;        // «По» близко к now
 
     void onScaleChanged(wxCommandEvent&);
+    void onTempScaleChanged(wxCommandEvent&);
     void onApply(wxCommandEvent&);
     void onRunsClicked(wxCommandEvent&);
     void onNowClicked(wxCommandEvent&);
@@ -77,6 +78,8 @@ private:
     wxTimePickerCtrl* timeToCtrl_   = nullptr;
 
     wxChoice*         scaleChoice_   = nullptr;
+    wxChoice*         tempScaleChoice_ = nullptr;
+    int               tempMax_       = 1300;
     wxButton*         btnApply_      = nullptr;
     wxButton*         btnRuns_       = nullptr;
     wxButton*         btnNow_        = nullptr;

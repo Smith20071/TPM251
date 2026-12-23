@@ -35,6 +35,20 @@ std::string num(double v, int digits) {
     return std::string(buf);
 }
 
+std::string modeName(int mode) {
+    switch (mode) {
+    case 0: return U("Стоп");
+    case 1: return U("Работа");
+    case 2: return U("Авария");
+    case 3: return U("Завершено");
+    case 4: return U("Автонастройка");
+    case 5: return U("Ожидание АНР");
+    case 6: return U("АНР готово");
+    case 7: return U("Настройка");
+    default: return U("Режим ") + std::to_string(mode);
+    }
+}
+
 } // namespace
 
 TelemetryExporter::TelemetryExporter(Database& db) : db_(db) {}
@@ -66,14 +80,16 @@ bool TelemetryExporter::run(const std::string& csvPath,
     // Заголовок: UTF-8 с BOM, ';' — как у справочников
     if (!put("\xEF\xBB\xBF" +
              U("Печь") + ";" + U("Имя печи") + ";" + U("Время") + ";" +
-             U("Температура, °C") + ";" + U("Уставка, °C") + ";" +
-             U("Мощность, %") + "\r\n")) {
+             U("Температура, °C") + ";" + U("Целевая уставка, °C") + ";" +
+             U("Мгновенная уставка, °C") + ";" +
+             U("Мощность, %") + ";" + U("№ теста ПИД") + ";" +
+             U("Режим") + "\r\n")) {
         lastError_ = U("ошибка записи файла");
         return false;
     }
 
     std::string sql =
-        "SELECT t.device_id, d.name, t.created_at, t.temp, t.setpoint, t.output "
+        "SELECT t.device_id, d.name, t.created_at, t.temp, t.target_setpoint, t.setpoint, t.output, t.pid_test_no, t.mode "
         "FROM telemetry t JOIN devices d ON d.id = t.device_id WHERE 1=1 ";
     if (deviceId > 0)       sql += "AND t.device_id = ? ";
     if (!fromIso.empty())   sql += "AND t.created_at >= ? ";
@@ -101,16 +117,23 @@ bool TelemetryExporter::run(const std::string& csvPath,
         const std::string name = nm ? reinterpret_cast<const char*>(nm) : "";
         const std::string time = ts ? reinterpret_cast<const char*>(ts) : "";
 
-        const bool hasSet = sqlite3_column_type(st, 4) != SQLITE_NULL;
-        const bool hasOut = sqlite3_column_type(st, 5) != SQLITE_NULL;
+        const bool hasTarget = sqlite3_column_type(st, 4) != SQLITE_NULL;
+        const bool hasSet    = sqlite3_column_type(st, 5) != SQLITE_NULL;
+        const bool hasOut    = sqlite3_column_type(st, 6) != SQLITE_NULL;
 
         std::string line;
         line += csvCell(std::to_string(id)); line += ';';
         line += csvCell(name);               line += ';';
         line += csvCell(time);               line += ';';
         line += num(sqlite3_column_double(st, 3), 2); line += ';';
-        line += hasSet ? num(sqlite3_column_double(st, 4), 2) : std::string(); line += ';';
-        line += hasOut ? num(sqlite3_column_int(st, 5) / 10.0, 1) : std::string();
+        line += hasTarget ? num(sqlite3_column_double(st, 4), 2) : std::string(); line += ';';
+        line += hasSet ? num(sqlite3_column_double(st, 5), 2) : std::string(); line += ';';
+        line += hasOut ? num(sqlite3_column_int(st, 6) / 10.0, 1) : std::string();
+        line += ';';
+        line += std::to_string(sqlite3_column_int(st, 7));
+        line += ';';
+        if (sqlite3_column_type(st, 8) != SQLITE_NULL)
+            line += csvCell(modeName(sqlite3_column_int(st, 8)));
         line += "\r\n";
 
         if (!put(line)) {

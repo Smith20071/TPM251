@@ -36,11 +36,24 @@ void fillDevice(sqlite3_stmt* stmt, Device& d) {
 
     d.service = sqlite3_column_int(stmt, 11) != 0;
     d.recovery_sec = sqlite3_column_int(stmt, 12);
+    d.max_temp = sqlite3_column_double(stmt, 13);
+    d.pid_test_no = sqlite3_column_int(stmt, 14);
+    d.pid_setpoint = sqlite3_column_double(stmt, 15);
+    d.pid_hys = sqlite3_column_double(stmt, 16);
+    d.pid_thp = sqlite3_column_double(stmt, 17);
+    d.pid_tl = sqlite3_column_double(stmt, 18);
+    d.pid_max_time_min = sqlite3_column_int(stmt, 19);
+    d.pid_min_cycles = sqlite3_column_int(stmt, 20);
+    d.pid_auto_cycles = sqlite3_column_int(stmt, 21) != 0;
+    const unsigned char* lr = sqlite3_column_text(stmt, 22);
+    d.pid_last_result = lr ? reinterpret_cast<const char*>(lr) : "";
 }
 
 const char* kSelectCols =
     "SELECT id, name, host, port, addr, enable, sort_order, notes, "
-    "       last_part_id, updated_at, connection_id, service, recovery_sec "
+    "       last_part_id, updated_at, connection_id, service, recovery_sec, "
+    "       max_temp, pid_test_no, pid_setpoint, pid_hys, pid_thp, pid_tl, "
+    "       pid_max_time_min, pid_min_cycles, pid_auto_cycles, pid_last_result "
     "FROM devices ";
 
 } // namespace
@@ -89,6 +102,8 @@ bool DeviceRepository::update(const Device& d) {
         "  name = ?, host = ?, port = ?, addr = ?, connection_id = ?, "
         "  enable = ?, sort_order = ?, notes = ?, "
         "  last_part_id = ?, service = ?, recovery_sec = ?, "
+        "  max_temp = ?, pid_setpoint = ?, pid_hys = ?, pid_thp = ?, pid_tl = ?, "
+        "  pid_max_time_min = ?, pid_min_cycles = ?, pid_auto_cycles = ?, "
         "  updated_at = datetime('now','localtime') "
         "WHERE id = ?";
         
@@ -119,7 +134,15 @@ bool DeviceRepository::update(const Device& d) {
 
     sqlite3_bind_int (stmt, 10, d.service ? 1 : 0);
     sqlite3_bind_int (stmt, 11, d.recovery_sec);
-    sqlite3_bind_int (stmt, 12, d.id);
+    sqlite3_bind_double(stmt, 12, d.max_temp);
+    sqlite3_bind_double(stmt, 13, d.pid_setpoint);
+    sqlite3_bind_double(stmt, 14, d.pid_hys);
+    sqlite3_bind_double(stmt, 15, d.pid_thp);
+    sqlite3_bind_double(stmt, 16, d.pid_tl);
+    sqlite3_bind_int (stmt, 17, d.pid_max_time_min);
+    sqlite3_bind_int (stmt, 18, d.pid_min_cycles);
+    sqlite3_bind_int (stmt, 19, d.pid_auto_cycles ? 1 : 0);
+    sqlite3_bind_int (stmt, 20, d.id);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
@@ -139,6 +162,60 @@ bool DeviceRepository::setService(int id, bool service) {
     sqlite3_bind_int(stmt, 1, service ? 1 : 0);
     sqlite3_bind_int(stmt, 2, id);
 
+    const bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+bool DeviceRepository::incrementPidTestNo(int id, int& newNo) {
+    newNo = 0;
+    char* err = nullptr;
+    if (sqlite3_exec(db_.handle(), "BEGIN IMMEDIATE", nullptr, nullptr, &err) != SQLITE_OK) {
+        if (err) sqlite3_free(err);
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    bool ok = false;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_.handle(),
+            "UPDATE devices SET pid_test_no = pid_test_no + 1 WHERE id = ?",
+            -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, id);
+        ok = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(db_.handle()) == 1);
+        sqlite3_finalize(stmt);
+    }
+    if (ok &&
+        sqlite3_prepare_v2(db_.handle(),
+            "SELECT pid_test_no FROM devices WHERE id = ?",
+            -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, id);
+        if (sqlite3_step(stmt) == SQLITE_ROW) newNo = sqlite3_column_int(stmt, 0);
+        else ok = false;
+        sqlite3_finalize(stmt);
+    } else {
+        ok = false;
+    }
+
+    if (ok) {
+        sqlite3_exec(db_.handle(), "COMMIT", nullptr, nullptr, nullptr);
+    } else {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        sqlite3_exec(db_.handle(), "ROLLBACK", nullptr, nullptr, nullptr);
+        newNo = 0;
+    }
+    return ok;
+}
+
+bool DeviceRepository::setPidLastResult(int id, const std::string& text) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "UPDATE devices SET pid_last_result = ? WHERE id = ?";
+    if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        last_error_ = sqlite3_errmsg(db_.handle());
+        return false;
+    }
+    sqlite3_bind_text(stmt, 1, text.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 2, id);
     const bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
     sqlite3_finalize(stmt);

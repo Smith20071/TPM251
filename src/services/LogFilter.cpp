@@ -33,6 +33,8 @@ bool matchesLogFilter(const LogEntry& entry, const LogFilter& filter) {
         return false;
     if (filter.event_id != 0 && entry.event_id != filter.event_id)
         return false;
+    if (filter.pid_only && !isPidLogEvent(entry.event_id))
+        return false;
     if (filter.operator_id != -1 && entry.operator_id != filter.operator_id)
         return false;
 
@@ -52,4 +54,30 @@ bool matchesLogFilter(const LogEntry& entry, const LogFilter& filter) {
             return false;
     }
     return true;
+}
+
+bool isPidLogEvent(int eventId) {
+    return eventId >= 71 && eventId <= 74;
+}
+
+namespace {
+wxString tsvCell(const std::string& value) {
+    wxString s = wxString::FromUTF8(value.c_str());
+    s.Replace("\r", " ");
+    s.Replace("\n", " ");
+    s.Replace("\t", " ");
+    return s;
+}
+} // namespace
+
+wxString buildLogTsv(const std::vector<LogEntry>& entries) {
+    wxString out = "Время\tПечь\tСобытие\tОператор\tПодробности\r\n";
+    for (const auto& e : entries) {
+        out += tsvCell(e.created_at);    out += "\t";
+        out += tsvCell(e.device_name);   out += "\t";
+        out += tsvCell(e.event_name);    out += "\t";
+        out += tsvCell(e.operator_name); out += "\t";
+        out += tsvCell(e.details);       out += "\r\n";
+    }
+    return out;
 }

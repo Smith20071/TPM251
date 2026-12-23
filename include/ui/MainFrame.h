@@ -11,6 +11,7 @@
 
 class DeviceManager;
 class DashboardPanel;
+class PidTestController;
 
 class MainFrame : public wxFrame {
 public:
@@ -35,6 +36,7 @@ private:
         ID_Settings,
         ID_Devices,
         ID_Connections,
+        ID_PidTuning,
     ID_ImportDefaults,
     ID_ExportReferences,
     ID_ExportTelemetry,
@@ -59,6 +61,7 @@ private:
 
     void onExit(wxCommandEvent& event);
     void onClose(wxCloseEvent& event);
+    bool confirmAndStopPidForClose();
     void onTrayIcon(wxTaskBarIconEvent& event);  // новый
     void onTrayMenuOpen(wxCommandEvent& event);  // новый
     void onTrayMenuExit(wxCommandEvent& event);  // новый  
@@ -76,6 +79,7 @@ private:
     void onSettings(wxCommandEvent& event);
     void onDevices(wxCommandEvent& event);
     void onConnections(wxCommandEvent& event);
+    void onPidTuning(wxCommandEvent& event);
     void restartDevices();
     void onDeviceProgramFinished(wxThreadEvent& event);
     void onDeviceExternalCommand(wxThreadEvent& event);
@@ -115,6 +119,7 @@ private:
     void onDeviceError(wxThreadEvent& event);
     void onStopAlarm(wxCommandEvent& event);
     void onLinkTick(wxTimerEvent& event);
+    void onPidTick(wxTimerEvent& event);
 
     // Из-за чего сигналим. Нужно, чтобы снимать сигнал, когда причина ушла:
     // связь вернулась или прибор вышел из аварии.
@@ -127,6 +132,8 @@ private:
     User           user_;
     DeviceManager& devices_;
     DashboardPanel* dashboard_ = nullptr;
+    std::unique_ptr<PidTestController> pidTest_;
+    wxTimer* pidTimer_ = nullptr;
     
     wxTaskBarIcon* trayIcon_ = nullptr;
     bool           reallyExit_ = false;      // флаг «выходим по-настоящему»

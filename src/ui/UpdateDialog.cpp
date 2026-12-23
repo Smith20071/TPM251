@@ -7,6 +7,7 @@
 #include <wx/filename.h>
 #include <wx/gauge.h>
 #include <wx/timer.h>
+#include <wx/tokenzr.h>
 
 #include <algorithm>
 
@@ -18,8 +19,35 @@ wxString sizeText(long long bytes) {
 
 wxString changesText(const std::vector<std::string>& changes) {
     wxString s;
-    for (const auto& item : changes)
-        s += wxString("• ") + wxString::FromUTF8(item) + "\n";
+    for (const auto& item : changes) {
+        const wxString text = wxString::FromUTF8(item);
+        if (text.Contains("\n")) {
+            // Накопительная история: один элемент — блок версии
+            // («Версия 0.4.27» и пункты через перевод строки).
+            bool first = true;
+            wxStringTokenizer lines(text, "\n");
+            while (lines.HasMoreTokens()) {
+                wxString line = lines.GetNextToken();
+                line.Trim(true);
+                line.Trim(false);
+                if (line.IsEmpty()) continue;
+                if (first) {
+                    s += line + "\n";
+                    first = false;
+                } else {
+                    if (line.StartsWith("- ") || line.StartsWith("— ") ||
+                        line.StartsWith("• ") || line.StartsWith("· "))
+                        line = line.Mid(2);
+                    line.Trim(false);
+                    s += "    • " + line + "\n";
+                }
+            }
+            s += "\n";
+        } else {
+            // Совместимость со старым манифестом (простой список пунктов).
+            s += wxString("• ") + text + "\n";
+        }
+    }
     return s;
 }
 
@@ -141,7 +169,8 @@ void UpdateDialog::refreshUi() {
                             wxString::FromUTF8(currentVersion_) + "\n" +
                             wxString("Новая версия: ") +
                             wxString::FromUTF8(manifest_.version) +
-                            "\n\nЧто нового:\n" + changesText(manifest_.changes) +
+                            "\n\nИстория изменений (новые версии сверху):\n" +
+                            changesText(manifest_.changes) +
                             "\nРазмер файла: " + sizeText(manifest_.size);
             if (manifest_.hasResources)
                 text += "\nРесурсы (справка, звуки, стартовые справочники): " +
@@ -549,7 +578,7 @@ void UpdateDialog::ShowWhatsNew(wxWindow* parent,
                                 const std::string& version,
                                 const std::vector<std::string>& changes) {
     wxDialog dlg(parent, wxID_ANY,
-                 wxString("Что нового в версии ") + wxString::FromUTF8(version),
+                 wxString("История изменений — HeatControl ") + wxString::FromUTF8(version),
                  wxDefaultPosition, wxSize(600, 420),
                  wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     dlg.SetMinSize(wxSize(480, 300));
@@ -566,7 +595,8 @@ void UpdateDialog::ShowWhatsNew(wxWindow* parent,
     wxTextCtrl* text = new wxTextCtrl(&dlg, wxID_ANY, "",
         wxDefaultPosition, wxDefaultSize,
         wxTE_MULTILINE | wxTE_READONLY);
-    text->SetValue(wxString("Что нового:\n") + changesText(changes));
+    text->SetValue(wxString("История изменений (новые версии сверху):\n") +
+                   changesText(changes));
     root->Add(text, 1, wxEXPAND | wxALL, 12);
 
     wxBoxSizer* row = new wxBoxSizer(wxHORIZONTAL);

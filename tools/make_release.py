@@ -5,8 +5,13 @@
 установочный архив release/HeatControl-<версия>.zip и (если установлен Inno
 Setup 6) установщик release/HeatControl_Setup_<версия>.exe для новых
 пользователей. Базы данных в комплектах нет; help, sounds и seed внутри.
+В установочный архив и установщик попадает один и тот же README из
+installer/READ_ME.txt (в начале — логин и пароль для первого входа).
 Версия берётся из include/Version.h, размер и SHA-256 считаются по файлам.
-Список изменений — из файла заметок (по пункту на строку) и/или --changes.
+В update.json пишется накопительная история изменений: по одному элементу
+на версию (сверху новая), из всех tools/release_notes/<версия>.txt по
+текущую включительно. --notes заменяет заметки текущей версии, --changes
+добавляет пункты к ним.
 Скрипт ничего не загружает в интернет.
 """
 from __future__ import annotations
@@ -35,31 +40,91 @@ def read_version(root: Path) -> str:
     return version
 
 
-def read_changes(notes: Path | None, extra: list[str], version: str) -> list[str]:
-    changes: list[str] = []
+def parse_note_version(name: str) -> tuple[int, int, int] | None:
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", name)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def read_note_lines(notes: Path) -> list[str]:
+    lines: list[str] = []
+    for raw in notes.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        for prefix in ("- ", "— ", "• ", "* "):
+            if line.startswith(prefix):
+                line = line[len(prefix):].strip()
+                break
+        if line:
+            lines.append(line)
+    return lines
+
+
+def format_version_block(version: str, lines: list[str]) -> str:
+    """Один элемент update.json — версия и все её пункты.
+
+    В старой версии парсера предел один строки — 4000 байт; один блок
+    версии обычно намного меньше. Не дробим блок на части, чтобы не терять
+    заголовок версии при показе старой программой обновления.
+    """
+    text = "\n".join([f"Версия {version}"] + [f"- {line}" for line in lines])
+    if len(text.encode("utf-8")) > 4000:
+        raise SystemExit(
+            f"Заметки версии {version} не помещаются в один пункт истории "
+            "(больше 4000 байт в UTF-8). Сократите формулировки.")
+    return text
+
+
+def collect_changelog(root: Path, version: str, notes: Path | None,
+                      extra: list[str]) -> list[str]:
+    """Собрать накопительную историю: новая версия первой.
+
+    Берутся все tools/release_notes/*.txt с версией не старше текущей.
+    Так пользователь, обновившийся, например, с 0.4.20 на 0.4.27, увидит
+    не только 0.4.27, но и все промежуточные выпуски. Каждый элемент —
+    один блок «Версия X» + пункты; старый парсер (до 0.4.27) принимает
+    такой массив из 28 коротких строк, потому что элементов меньше 100.
+    """
+    current_key = parse_note_version(version)
+    if current_key is None:
+        raise SystemExit(f"Неверная версия для истории: {version!r}")
+
+    current_lines: list[str] = []
     if notes is not None:
         if not notes.is_file():
             raise SystemExit(f"Файл заметок не найден: {notes}")
-        for raw in notes.read_text(encoding="utf-8-sig").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            for prefix in ("- ", "— ", "• ", "* "):
-                if line.startswith(prefix):
-                    line = line[len(prefix):].strip()
-                    break
-            if line:
-                changes.append(line)
+        current_lines = read_note_lines(notes)
+    else:
+        default_notes = root / "tools" / "release_notes" / f"{version}.txt"
+        if default_notes.is_file():
+            current_lines = read_note_lines(default_notes)
     for text in extra:
         line = text.strip()
         if line:
-            changes.append(line)
-    if not changes:
+            current_lines.append(line)
+    if not current_lines:
         raise SystemExit(
-            f"Список изменений пуст. Создайте tools/release_notes/{version}.txt "
-            "(по пункту на строку) или передайте --changes \"текст\"."
+            f"Заметки текущей версии пусты. Создайте "
+            f"tools/release_notes/{version}.txt (по пункту на строку) "
+            "или передайте --changes \"текст\"."
         )
-    return changes
+
+    entries = [format_version_block(version, current_lines)]
+    older: list[tuple[tuple[int, int, int], list[str]]] = []
+    notes_dir = root / "tools" / "release_notes"
+    for path in notes_dir.glob("*.txt"):
+        key = parse_note_version(path.stem)
+        if key is None or key >= current_key:
+            continue
+        lines = read_note_lines(path)
+        if lines:
+            older.append((key, lines))
+    older.sort(key=lambda item: item[0], reverse=True)
+    for key, lines in older:
+        entries.append(format_version_block(".".join(map(str, key)), lines))
+    return entries
 
 
 def sha256_file(path: Path) -> str:
@@ -161,8 +226,21 @@ def build_resources_zip(data_dir: Path, help_dir: Path,
     return len(entries), total
 
 
-def build_install_zip(out_path: Path, version: str, exe_src: Path,
-                      data_dir: Path, help_dir: Path) -> int:
+def read_install_readme(root: Path) -> str:
+    """Памятка для установочного архива — тот же файл, что кладёт установщик."""
+    path = root / "installer" / "READ_ME.txt"
+    if not path.is_file():
+        raise SystemExit(f"Не найден README установщика: {path}")
+    text = path.read_text(encoding="utf-8-sig")
+    if not text.strip():
+        raise SystemExit(f"Пустой README установщика: {path}")
+    # В установочном ZIP текст лежит в UTF-8 с BOM (его добавит write_zip_entries);
+    # переводы строк для Блокнота — CRLF.
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+
+
+def build_install_zip(out_path: Path, exe_src: Path, data_dir: Path,
+                      help_dir: Path, readme_text: str) -> int:
     """Установочный архив для нового пользователя: без базы данных."""
     entries: list[tuple[Path, str]] = [
         (exe_src, "HeatControl/HeatControl.exe"),
@@ -176,18 +254,8 @@ def build_install_zip(out_path: Path, version: str, exe_src: Path,
             if p.is_file():
                 entries.append((p, "HeatControl/" + arc_root + "/" +
                                 p.relative_to(folder).as_posix()))
-    readme = (
-        f"HeatControl {version}\r\n\r\n"
-        "Первый запуск:\r\n"
-        "1. Распакуйте архив целиком в папку, доступную для записи.\r\n"
-        "2. Запустите HeatControl.exe.\r\n"
-        "3. Войдите: admin / admin. Смените пароль администратора.\r\n\r\n"
-        "База данных создаётся при первом запуске автоматически.\r\n"
-        "Стартовые справочники из data\\seed загружаются в неё сами.\r\n"
-        "Справка и звуки лежат в data\\help и data\\sounds.\r\n"
-    )
     write_zip_entries(entries, out_path,
-                      {"HeatControl/READ_ME.txt": readme})
+                      {"HeatControl/READ_ME.txt": readme_text})
     return len(entries)
 
 
@@ -264,6 +332,7 @@ def main() -> int:
 
     root = Path(__file__).resolve().parent.parent
     version = read_version(root)
+    readme_text = read_install_readme(root)
     exe_src = Path(args.exe) if args.exe else root / "build" / "HeatControl.exe"
     if not exe_src.is_absolute():
         exe_src = (root / exe_src).resolve()
@@ -280,14 +349,10 @@ def main() -> int:
         help_dir = (root / help_dir).resolve()
 
     notes = Path(args.notes) if args.notes else None
-    if notes is None and not args.changes:
-        default_notes = root / "tools" / "release_notes" / f"{version}.txt"
-        if default_notes.is_file():
-            notes = default_notes
-    elif notes is not None and not notes.is_absolute():
+    if notes is not None and not notes.is_absolute():
         notes = (root / notes).resolve()
 
-    changes = read_changes(notes, args.changes, version)
+    changes = collect_changelog(root, version, notes, args.changes)
     size = exe_src.stat().st_size
     if size <= 0:
         raise SystemExit(f"Пустой exe: {exe_src}")
@@ -338,8 +403,8 @@ def main() -> int:
         encoding="utf-8", newline="\n")
 
     install_zip = out_root / f"HeatControl-{version}.zip"
-    install_files = build_install_zip(install_zip, version, exe_src,
-                                      data_dir, help_dir)
+    install_files = build_install_zip(install_zip, exe_src, data_dir, help_dir,
+                                      readme_text)
 
     setup_path: Path | None = None
     setup_note = ""
@@ -373,7 +438,7 @@ def main() -> int:
         print(f"  sha256 установщика: {sha256_file(setup_path)}")
     elif setup_note:
         print(f"  {setup_note}")
-    print(f"  изменений: {len(changes)}")
+    print(f"  версий в истории изменений: {len(changes)}")
     print("Загрузите эту папку целиком в публичную папку HeatControl на Яндекс.Диске.")
     return 0
 

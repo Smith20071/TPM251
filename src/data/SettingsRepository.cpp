@@ -8,7 +8,7 @@ bool SettingsRepository::load(AppSettings& out) {
         "       history_depth_days, sound_enabled, sound_duration_sec, sound_volume, "
         "       window_x, window_y, window_width, window_height, "
         "       update_url, update_mode, update_last_check, update_last_run_version, "
-        "       update_pending_version, update_pending_changes "
+        "       update_pending_version, update_pending_changes, telemetry_temp_max "
         "FROM app_settings WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -61,6 +61,8 @@ bool SettingsRepository::load(AppSettings& out) {
     out.update_last_run_version = textCol(18);
     out.update_pending_version = textCol(19);
     out.update_pending_changes = textCol(20);
+    out.telemetry_temp_max = sqlite3_column_int(stmt, 21);
+    if (out.telemetry_temp_max <= 0) out.telemetry_temp_max = 1300;
 
     sqlite3_finalize(stmt);
     return true;
@@ -75,7 +77,7 @@ bool SettingsRepository::save(const AppSettings& s) {
         "  history_depth_days = ?, sound_enabled = ?, sound_duration_sec = ?, sound_volume = ?, "
         "  window_x = ?, window_y = ?, window_width = ?, window_height = ?, "
         "  update_url = ?, update_mode = ?, update_last_check = ?, update_last_run_version = ?, "
-        "  update_pending_version = ?, update_pending_changes = ? "
+        "  update_pending_version = ?, update_pending_changes = ?, telemetry_temp_max = ? "
         "WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -111,6 +113,7 @@ bool SettingsRepository::save(const AppSettings& s) {
     sqlite3_bind_text(stmt, 19, s.update_last_run_version.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 20, s.update_pending_version.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 21, s.update_pending_changes.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 22, s.telemetry_temp_max);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

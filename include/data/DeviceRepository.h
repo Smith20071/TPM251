@@ -20,6 +20,11 @@ public:
     // Отдельный запрос: настройки канала и адрес не трогаются.
     bool setService(int id, bool service);
 
+    // Подбор ПИД: атомарно увеличить скрытый счётчик испытаний печи.
+    bool incrementPidTestNo(int id, int& newNo);
+    // Сохранить текст последнего результата теста (для вкладки после перезапуска).
+    bool setPidLastResult(int id, const std::string& text);
+
     const std::string& lastError() const { return last_error_; }
 
 private:

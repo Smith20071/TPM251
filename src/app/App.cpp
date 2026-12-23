@@ -2,6 +2,7 @@
 #include "Version.h"
 #include "ui/MainFrame.h"
 #include "ui/LoginDialog.h"
+#include "ui/FirstRunDialog.h"
 #include "ui/SeedCardsDialog.h"
 #include "data/SettingsRepository.h"
 #include "data/DeviceRepository.h"
@@ -66,6 +67,9 @@ bool App::OnInit() {
     }
     Logger::info("БД открыта");
 
+    // Новая база: и стартовые справочники, и окно README показываем один раз.
+    const bool newDatabase = !dbExisted || dbState == 2;
+
     if (dbState > 0) {
         Logger::info("База восстановлена: " + dbReport);
         wxMessageBox(
@@ -95,7 +99,7 @@ bool App::OnInit() {
     // Первый запуск: в только что созданную базу автоматически загружаем
     // стартовые справочники из data/seed, чтобы пользователь сразу видел
     // заполненные разделы. Существующие базы никогда не перезаписываются.
-    if (!dbExisted || dbState == 2) {
+    if (newDatabase) {
         if (!wxFileName::DirExists(seedDir)) {
             Logger::info("Стартовые справочники: папка data/seed не найдена");
         } else {
@@ -129,9 +133,27 @@ bool App::OnInit() {
         Logger::info("Настройки загружены (poll=" + std::to_string(cfg.poll_interval_sec) + " с)");
     }
 
+    // Первый запуск: показываем README из папки программы, чтобы логин и
+    // пароль администратора (admin/admin) были перед глазами, а не только
+    // в текстовом файле рядом с exe.
+    if (newDatabase) {
+        const wxString readmePath = exePath.GetPath() + wxFILE_SEP_PATH + "READ_ME.txt";
+        const wxString readmeText = FirstRunDialog::loadReadme(readmePath);
+        if (readmeText.empty()) {
+            Logger::info("Памятка первого запуска: READ_ME.txt не найдена или пуста, "
+                         "показана встроенная подсказка");
+        } else {
+            Logger::info("Памятка первого запуска: показан READ_ME.txt");
+        }
+        FirstRunDialog readmeDlg(nullptr, readmeText);
+        readmeDlg.ShowModal();
+    }
+
     // Вход
     Logger::info("Показ окна входа...");
-    LoginDialog dlg(nullptr, wxString::FromUTF8(cfg.last_user_name));
+    wxString loginName = wxString::FromUTF8(cfg.last_user_name);
+    if (loginName.empty()) loginName = "admin";
+    LoginDialog dlg(nullptr, loginName);
     if (dlg.ShowModal() != wxID_OK) {
         Logger::info("Вход отменён пользователем");
         EventLog::write(EventType::LoginCancelled, "Окно входа закрыто без авторизации");

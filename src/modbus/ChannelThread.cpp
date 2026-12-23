@@ -1,7 +1,9 @@
 #include "modbus/ChannelThread.h"
 #include "services/TelemetryLog.h"
+#include "services/PidTestRegistry.h"
 #include "modbus/ModbusRtuClient.h"
 #include "modbus/ModbusTcpClient.h"
+#include "modbus/ModbusHex.h"
 #include <wx/event.h>
 #include <wx/datetime.h>
 #include <algorithm>
@@ -32,7 +34,7 @@ std::string decodeStatus(uint16_t code) {
     case 0xF00E: return "нет связи с АЦП";
     case 0xF00F: return "некорректный калибровочный коэффициент";
     default:
-        return "неизвестная ошибка 0x" + std::to_string(static_cast<int>(code));
+        return "неизвестная ошибка " + modbus_text::hexWord(code);
     }
 }
 
@@ -49,6 +51,117 @@ uint16_t slotBase(int slot) {
 // (wxString::FromUTF8). Без перекодировки ошибка на плитке не показывалась.
 std::string asUtf8(const std::string& cp1251) {
     return wxString(cp1251.c_str()).utf8_string();
+}
+
+// Выход из состояния «Программа технолога завершена» (режим 3).
+// ТРМ251 отвергает в этом режиме команду останова 0x0050=0x0000
+// (Modbus exception 0x11). Но команда пуска из «Завершено» работает:
+// прибор начинает выполнять программу, после чего штатная команда
+// останова переводит его в «Стоп». Делаем это сразу, не давая печи
+// отработать сколько-нибудь заметное время. Затем можно выбрать
+// программу и шаг (они пишутся только в «Стоп»).
+bool resetCompletedProgram(IModbusClient& client, std::string& error) {
+    error.clear();
+
+    // Одна попытка «пуск → дождаться Работа → стоп → дождаться Стоп».
+    // leftCompleted=true означает, что прибор вышел из «Завершено» хотя бы
+    // на мгновение (дальше ошибка уже не про пуск, а про останов).
+    auto tryPulse = [&](bool& leftCompleted, std::string& why) -> bool {
+        leftCompleted = false;
+        why.clear();
+        if (!client.writeSingleCoil(0x0050, true)) {
+            why = "не удалось выйти из режима «Завершено»: " + client.lastError();
+            return false;
+        }
+
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            wxMilliSleep(100);
+            std::vector<uint16_t> st;
+            if (!client.readHoldingRegisters(0x000E, 4, st) || st.size() < 4)
+                continue;
+            const int mode = st[3];
+            if (mode == 1) { leftCompleted = true; break; }
+            if (mode == 0) return true;   // некоторые прошивки сбрасывают сразу
+            if (mode != 3) { leftCompleted = true; break; }
+        }
+        if (!leftCompleted) {
+            why = "прибор не вышел из режима «Завершено» после команды пуска";
+            return false;
+        }
+
+        if (!client.writeSingleCoil(0x0050, false)) {
+            why = "прибор вышел из «Завершено», но не удалось его остановить: " +
+                  client.lastError();
+            return false;
+        }
+
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            wxMilliSleep(100);
+            std::vector<uint16_t> st;
+            if (!client.readHoldingRegisters(0x000E, 4, st) || st.size() < 4)
+                continue;
+            if (st[3] == 0) return true;
+        }
+        why = "прибор не перешёл в «Стоп» после сброса «Завершено»";
+        return false;
+    };
+
+    bool leftCompleted = false;
+    std::string why;
+    if (tryPulse(leftCompleted, why))
+        return true;
+    if (leftCompleted) {
+        // Устройство вышло из «Завершено», но не остановилось — повторять
+        // пуск опасно, возвращаем исходную ошибку.
+        error = why;
+        return false;
+    }
+
+    // Частный случай, наблюдавшийся на реальном ТРМ251: после одношаговой
+    // программы в «Завершено» прибор помнит текущим шаг 5, а он пуст.
+    // Команда пуска тогда не переводит прибор в «Работа». Временно задаём
+    // шаг 5 непустым (уставка 1 °C — ниже температуры остывающей печи,
+    // выход не включится), снова делаем пуск-стоп и восстанавливаем шаг 5.
+    {
+        std::vector<uint16_t> m;
+        if (!client.readHoldingRegisters(0x0011, 1, m) || m.empty() || m[0] != 3) {
+            error = why;
+            return false;
+        }
+        std::vector<uint16_t> pr;
+        if (!client.readHoldingRegisters(0x000F, 1, pr) || pr.empty() ||
+            pr[0] < 1 || pr[0] > 3) {
+            error = why + "; не удалось прочитать текущую программу для выхода из «Завершено»";
+            return false;
+        }
+        const uint16_t step5Base = static_cast<uint16_t>(slotBase(pr[0]) + 16);
+        std::vector<uint16_t> original;
+        if (!client.readHoldingRegisters(step5Base, 4, original) || original.size() < 4) {
+            error = why + "; не удалось прочитать шаг 5 текущей программы: " + client.lastError();
+            return false;
+        }
+        // Выдержка 5 мин, чтобы прибор не успел завершить этот шаг до
+        // команды «Стоп» (уставка 1 °C ниже температуры печи — нагрев не идёт).
+        if (!client.writeHoldingRegisters(step5Base, { 1, 0, 0, 5 })) {
+            error = why + "; не удалось временно задать шаг 5 текущей программы: " + client.lastError();
+            return false;
+        }
+
+        bool left2 = false;
+        std::string why2;
+        const bool ok2 = tryPulse(left2, why2);
+        // Восстанавливаем исходный шаг 5 (после успешного пуск-стопа прибор уже
+        // в «Стоп»; при неудаче — насколько позволит текущий режим).
+        const bool restored = client.writeHoldingRegisters(step5Base, original);
+        if (!restored) {
+            error = (why2.empty() ? why : why2) +
+                    "; не удалось восстановить шаг 5 текущей программы: " + client.lastError();
+            return false;
+        }
+        if (ok2) return true;
+        error = why2;
+        return false;
+    }
 }
 
 } // namespace
@@ -286,8 +399,14 @@ bool ChannelThread::readSlot(int slot, std::vector<Step>& out) {
 void ChannelThread::pollWorker(Worker& w) {
     client_->setUnitId(w.device.addr);
 
+    // В «Стоп» ТРМ251 не отдаёт 0x000D (мгновенную уставку) — отвечает
+    // exception 0x11. Поэтому читаем двумя блоками без него:
+    // 0x0003..0x000C (статус, температура, мощность) и
+    // 0x000E..0x0011 (сигнализация, программа, шаг, режим).
     std::vector<uint16_t> regs;
-    if (!client_->readHoldingRegisters(0x0003, 15, regs) || regs.size() < 15) {
+    std::vector<uint16_t> stateRegs;
+    if (!client_->readHoldingRegisters(0x0003, 10, regs) || regs.size() < 10 ||
+        !client_->readHoldingRegisters(0x000E, 4, stateRegs) || stateRegs.size() < 4) {
         const std::string err = client_->lastError();
 
         client_->disconnect();
@@ -305,10 +424,21 @@ void ChannelThread::pollWorker(Worker& w) {
     const uint16_t floatHi  = regs[1];
     const uint16_t floatLo  = regs[2];
     const uint16_t output   = regs[9];
-    const uint16_t setpoint = regs[10];
-    const uint16_t program  = regs[12];
-    const uint16_t step     = regs[13];
-    const uint16_t mode     = regs[14];
+    const uint16_t program  = stateRegs[1];
+    const uint16_t step     = stateRegs[2];
+    const uint16_t mode     = stateRegs[3];
+
+    // Мгновенная уставка доступна только во время выполнения программы.
+    // В «Стоп», «Завершено» и остальных режимах не запрашиваем её вовсе.
+    uint16_t setpointRaw = 0;
+    bool hasSetpoint = false;
+    if (mode == 1) {
+        std::vector<uint16_t> spRegs;
+        if (client_->readHoldingRegisters(0x000D, 1, spRegs) && spRegs.size() >= 1) {
+            setpointRaw = spRegs[0];
+            hasSetpoint = true;
+        }
+    }
 
     const uint32_t bits = (static_cast<uint32_t>(floatHi) << 16)
                         |  static_cast<uint32_t>(floatLo);
@@ -367,9 +497,10 @@ void ChannelThread::pollWorker(Worker& w) {
     updateState(w, [&](DeviceState& s) {
         s.connected   = true;
         s.temperature = temp;
-        // Регистр уставки — в десятых долях градуса: 8967 = 896.7 °C.
-        // Без деления на 10 график телеметрии уезжал до 10000 °C.
-        s.setpoint    = setpoint / 10.0;
+        // Регистр мгновенной уставки — в десятых долях градуса: 8967 = 896.7 °C.
+        // В «Стоп» он недоступен; тогда значение недействительно (has_setpoint=false).
+        s.has_setpoint = hasSetpoint;
+        s.setpoint    = hasSetpoint ? setpointRaw / 10.0 : 0.0;
         s.output      = output;
         s.program     = program;
         s.step        = step;
@@ -380,14 +511,32 @@ void ChannelThread::pollWorker(Worker& w) {
         for (int k = 0; k < 3; ++k)
             if (slotsRead[k]) s.slotSteps[k] = slots[k];
 
-        if (program >= 1 && program <= 3)
+        s.has_target_setpoint = false;
+        s.target_setpoint = 0.0;
+        if (program >= 1 && program <= 3) {
             s.activeSteps = s.slotSteps[program - 1];
-        else
+            const int idx = static_cast<int>(step) - 1;
+            // Целевая уставка — только у выполняемого шага в режиме «Работа».
+            // В «Стоп»/«Завершено» прибор помнит последний шаг, но его уставка
+            // уже не является заданием: на графике это вводило в заблуждение.
+            if (mode == 1 && slotsRead[program - 1] && idx >= 0 &&
+                idx < static_cast<int>(s.activeSteps.size())) {
+                const int target = s.activeSteps[idx].temp;
+                if (target > 0) {
+                    s.target_setpoint = target;
+                    s.has_target_setpoint = true;
+                }
+            }
+        } else {
             s.activeSteps.clear();
+        }
     });
     publishState(w);
 
-    TelemetryLog::write(getState(w.device.id));
+    DeviceState telemetryState = getState(w.device.id);
+    telemetryState.pid_test_no = PidTestRegistry::activeTestNo(w.device.id);
+    telemetryState.mode = mode;
+    TelemetryLog::write(telemetryState);
 
     if (w.firstPoll) {
         w.firstPoll = false;
@@ -443,12 +592,12 @@ bool ChannelThread::processCommands(Worker& w) {
             if (m[0] == 3) {
                 // Программа завершена: снимаем состояние, иначе прибор не даст
                 // записать новую программу.
-                if (!client_->writeSingleCoil(0x0050, false)) {
-                    msg = "не удалось сбросить завершённую программу: " +
-                          client_->lastError();
+                std::string resetErr;
+                if (!resetCompletedProgram(*client_, resetErr)) {
+                    msg = resetErr;
                     break;
                 }
-                wxMilliSleep(300);
+                updateState(w, [](DeviceState& s) { s.mode = 0; });
             } else if (m[0] != 0) {
                 msg = "прибор не в режиме Стоп, загрузка невозможна";
                 break;
@@ -575,12 +724,12 @@ bool ChannelThread::processCommands(Worker& w) {
             // можно запускать, но сначала нужно снять прибор со «Стоп»-состояния
             // завершения. Остальные режимы (работа, настройка, авария) не трогаем.
             if (m[0] == 3) {
-                if (!client_->writeSingleCoil(0x0050, false)) {
-                    msg = "не удалось сбросить завершённую программу: " +
-                          client_->lastError();
+                std::string resetErr;
+                if (!resetCompletedProgram(*client_, resetErr)) {
+                    msg = resetErr;
                     break;
                 }
-                wxMilliSleep(300);
+                updateState(w, [](DeviceState& s) { s.mode = 0; });
             } else if (m[0] != 0) {
                 msg = "прибор не в режиме Стоп, запуск невозможен";
                 break;
@@ -724,6 +873,28 @@ bool ChannelThread::processCommands(Worker& w) {
 
     // -------- Стоп --------
     case CommandType::Stop: {
+        std::vector<uint16_t> m;
+        if (!client_->readHoldingRegisters(0x0011, 1, m) || m.empty()) {
+            msg = "не удалось прочитать режим: " + client_->lastError();
+            break;
+        }
+        if (m[0] == 3) {
+            std::string resetErr;
+            if (!resetCompletedProgram(*client_, resetErr)) {
+                msg = resetErr;
+                break;
+            }
+            updateState(w, [](DeviceState& s) { s.mode = 0; });
+            ok = true;
+            msg = "состояние «Завершено» сброшено, прибор в «Стоп»";
+            break;
+        }
+        if (m[0] == 0) {
+            updateState(w, [](DeviceState& s) { s.mode = 0; });
+            ok = true;
+            msg = "прибор уже в «Стоп»";
+            break;
+        }
         if (!client_->writeSingleCoil(0x0050, false)) {
             msg = "ошибка останова: " + client_->lastError();
             break;

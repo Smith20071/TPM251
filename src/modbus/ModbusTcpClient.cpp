@@ -1,4 +1,5 @@
 #include "modbus/ModbusTcpClient.h"
+#include "modbus/ModbusHex.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <cstring>
@@ -254,10 +255,9 @@ bool ModbusTcpClient::transaction(uint8_t function,
     // 7. Exception-ответ?
     if (responseData[0] & 0x80) {
         uint8_t exc = responseData.size() > 1 ? responseData[1] : 0;
-        setError("Modbus exception 0x" +
-                 std::to_string(static_cast<int>(exc)) +
-                 " (func 0x" +
-                 std::to_string(static_cast<int>(responseData[0] & 0x7F)) + ")");
+        setError("Modbus exception " + modbus_text::hexByte(exc) +
+                 " (func " +
+                 modbus_text::hexByte(responseData[0] & 0x7F) + ")");
         return false;
     }
 

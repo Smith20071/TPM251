@@ -18,6 +18,7 @@
 #include "ui/ImportRoutesDialog.h"
 #include "ui/ImportSettingsDialog.h"
 #include "ui/UpdateDialog.h"
+#include "ui/PidSetupPanel.h"
 #include "data/MaterialRepository.h"
 #include "data/ModeRepository.h"
 #include "data/CoolingRepository.h"
@@ -38,6 +39,7 @@
 #include "services/SettingsImporter.h"
 #include "services/UpdateInstaller.h"
 #include "services/UpdateInfo.h"
+#include "services/PidTestController.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
 #include "utils/WindowState.h"
@@ -55,6 +57,7 @@
 #include <wx/taskbar.h>
 #include <wx/menu.h>
 #include <wx/utils.h>   // для wxBell
+#include <wx/stopwatch.h>
 #include "ui/RouteDialog.h"
 #include "ui/DefaultRouteDialog.h"
 #include "ui/CurveDialog.h"
@@ -107,6 +110,12 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     linkTimer_ = new wxTimer(this);
     Bind(wxEVT_TIMER, &MainFrame::onLinkTick, this, linkTimer_->GetId());
     linkTimer_->Start(2000);
+
+    if (App* app = dynamic_cast<App*>(wxTheApp))
+        pidTest_.reset(new PidTestController(app->db(), devices_));
+    pidTimer_ = new wxTimer(this);
+    Bind(wxEVT_TIMER, &MainFrame::onPidTick, this, pidTimer_->GetId());
+    pidTimer_->Start(1000);
 
     Bind(wxEVT_BUTTON, &MainFrame::onStopAlarm, this, ID_StopAlarm);
     Bind(EVT_DEVICE_ERROR, &MainFrame::onDeviceError, this);
@@ -222,6 +231,8 @@ void MainFrame::createMenuBar() {
     wxMenu* partsMenu = new wxMenu();
     partsMenu->Append(ID_Parts,  "Рецепты");
     partsMenu->Append(ID_Routes, "Технологические карты");
+    partsMenu->AppendSeparator();
+    partsMenu->Append(ID_PidTuning, "Подбор ПИД…");
     mb->Append(partsMenu, "&Программы");
 
     wxMenu* logMenu = new wxMenu();
@@ -265,6 +276,7 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onSettings,  this, ID_Settings);
     Bind(wxEVT_MENU, &MainFrame::onDevices,   this, ID_Devices);
     Bind(wxEVT_MENU, &MainFrame::onConnections, this, ID_Connections);
+    Bind(wxEVT_MENU, &MainFrame::onPidTuning, this, ID_PidTuning);
     Bind(wxEVT_MENU, &MainFrame::onImportDefaults, this, ID_ImportDefaults);
     Bind(wxEVT_MENU, &MainFrame::onExportReferences, this, ID_ExportReferences);
     Bind(wxEVT_MENU, &MainFrame::onExportTelemetry, this, ID_ExportTelemetry);
@@ -395,6 +407,37 @@ void MainFrame::onExit(wxCommandEvent&) {
     Close(true);
 }
 
+// При реальном закрытии программы активный ПИД-тест нельзя просто бросить:
+// предупреждаем оператора и отправляем печи «Стоп», ждём подтверждения
+// остановки (mode=0) до 8 с. Закрытие в трей процесс не завершает — тест
+// продолжает работать, и этот вопрос не задаётся.
+bool MainFrame::confirmAndStopPidForClose() {
+    if (!pidTest_ || !pidTest_->isActive()) return true;
+    const int dev = pidTest_->activeDeviceId();
+    const int no = pidTest_->activeTestNo();
+    const int answer = wxMessageBox(
+        wxString::Format(
+            "Идёт ПИД-тест №%d на печи %d.\n\n"
+            "Закрытие программы прервёт тест без рекомендации. HeatControl "
+            "отправит печи команду «Стоп» и попытается дождаться остановки.\n\n"
+            "Закрыть программу и остановить печь?", no, dev),
+        "ПИД-тест выполняется", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+    if (answer != wxYES) return false;
+
+    pidTest_->stopByUser(dev);   // журнал «ПИД: тест прерван» + команда Stop
+    // Ждём, пока поток канала обработает команду и состояние станет mode=0.
+    // События UI здесь не прокачиваем: очередь команд/состояний обрабатывается
+    // потоком канала, а DeviceManager::getState читает уже обновлённый снимок.
+    wxStopWatch sw;
+    sw.Start();
+    while (sw.Time() < 8000) {
+        const DeviceState st = devices_.getState(dev);
+        if (st.mode == 0) break;
+        wxMilliSleep(50);
+    }
+    return true;
+}
+
 void MainFrame::onClose(wxCloseEvent& event) {
     Logger::info("MainFrame::onClose");
 
@@ -403,6 +446,11 @@ void MainFrame::onClose(wxCloseEvent& event) {
 
     // Если нажали «Выход» в трее — закрываем по-настоящему
     if (reallyExit_) {
+        if (!confirmAndStopPidForClose()) {
+            reallyExit_ = false;
+            event.Veto();
+            return;
+        }
         Logger::info("onClose: выход из трея");
         Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
@@ -444,6 +492,10 @@ void MainFrame::onClose(wxCloseEvent& event) {
         }
     } else {
         // Обычное закрытие
+        if (!confirmAndStopPidForClose()) {
+            event.Veto();
+            return;
+        }
         Logger::info("onClose: обычное закрытие");
         Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
@@ -668,6 +720,13 @@ void MainFrame::finalizeUpdateInstall(const updates::Manifest& manifest,
     }
     oldCfg = cfg;
 
+    // Обновление перезапустит приложение и прервёт активный ПИД-тест.
+    // Не запрещаем обновление, но предупреждаем и останавливаем печь.
+    if (!confirmAndStopPidForClose()) {
+        cleanupStaged();
+        return;
+    }
+
     cfg.update_pending_version = manifest.version;
     cfg.update_pending_changes = updates::encodeChanges(manifest.changes);
     cfg.update_last_check = static_cast<long long>(wxDateTime::Now().GetTicks());
@@ -839,8 +898,12 @@ void MainFrame::onSettings(wxCommandEvent&) {
     const int rc = dlg.ShowModal();
     // Перезапуск нужен только после сохранения и только если изменился
     // период опроса: остальные настройки не меняют работу каналов.
-    if (rc == wxID_OK && dlg.PollIntervalChanged())
-        restartDevices();
+    if (rc == wxID_OK && dlg.PollIntervalChanged()) {
+        if (pidTest_ && pidTest_->isActive())
+            SetStatusText("Период опроса изменится после завершения ПИД-теста", 2);
+        else
+            restartDevices();
+    }
 }
 
 void MainFrame::onDevices(wxCommandEvent&) {
@@ -849,11 +912,15 @@ void MainFrame::onDevices(wxCommandEvent&) {
 
     DeviceRepository     repo(app->db());
     ConnectionRepository connections(app->db());
-    DeviceDialog dlg(this, repo, connections);
+    DeviceDialog dlg(this, repo, connections, pidTest_.get(), &devices_, &app->db());
     dlg.ShowModal();
 
-    if (dlg.Changed())
+    // Во время активного ПИД-теста каналы не перезапускаем: тест должен
+    // продолжиться. Сохранённые настройки применятся при следующем запуске/изменении.
+    if (dlg.Changed() && !(pidTest_ && pidTest_->isActive()))
         restartDevices();
+    else if (dlg.Changed())
+        SetStatusText("Изменения применятся после завершения ПИД-теста", 2);
 }
 
 void MainFrame::onConnections(wxCommandEvent&) {
@@ -866,8 +933,19 @@ void MainFrame::onConnections(wxCommandEvent&) {
 
     // Перезапускаем опрос только если интерфейсы действительно менялись.
     // Просто закрыть окно (Escape/«Закрыть») — не повод переподключаться.
-    if (dlg.Changed())
-        restartDevices();
+    if (dlg.Changed()) {
+        if (pidTest_ && pidTest_->isActive())
+            SetStatusText("Изменения интерфейсов применятся после завершения ПИД-теста", 2);
+        else
+            restartDevices();
+    }
+}
+
+void MainFrame::onPidTuning(wxCommandEvent&) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app || !pidTest_) return;
+    PidTuneDialog dlg(this, 0, pidTest_.get(), &devices_, &app->db());
+    dlg.ShowModal();
 }
 
 // Перезапустить опрос всех печей по текущим настройкам и устройствам
@@ -936,6 +1014,13 @@ void MainFrame::onTileTelemetry(wxCommandEvent& event) {
 void MainFrame::onTileStart(wxCommandEvent& event) {
     int id = event.GetInt();
 
+    if (pidTest_ && pidTest_->isActiveFor(id)) {
+        wxMessageBox("На этой печи выполняется ПИД-тест. Остановите его, "
+                     "прежде чем запускать обычную программу.",
+                     "Подбор ПИД", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
     // Номер программы передаёт кнопка «Старт N» на плитке
     const int slot = static_cast<int>(event.GetExtraLong());
     if (slot < 1 || slot > 3) {
@@ -978,6 +1063,12 @@ void MainFrame::onTileStart(wxCommandEvent& event) {
 // Нижние кнопки «Старт 1/2/3» по-прежнему всегда начинают с первого шага.
 void MainFrame::onTileStartFromStep(wxCommandEvent& event) {
     const int id = event.GetInt();
+    if (pidTest_ && pidTest_->isActiveFor(id)) {
+        wxMessageBox("На этой печи выполняется ПИД-тест. Остановите его, "
+                     "прежде чем запускать обычную программу.",
+                     "Подбор ПИД", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
     const long packed = event.GetExtraLong();
     const int slot = static_cast<int>(packed / 10);
     const int startStep = static_cast<int>(packed % 10);
@@ -1066,6 +1157,15 @@ void MainFrame::onTileStartFromStep(wxCommandEvent& event) {
 void MainFrame::onTileStop(wxCommandEvent& event) {
     int id = event.GetInt();
 
+    if (pidTest_ && pidTest_->isActiveFor(id)) {
+        const int r = wxMessageBox(
+            wxString::Format("Остановить ПИД-тест на печи %d?\n"
+                             "Тест будет прерван без рекомендации.", id),
+            "Подбор ПИД", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+        if (r == wxYES) pidTest_->stopByUser(id);
+        return;
+    }
+
     int r = wxMessageBox(
         wxString::Format("Остановить программу на печи %d?", id),
         "Подтверждение", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
@@ -1098,6 +1198,12 @@ void MainFrame::onTileServiceChanged(wxCommandEvent& event) {
 
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
+
+    if (!on && pidTest_ && pidTest_->isActiveFor(id)) {
+        wxMessageBox("Сначала остановите ПИД-тест на этой печи.", "Подбор ПИД",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
 
     DeviceRepository repo(app->db());
     Device d;
@@ -1158,6 +1264,7 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
     if (dashboard_) {
         dashboard_->setDeviceState(st);
     }
+    if (pidTest_) pidTest_->onState(st);
 
     // ---- Слежение за связью и снятие сигнала, когда причина ушла ----
     const auto secIt = recoverySec_.find(st.id);
@@ -1261,8 +1368,13 @@ void MainFrame::onLinkTick(wxTimerEvent&) {
     for (int id : gone) offlineSince_.erase(id);
 }
 
+void MainFrame::onPidTick(wxTimerEvent&) {
+    if (pidTest_) pidTest_->tick();
+}
+
 void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
     CommandResult res = event.GetPayload<CommandResult>();
+    if (pidTest_ && pidTest_->onCommandResult(res)) return;
 
     if (!res.success) {
         // Читаемое имя команды для журнала и модального окна

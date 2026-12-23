@@ -1,4 +1,5 @@
 #include "services/TelemetryLog.h"
+#include "services/PidTestRegistry.h"
 #include <sqlite3.h>
 
 Database* TelemetryLog::db_ = nullptr;
@@ -19,8 +20,8 @@ void TelemetryLog::write(const DeviceState& state) {
 
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "INSERT INTO telemetry (device_id, created_at, temp, setpoint, output) "
-        "VALUES (?, ?, ?, ?, ?)";
+        "INSERT INTO telemetry (device_id, created_at, temp, setpoint, output, target_setpoint, pid_test_no, mode) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
     if (sqlite3_prepare_v2(db_->handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
         lastError_ = wxString::FromUTF8(sqlite3_errmsg(db_->handle()));
@@ -30,8 +31,17 @@ void TelemetryLog::write(const DeviceState& state) {
     sqlite3_bind_int (stmt, 1, state.id);
     sqlite3_bind_text(stmt, 2, state.lastUpdate.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_double(stmt, 3, state.temperature);
-    sqlite3_bind_double(stmt, 4, state.setpoint);
+    if (state.has_setpoint)
+        sqlite3_bind_double(stmt, 4, state.setpoint);
+    else
+        sqlite3_bind_null(stmt, 4);
     sqlite3_bind_int (stmt, 5, state.output);
+    if (state.has_target_setpoint)
+        sqlite3_bind_double(stmt, 6, state.target_setpoint);
+    else
+        sqlite3_bind_null(stmt, 6);
+    sqlite3_bind_int(stmt, 7, PidTestRegistry::activeTestNo(state.id));
+    sqlite3_bind_int(stmt, 8, state.mode);
 
     if (sqlite3_step(stmt) != SQLITE_DONE) {
         lastError_ = wxString::FromUTF8(sqlite3_errmsg(db_->handle()));

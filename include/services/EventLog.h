@@ -78,6 +78,12 @@ enum class EventType : int {
     ExportSettings      = 69,   // экспорт настроек в архив
     ImportSettings      = 70,   // импорт настроек из архива
 
+    // Подбор ПИД по автоколебаниям (71–74)
+    PidTestStarted      = 71,   // старт ПИД-теста
+    PidRecommended      = 72,   // тест завершён, рекомендация выдана
+    PidInterrupted      = 73,   // тест прерван (авария/оператор/ошибка)
+    PidInsufficientData = 74,   // тест завершён без рекомендации
+
     // Резерв (60–64)
     Other1              = 60,
     Other2              = 61,

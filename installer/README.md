@@ -25,10 +25,26 @@ python tools/make_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.ex
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" `
-    /DAppVersion=0.4.22 installer\HeatControl.iss
+    /DAppVersion=0.4.33 installer\HeatControl.iss
 ```
 
 Версию обычно передаёт `make_release.py` из `include/Version.h`.
+
+## README и логин с паролем
+
+Первая страница установщика — `InfoBeforeFile` с тем же файлом
+`READ_ME.txt`, который копируется в папку программы. В начале памятки
+указаны имя пользователя (логин) `admin`, пароль `admin` и порядок смены
+пароля администратора. На странице завершения установки по умолчанию
+отмечен флажок «Открыть README (логин и пароль для первого входа)»
+(флаг `isreadme` у файла в `[Files]`): памятка открывается связанной с
+`.txt` программой. Флажок можно снять — `READ_ME.txt` остаётся в папке
+программы.
+
+`installer/READ_ME.txt` — единый источник памятки: его же берёт
+`tools/make_release.py` для портативного установочного ZIP и для
+установщика. Файл хранится в UTF-8 с BOM, переводы строк CRLF; Inno Setup
+6 читает такой текст на странице `InfoBeforeFile`.
 
 ## Что устанавливается
 

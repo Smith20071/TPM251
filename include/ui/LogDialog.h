@@ -13,7 +13,9 @@
 
 class LogDialog : public wxDialog {
 public:
-    explicit LogDialog(wxWindow* parent);
+    explicit LogDialog(wxWindow* parent,
+                       int presetDeviceId = -1,
+                       bool pidOnly = false);
 
 private:
     void createControls();
@@ -37,11 +39,20 @@ private:
     void onPeriodChanged(wxDateEvent&);
     void onPeriodToggled(wxCommandEvent&);
     void onResetFilters(wxCommandEvent&);
+    void onCopy(wxCommandEvent&);
+    void onSelectAll(wxCommandEvent&);
+    void onListKeyDown(wxKeyEvent&);
+    void onListContextMenu(wxContextMenuEvent&);
+    void onItemActivated(wxListEvent& event);
+    void showEntryDetails(int row);
+    void copySelectedRows();
+    void selectAllRows();
 
     wxListCtrl* list_ = nullptr;
     wxChoice* deviceChoice_ = nullptr;
     wxChoice* eventChoice_ = nullptr;
     wxChoice* operatorChoice_ = nullptr;
+    wxCheckBox* pidOnlyCheck_ = nullptr;
     wxTextCtrl* searchCtrl_ = nullptr;
     wxCheckBox* periodCheck_ = nullptr;
     wxDatePickerCtrl* dateFromCtrl_ = nullptr;
@@ -58,6 +69,9 @@ private:
 
     bool updatingControls_ = false;
     bool periodInitialized_ = false;
+    int  presetDeviceId_ = -1;
+    bool presetPidOnly_ = false;
+    bool firstChoices_ = true;
     int  sortColumn_ = 0;   // 0=Время, 1=Печь, 2=Событие, 3=Оператор, 4=Подробности
     bool sortAsc_    = false; // по умолчанию новые сверху
 };

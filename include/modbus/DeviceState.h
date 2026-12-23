@@ -13,13 +13,17 @@ struct DeviceState {
     bool        enabled = false;     // из Device.enable
     bool        connected = false;   // есть ли TCP-связь
     double      temperature = 0.0;   // текущая температура, °C
-    double      setpoint = 0.0;      // текущая уставка, °C
+    double      setpoint = 0.0;      // мгновенная уставка 0x000D, °C (только в «Работа»)
+    bool        has_setpoint = false;
+    double      target_setpoint = 0.0; // целевая уставка текущего шага программы, °C
+    bool        has_target_setpoint = false;
     int         program = 0;         // номер программы ТРМ251 (0..3)
     int         step = 0;            // номер шага (1..5, 0 = нет)
     int         mode = 0;            // режим работы прибора
     int         output = 0;          // выходная мощность, 0..1000
     std::string error;               // текст последней ошибки (пусто = нет)
     std::string lastUpdate;          // время последнего успешного опроса
+    int         pid_test_no = 0;     // номер активного ПИД-теста (0 — обычный опрос)
 
     // Шаги активной программы (читаются при каждом опросе из прибора).
     // Пустой вектор = программа не выбрана или не прочитана.
