@@ -43,6 +43,7 @@ private:
     Database* db_ = nullptr;
     bool lastActive_ = false;
     bool loading_ = false;
+    bool preheatTempAuto_ = true;
 
     wxSpinCtrl*       spSetpoint_ = nullptr;
     wxSpinCtrlDouble* spHys_ = nullptr;
@@ -50,6 +51,10 @@ private:
     wxSpinCtrl*       spMaxTime_ = nullptr;
     wxSpinCtrl*       spMinCycles_ = nullptr;
     wxCheckBox*       autoCyclesCheck_ = nullptr;
+    wxCheckBox*       preheatCheck_ = nullptr;
+    wxSpinCtrl*       spPreheatTemp_ = nullptr;
+    wxSpinCtrl*       spPreheatRamp_ = nullptr;
+    wxSpinCtrl*       spPreheatHold_ = nullptr;
     wxSpinCtrlDouble* spThp_ = nullptr;
     wxSpinCtrlDouble* spTl_ = nullptr;
     wxStaticText*     info_ = nullptr;

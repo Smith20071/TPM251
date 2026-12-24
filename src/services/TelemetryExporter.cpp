@@ -83,13 +83,14 @@ bool TelemetryExporter::run(const std::string& csvPath,
              U("Температура, °C") + ";" + U("Целевая уставка, °C") + ";" +
              U("Мгновенная уставка, °C") + ";" +
              U("Мощность, %") + ";" + U("№ теста ПИД") + ";" +
+             U("№ программы") + ";" + U("№ шага") + ";" +
              U("Режим") + "\r\n")) {
         lastError_ = U("ошибка записи файла");
         return false;
     }
 
     std::string sql =
-        "SELECT t.device_id, d.name, t.created_at, t.temp, t.target_setpoint, t.setpoint, t.output, t.pid_test_no, t.mode "
+        "SELECT t.device_id, d.name, t.created_at, t.temp, t.target_setpoint, t.setpoint, t.output, t.pid_test_no, t.mode, t.program, t.step "
         "FROM telemetry t JOIN devices d ON d.id = t.device_id WHERE 1=1 ";
     if (deviceId > 0)       sql += "AND t.device_id = ? ";
     if (!fromIso.empty())   sql += "AND t.created_at >= ? ";
@@ -131,6 +132,12 @@ bool TelemetryExporter::run(const std::string& csvPath,
         line += hasOut ? num(sqlite3_column_int(st, 6) / 10.0, 1) : std::string();
         line += ';';
         line += std::to_string(sqlite3_column_int(st, 7));
+        line += ';';
+        if (sqlite3_column_type(st, 9) != SQLITE_NULL)
+            line += std::to_string(sqlite3_column_int(st, 9));
+        line += ';';
+        if (sqlite3_column_type(st, 10) != SQLITE_NULL)
+            line += std::to_string(sqlite3_column_int(st, 10));
         line += ';';
         if (sqlite3_column_type(st, 8) != SQLITE_NULL)
             line += csvCell(modeName(sqlite3_column_int(st, 8)));

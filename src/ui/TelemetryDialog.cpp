@@ -3,6 +3,7 @@
 #include "utils/HelpManager.h"
 #include "ui/SelectRunDialog.h"
 #include "data/SettingsRepository.h"
+#include "services/PidTestRegistry.h"
 #include "app/App.h"
 #include <wx/dcbuffer.h>
 #include <wx/datetime.h>
@@ -779,6 +780,19 @@ void TelemetryDialog::createControls() {
 
     v->Add(top, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
+    // Баннер активного ПИД-теста: «Тестирование» вместо обычной «Работа».
+    // Показывается только пока PidTestRegistry сообщает активный тест печи.
+    testBanner_ = new wxStaticText(this, wxID_ANY, "");
+    {
+        wxFont bf = testBanner_->GetFont();
+        bf.SetPointSize(10);
+        bf.SetWeight(wxFONTWEIGHT_BOLD);
+        testBanner_->SetFont(bf);
+        testBanner_->SetForegroundColour(wxColour(190, 90, 0));
+    }
+    testBanner_->Hide();
+    v->Add(testBanner_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
+
     // --- График ---
     chart_ = new ChartPanel(this);
     v->Add(chart_, 1, wxEXPAND | wxLEFT | wxRIGHT, 8);
@@ -1090,6 +1104,7 @@ void TelemetryDialog::centerViewAt(const wxDateTime& center) {
 
 void TelemetryDialog::updateNavigation() {
     if (!statusText_) return;
+    updateTestBanner();
 
     const wxDateTime from = viewFrom();
     const wxDateTime to   = viewEnd_.IsValid() ? viewEnd_ : rangeTo_;
@@ -1104,6 +1119,30 @@ void TelemetryDialog::updateNavigation() {
         toText,
         isLiveRange() ? "[live]" : "");
     statusText_->SetLabel(s);
+}
+
+void TelemetryDialog::updateTestBanner() {
+    if (!testBanner_) return;
+    const int testNo = PidTestRegistry::activeTestNo(deviceId_);
+    const auto phase = PidTestRegistry::activePhase(deviceId_);
+    const bool testing = testNo > 0;
+    const bool preheating = phase == PidTestRegistry::Preheating;
+    const wxString label = testing
+        ? (preheating
+            ? wxString("ПРОГРЕВ — предварительный нагрев перед калибровкой ПИД")
+            : wxString::Format("КАЛИБРОВКА ПИД — идёт калибровка №%d", testNo))
+        : wxString();
+    if (testBanner_->GetLabel() != label) testBanner_->SetLabel(label);
+    if (testBanner_->IsShown() != testing) {
+        testBanner_->Show(testing);
+        Layout();
+    }
+    const wxString title = testing
+        ? (preheating
+            ? wxString::Format("Телеметрия: %s (печь %d) — ПРОГРЕВ", deviceName_, deviceId_)
+            : wxString::Format("Телеметрия: %s (печь %d) — КАЛИБРОВКА ПИД", deviceName_, deviceId_))
+        : wxString::Format("Телеметрия: %s (печь %d)", deviceName_, deviceId_);
+    if (GetTitle() != title) SetTitle(title);
 }
 
 void TelemetryDialog::onScaleChanged(wxCommandEvent&) {
@@ -1187,6 +1226,7 @@ void TelemetryDialog::onNowClicked(wxCommandEvent&) {
 }
 
 void TelemetryDialog::onTimer(wxTimerEvent&) {
+    updateTestBanner();
     if (!isLiveRange()) return;
     loadIncremental();
     rebuildOverview();

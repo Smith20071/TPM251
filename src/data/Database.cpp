@@ -225,6 +225,10 @@ CREATE TABLE devices (
     pid_max_time_min INTEGER NOT NULL DEFAULT 240,
     pid_min_cycles   INTEGER NOT NULL DEFAULT 3,
     pid_auto_cycles  INTEGER NOT NULL DEFAULT 1,
+    pid_preheat_enabled INTEGER NOT NULL DEFAULT 1,
+    pid_preheat_temp REAL NOT NULL DEFAULT 0,
+    pid_preheat_ramp_min INTEGER NOT NULL DEFAULT 30,
+    pid_preheat_hold_min INTEGER NOT NULL DEFAULT 15,
     pid_last_result  TEXT    NOT NULL DEFAULT '',
     sort_order   INTEGER NOT NULL DEFAULT 0,
     notes        TEXT,
@@ -290,7 +294,9 @@ CREATE TABLE telemetry (
     output     INTEGER,
     target_setpoint REAL,
     pid_test_no INTEGER NOT NULL DEFAULT 0,
-    mode       INTEGER
+    mode       INTEGER,
+    program    INTEGER,
+    step       INTEGER
 );
 
 CREATE INDEX idx_parts_material    ON parts(material_id);
@@ -759,9 +765,15 @@ bool Database::initSchema() {
             { "devices",    "pid_max_time_min", "pid_max_time_min INTEGER NOT NULL DEFAULT 240" },
             { "devices",    "pid_min_cycles",   "pid_min_cycles INTEGER NOT NULL DEFAULT 3" },
             { "devices",    "pid_auto_cycles",  "pid_auto_cycles INTEGER NOT NULL DEFAULT 1" },
+            { "devices",    "pid_preheat_enabled", "pid_preheat_enabled INTEGER NOT NULL DEFAULT 1" },
+            { "devices",    "pid_preheat_temp", "pid_preheat_temp REAL NOT NULL DEFAULT 0" },
+            { "devices",    "pid_preheat_ramp_min", "pid_preheat_ramp_min INTEGER NOT NULL DEFAULT 30" },
+            { "devices",    "pid_preheat_hold_min", "pid_preheat_hold_min INTEGER NOT NULL DEFAULT 15" },
             { "devices",    "pid_last_result",  "pid_last_result TEXT NOT NULL DEFAULT ''" },
             { "telemetry",  "pid_test_no", "pid_test_no INTEGER NOT NULL DEFAULT 0" },
             { "telemetry",  "mode",       "mode INTEGER" },
+            { "telemetry",  "program",    "program INTEGER" },
+            { "telemetry",  "step",       "step INTEGER" },
         };
         for (const auto& c : cols)
             if (!ensureColumn(db_, c.table, c.column, c.ddl)) return false;

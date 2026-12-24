@@ -37,7 +37,7 @@ void PidSetupPanel::createControls() {
     wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
     wxStaticText* title = new wxStaticText(this, wxID_ANY,
-        "Подбор ПИД по автоколебаниям (relay feedback)");
+        "Калибровка ПИД по автоколебаниям (relay feedback)");
     wxFont tf = title->GetFont();
     tf.SetWeight(wxFONTWEIGHT_BOLD);
     title->SetFont(tf);
@@ -120,14 +120,47 @@ void PidSetupPanel::createControls() {
 
     v->Add(grid, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
 
+    // Предварительный прогрев: компактная строка, чтобы вкладка помещалась
+    // в прежний размер диалога. Все три поля — шаг 1 двухшаговой программы.
+    wxBoxSizer* preheatRow = new wxBoxSizer(wxHORIZONTAL);
+    preheatCheck_ = new wxCheckBox(this, wxID_ANY, "Предварительный прогрев:");
+    preheatCheck_->SetValue(true);
+    preheatCheck_->SetToolTip("Шаг 1 перед калибровкой: выйти на температуру прогрева "
+        "за указанное время, выдержать и затем автоматически перейти к шагу 2 — калибровке. "
+        "По умолчанию включён. Текущая температура печи не должна быть выше температуры прогрева.");
+    preheatRow->Add(preheatCheck_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    preheatRow->Add(new wxStaticText(this, wxID_ANY, "T, °C:"), 0,
+                    wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    spPreheatTemp_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+        wxDefaultPosition, wxSize(60, -1), wxSP_ARROW_KEYS, 0, 1250, 0);
+    spPreheatTemp_->SetToolTip("Температура прогрева, °C (целые). По умолчанию 90 % уставки "
+        "калибровки; можно ввести своё значение. Должна быть ниже уставки калибровки.");
+    preheatRow->Add(spPreheatTemp_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+    preheatRow->Add(new wxStaticText(this, wxID_ANY, "Выход, мин:"), 0,
+                    wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    spPreheatRamp_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+        wxDefaultPosition, wxSize(55, -1), wxSP_ARROW_KEYS, 1, 1092, 30);
+    spPreheatRamp_->SetToolTip("Время выхода на температуру прогрева, целые минуты (1…1092). "
+        "Защита футеровки от теплового удара.");
+    preheatRow->Add(spPreheatRamp_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+    preheatRow->Add(new wxStaticText(this, wxID_ANY, "Выдержка, мин:"), 0,
+                    wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    spPreheatHold_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+        wxDefaultPosition, wxSize(55, -1), wxSP_ARROW_KEYS, 1, 1092, 15);
+    spPreheatHold_->SetToolTip("Выдержка при температуре прогрева, целые минуты (1…1092). "
+        "Отсчёт начинается с момента достижения температуры прогрева. "
+        "Для прогрева массивной футеровки 1 мин мало — нужны десятки минут.");
+    preheatRow->Add(spPreheatHold_, 0, wxALIGN_CENTER_VERTICAL);
+    v->Add(preheatRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+
     info_ = new wxStaticText(this, wxID_ANY,
         "На панели ТРМ251: rEG.t=CPr, P.StP=0, P.min=0, dEL=0, HoLd=0, "
         "HYS.C — как в поле выше, max_temp.\n"
-        "tHP/t.L в CPr не участвуют. Программа ПРГ заменяется одношаговой.");
+        "tHP/t.L в CPr не участвуют. ПРГ заменяется: прогрев + калибровка (или одна калибровка).");
     info_->SetForegroundColour(wxColour(80, 80, 80));
     v->Add(info_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
     wxStaticText* closeWarn = new wxStaticText(this, wxID_ANY,
-        "ВНИМАНИЕ: во время теста не закрывайте HeatControl и не запускайте обновление программы!");
+        "ВНИМАНИЕ: во время прогрева и калибровки не закрывайте HeatControl и не запускайте обновление!");
     {
         wxFont wf = closeWarn->GetFont();
         wf.SetWeight(wxFONTWEIGHT_BOLD);
@@ -137,8 +170,8 @@ void PidSetupPanel::createControls() {
     v->Add(closeWarn, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
 
     wxBoxSizer* btnRow = new wxBoxSizer(wxHORIZONTAL);
-    btnStart_ = new wxButton(this, wxID_ANY, "Запустить тест…");
-    btnStop_  = new wxButton(this, wxID_ANY, "Остановить тест");
+    btnStart_ = new wxButton(this, wxID_ANY, "Запустить калибровку…");
+    btnStop_  = new wxButton(this, wxID_ANY, "Остановить калибровку");
     btnLog_   = new wxButton(this, wxID_ANY, "Журнал ПИД…");
     wxButton* btnHelp = new wxButton(this, wxID_ANY, "Справка");
     btnRow->Add(btnStart_, 0, wxRIGHT, 6);
@@ -151,7 +184,7 @@ void PidSetupPanel::createControls() {
     v->Add(new wxStaticText(this, wxID_ANY, "Текущее состояние теста:"),
            0, wxLEFT | wxRIGHT | wxTOP, 8);
     live_ = new wxTextCtrl(this, wxID_ANY, wxEmptyString,
-        wxDefaultPosition, wxSize(-1, 72),
+        wxDefaultPosition, wxSize(-1, 68),
         wxTE_MULTILINE | wxTE_READONLY | wxTE_BESTWRAP | wxBORDER_SIMPLE);
     live_->SetBackgroundColour(wxColour(245, 245, 250));
     v->Add(live_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
@@ -159,7 +192,7 @@ void PidSetupPanel::createControls() {
     v->Add(new wxStaticText(this, wxID_ANY, "Последний результат:"),
            0, wxLEFT | wxRIGHT | wxTOP, 8);
     result_ = new wxTextCtrl(this, wxID_ANY, wxEmptyString,
-        wxDefaultPosition, wxSize(-1, 150),
+        wxDefaultPosition, wxSize(-1, 130),
         wxTE_MULTILINE | wxTE_READONLY | wxTE_BESTWRAP | wxBORDER_SIMPLE);
     result_->SetToolTip("Полный текст последнего завершённого или прерванного ПИД-теста. "
                         "Ищите также в журнале: группа «ПИД».");
@@ -173,6 +206,22 @@ void PidSetupPanel::createControls() {
     btnHelp->Bind(wxEVT_BUTTON, &PidSetupPanel::onHelp, this);
     autoCyclesCheck_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& ev) {
         refreshDynamic();
+        ev.Skip();
+    });
+    preheatCheck_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& ev) {
+        refreshDynamic();
+        ev.Skip();
+    });
+    spPreheatTemp_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent& ev) {
+        if (!loading_) preheatTempAuto_ = false;
+        ev.Skip();
+    });
+    spSetpoint_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent& ev) {
+        // Пока пользователь не редактировал температуру прогрева вручную,
+        // она следует за уставкой как 90 %.
+        if (!loading_ && preheatTempAuto_)
+            spPreheatTemp_->SetValue(std::max(1, static_cast<int>(
+                std::llround(spSetpoint_->GetValue() * 0.9))));
         ev.Skip();
     });
 }
@@ -190,6 +239,19 @@ void PidSetupPanel::loadFromDevice() {
     spMinCycles_->SetValue(d.pid_min_cycles >= 3 && d.pid_min_cycles <= 5
                                ? d.pid_min_cycles : 3);
     autoCyclesCheck_->SetValue(d.pid_auto_cycles);
+    preheatCheck_->SetValue(d.pid_preheat_enabled);
+    if (d.pid_preheat_temp > 0.0) {
+        spPreheatTemp_->SetValue(static_cast<int>(std::llround(d.pid_preheat_temp)));
+        preheatTempAuto_ = false;
+    } else {
+        spPreheatTemp_->SetValue(std::max(1, static_cast<int>(
+            std::llround(d.pid_setpoint * 0.9))));
+        preheatTempAuto_ = true;
+    }
+    spPreheatRamp_->SetValue(d.pid_preheat_ramp_min >= 1 && d.pid_preheat_ramp_min <= 1092
+                                 ? d.pid_preheat_ramp_min : 30);
+    spPreheatHold_->SetValue(d.pid_preheat_hold_min >= 1 && d.pid_preheat_hold_min <= 1092
+                                 ? d.pid_preheat_hold_min : 15);
     spThp_->SetValue(d.pid_thp > 0.0 ? d.pid_thp : 1.0);
     spTl_->SetValue(d.pid_tl > 0.0 ? d.pid_tl : 0.05);
     loading_ = false;
@@ -211,6 +273,10 @@ void PidSetupPanel::applyToDevice(Device& d) const {
     d.pid_max_time_min = spMaxTime_->GetValue();
     d.pid_min_cycles = spMinCycles_->GetValue();
     d.pid_auto_cycles = autoCyclesCheck_->GetValue();
+    d.pid_preheat_enabled = preheatCheck_->GetValue();
+    d.pid_preheat_temp = spPreheatTemp_->GetValue();
+    d.pid_preheat_ramp_min = spPreheatRamp_->GetValue();
+    d.pid_preheat_hold_min = spPreheatHold_->GetValue();
     d.pid_thp = spThp_->GetValue();
     d.pid_tl = spTl_->GetValue();
 }
@@ -223,6 +289,10 @@ bool PidSetupPanel::readConfig(pidtune::Config& cfg, wxString& error) const {
     cfg.maxTimeSec = spMaxTime_->GetValue() * 60;
     cfg.minCycles = spMinCycles_->GetValue();
     cfg.autoCycles = autoCyclesCheck_->GetValue();
+    cfg.preheatEnabled = preheatCheck_->GetValue();
+    cfg.preheatTemp = spPreheatTemp_->GetValue();
+    cfg.preheatRampMin = spPreheatRamp_->GetValue();
+    cfg.preheatHoldMin = spPreheatHold_->GetValue();
     cfg.thpSec = spThp_->GetValue();
     cfg.tlSec = spTl_->GetValue();
 
@@ -249,6 +319,21 @@ bool PidSetupPanel::readConfig(pidtune::Config& cfg, wxString& error) const {
             cfg.hys);
         return false;
     }
+    if (cfg.preheatEnabled) {
+        if (!(cfg.preheatTemp > 0.0)) {
+            error = "Укажите температуру предварительного прогрева, °C.";
+            return false;
+        }
+        if (!(cfg.preheatTemp < cfg.setpoint)) {
+            error = "Температура прогрева должна быть ниже уставки калибровки.";
+            return false;
+        }
+        if (cfg.preheatRampMin < 1 || cfg.preheatRampMin > 1092 ||
+            cfg.preheatHoldMin < 1 || cfg.preheatHoldMin > 1092) {
+            error = "Время выхода и выдержка прогрева должны быть от 1 до 1092 минут.";
+            return false;
+        }
+    }
     if (!(cfg.thpSec >= 1.0 && cfg.thpSec <= 81.0)) {
         error = "tHP должен быть в диапазоне 1…81 с.";
         return false;
@@ -265,35 +350,45 @@ void PidSetupPanel::onStart(wxCommandEvent&) {
     pidtune::Config cfg;
     wxString err;
     if (!readConfig(cfg, err)) {
-        wxMessageBox(err, "Подбор ПИД", wxOK | wxICON_WARNING, this);
+        wxMessageBox(err, "Калибровка ПИД", wxOK | wxICON_WARNING, this);
         return;
     }
     if (controller_->isActive()) {
         wxMessageBox("ПИД-тест уже выполняется. Дождитесь завершения или остановите его.",
-                     "Подбор ПИД", wxOK | wxICON_INFORMATION, this);
+                     "Калибровка ПИД", wxOK | wxICON_INFORMATION, this);
         return;
     }
     const DeviceState st = devices_->getState(deviceId_);
     if (!st.connected) {
         wxMessageBox("Нет связи с печью. Дождитесь связи и повторите запуск.",
-                     "Подбор ПИД", wxOK | wxICON_WARNING, this);
+                     "Калибровка ПИД", wxOK | wxICON_WARNING, this);
         return;
     }
     if (st.mode != 0 && st.mode != 3) {
         wxMessageBox("Печь должна быть в режиме «Стоп» или «Завершено».",
-                     "Подбор ПИД", wxOK | wxICON_WARNING, this);
+                     "Калибровка ПИД", wxOK | wxICON_WARNING, this);
         return;
     }
     if (st.output != 0) {
         wxMessageBox(wxString::Format(
             "Выходная мощность печи сейчас %.1f %%. Проверьте P.StP=0, P.min=0 и что печь стоит.",
-            st.output / 10.0), "Подбор ПИД", wxOK | wxICON_WARNING, this);
+            st.output / 10.0), "Калибровка ПИД", wxOK | wxICON_WARNING, this);
         return;
     }
     if (!st.error.empty()) {
         wxMessageBox("Прибор сообщает неисправность:\n" +
                      wxString::FromUTF8(st.error.c_str()),
-                     "Подбор ПИД", wxOK | wxICON_WARNING, this);
+                     "Калибровка ПИД", wxOK | wxICON_WARNING, this);
+        return;
+    }
+    if (cfg.preheatEnabled && std::isfinite(st.temperature) &&
+        st.temperature > cfg.preheatTemp + std::max(1.0, cfg.hys)) {
+        wxMessageBox(wxString::Format(
+            "Температура печи %.1f °C выше температуры прогрева %.0f °C.\n\n"
+            "Остудите печь ниже температуры прогрева или измените её: при разных "
+            "начальных условиях калибровка будет искажена.",
+            st.temperature, cfg.preheatTemp),
+            "Калибровка ПИД", wxOK | wxICON_WARNING, this);
         return;
     }
 
@@ -302,6 +397,22 @@ void PidSetupPanel::onStart(wxCommandEvent&) {
     const wxString cycleText = cfg.autoCycles
         ? wxString("автоматически — до устойчивости последних 3 циклов, не дольше max_time")
         : wxString::Format("%d полных циклов вручную (после них расчёт)", cfg.minCycles);
+    wxString programInfo;
+    if (cfg.preheatEnabled) {
+        programInfo = wxString::Format(
+            "двухшаговой: шаг 1 — прогрев %.0f °C, выход %d мин, выдержка %d мин; "
+            "шаг 2 — уставка %d °C, время выхода 0 мин, выдержка %d мин%s",
+            cfg.preheatTemp, cfg.preheatRampMin, cfg.preheatHoldMin,
+            static_cast<int>(cfg.setpoint), holdMin,
+            (cfg.maxTimeSec / 60 > 1092)
+                ? " (ограничено пределом 1092 мин; HeatControl остановит по max_time)" : "");
+    } else {
+        programInfo = wxString::Format(
+            "одношаговой: уставка %d °C, время выхода 0 мин, выдержка %d мин%s",
+            static_cast<int>(cfg.setpoint), holdMin,
+            (cfg.maxTimeSec / 60 > 1092)
+                ? " (ограничено пределом 1092 мин; HeatControl остановит по max_time)" : "");
+    }
     wxString text = wxString::Format(
         "Печь %d, программа (ПРГ) %d.\n\n"
         "Тест работает в двухпозиционном режиме rEG.t=CPr: выход только 0 или 100 %%. "
@@ -315,8 +426,7 @@ void PidSetupPanel::onStart(wxCommandEvent&) {
         "Параметры теста: уставка %d °C; max_temp %d °C; max_time %d мин; "
         "число циклов: %s; HYS.C %.1f °C; tHP %.2f с; t.L %.3f с (tHP/t.L "
         "в CPr не участвуют, сохраняются для будущего PID).\n\n"
-        "ВНИМАНИЕ: программа ПРГ %d в приборе будет заменена одношаговой: "
-        "уставка %d °C, время выхода 0 мин, выдержка %d мин%s. "
+        "ВНИМАНИЕ: программа ПРГ %d в приборе будет заменена %s. "
         "Прежнее задание этой программы будет потеряно.\n\n"
         "Тест начнёт нагревать печь до уставки. При потере связи HeatControl "
         "не прерывает тест; прибор должен завершить шаг по своей выдержке. "
@@ -330,18 +440,15 @@ void PidSetupPanel::onStart(wxCommandEvent&) {
         deviceId_, slot, cfg.hys, cfg.hys / 2.0, static_cast<int>(cfg.maxTemp),
         static_cast<int>(cfg.setpoint), static_cast<int>(cfg.maxTemp),
         cfg.maxTimeSec / 60, cycleText, cfg.hys, cfg.thpSec, cfg.tlSec,
-        slot, static_cast<int>(cfg.setpoint), holdMin,
-        (cfg.maxTimeSec / 60 > 1092)
-            ? " (ограничено пределом прибора 1092 мин; HeatControl остановит по max_time)"
-            : "");
+        slot, programInfo);
 
-    if (wxMessageBox(text, "Подбор ПИД — подтверждение",
+    if (wxMessageBox(text, "Калибровка ПИД — подтверждение",
                      wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
         return;
 
     if (!controller_->start(deviceId_, cfg, err)) {
         wxMessageBox("Не удалось запустить тест:\n" + err,
-                     "Подбор ПИД", wxOK | wxICON_ERROR, this);
+                     "Калибровка ПИД", wxOK | wxICON_ERROR, this);
         return;
     }
     refreshDynamic();
@@ -351,7 +458,7 @@ void PidSetupPanel::onStop(wxCommandEvent&) {
     if (!controller_ || !controller_->isActiveFor(deviceId_)) return;
     if (wxMessageBox("Прервать ПИД-тест и остановить печь?\n"
                      "Результат не будет выдан, событие прерывания попадёт в журнал.",
-                     "Подбор ПИД", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+                     "Калибровка ПИД", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
         return;
     controller_->stopByUser(deviceId_);
     refreshDynamic();
@@ -389,6 +496,11 @@ void PidSetupPanel::refreshDynamic() {
     spMinCycles_->Enable(editable && !autoCyclesCheck_->GetValue());
     spThp_->Enable(editable);
     spTl_->Enable(editable);
+    preheatCheck_->Enable(editable);
+    const bool pre = preheatCheck_->GetValue();
+    spPreheatTemp_->Enable(editable && pre);
+    spPreheatRamp_->Enable(editable && pre);
+    spPreheatHold_->Enable(editable && pre);
 
     if (lastActive_ && !active) loadResultFromDb();
     lastActive_ = active;
@@ -401,7 +513,7 @@ PidTuneDialog::PidTuneDialog(wxWindow* parent, int initialDeviceId,
                              PidTestController* controller,
                              DeviceManager* devices,
                              Database* db)
-    : wxDialog(parent, wxID_ANY, "Подбор ПИД",
+    : wxDialog(parent, wxID_ANY, "Калибровка ПИД",
                wxDefaultPosition, wxSize(760, 760),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , controller_(controller)

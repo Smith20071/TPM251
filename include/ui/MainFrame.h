@@ -123,7 +123,7 @@ private:
 
     // Из-за чего сигналим. Нужно, чтобы снимать сигнал, когда причина ушла:
     // связь вернулась или прибор вышел из аварии.
-    enum class AlarmKind { None, Finished, FurnaceAlarm, LinkLoss };
+    enum class AlarmKind { None, Finished, FurnaceAlarm, LinkLoss, PidFinished, PidFailed };
 
     void startAlarm(AlarmKind kind, int deviceId);
     void stopAlarm();

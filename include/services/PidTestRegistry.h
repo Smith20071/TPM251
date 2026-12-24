@@ -5,6 +5,9 @@
 // теста пишет из UI-потока, поэтому доступ защищён мьютексом.
 class PidTestRegistry {
 public:
-    static void setActive(int deviceId, int testNo);
+    // Фаза активной калибровки для плитки/телеметрии.
+    enum Phase { None = 0, Preheating = 1, Calibrating = 2 };
+    static void setActive(int deviceId, int testNo, Phase phase = Calibrating);
     static int activeTestNo(int deviceId);
+    static Phase activePhase(int deviceId);
 };

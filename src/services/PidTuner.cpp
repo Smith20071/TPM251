@@ -34,6 +34,7 @@ void Analyzer::addSample(double timeSec, double tempC, int outputRaw) {
     if (!std::isfinite(timeSec) || !std::isfinite(tempC)) return;
     if (outputRaw != 0 && outputRaw != 1000) return; // авария проверяется выше
     if (havePrev_ && timeSec <= lastTime_) return;
+    if (havePrev_) sampleIntervals_.push_back(timeSec - lastTime_);
     lastTime_ = timeSec;
 
     if (!havePrev_) {
@@ -180,6 +181,20 @@ bool Analyzer::buildRecommendation(int useN) {
     r.dutyPct = sumDuty / static_cast<double>(duties.size());
     r.cyclesUsed = useN;
 
+    // Качество измерения. Один отсчёт на период даёт шаг квантования
+    // скважности ≈ 100/N процентных пунктов; для надёжной проверки критерия
+    // ±5 п.п. нужно не менее 20 отсчётов на период. Это диагностика, саму
+    // рекомендацию она не отменяет, но результат помечается предупреждением.
+    r.sampleIntervalSec = medianOf(sampleIntervals_);
+    r.samplesPerPeriod = (r.sampleIntervalSec > 0.0)
+        ? r.pu / r.sampleIntervalSec : 0.0;
+    r.pollTooRare = (r.samplesPerPeriod > 0.0 && r.samplesPerPeriod < 20.0);
+    if (r.pollTooRare) {
+        // Период опроса в настройках целый, минимум 1 с.
+        r.recommendedPollSec = static_cast<int>(std::floor(r.pu / 20.0));
+        if (r.recommendedPollSec < 1) r.recommendedPollSec = 1;
+    }
+
     const double eps = cfg_.hys / 2.0;
     if (!(r.amplitude > 0.0) || r.amplitude <= eps + 1e-12) {
         result_.reason = NoRecommendationReason::AmplitudeTooSmall;
@@ -206,8 +221,13 @@ bool Analyzer::buildRecommendation(int useN) {
     // P.nom в ТРМ251 — целое число процентов; i.min/i.UPr — целые смещения
     // относительно P.nom. Округляем оценку по средней скважности до целого.
     r.pNom = std::max(0.0, std::min(100.0, std::round(r.dutyPct)));
-    r.iMin = std::max(-100.0, std::min(100.0, r.pNom - 15.0));
-    r.iUPr = std::max(-100.0, std::min(100.0, r.pNom + 15.0));
+    // В ТРМ251 i.min/i.UPr при заданном P.nom — это СМЕЩЕНИЯ относительно
+    // номинальной мощности (пример руководства: P.nom=60, пределы 50..70 %
+    // задаются как i.min=-10 %, i.UPr=+10 %). Поэтому рекомендация ±15
+    // процентных пунктов вокруг P.nom — это i.min = -15 %, i.UPr = +15 %,
+    // а не абсолютные P.nom ± 15.
+    r.iMin = -15.0;
+    r.iUPr = 15.0;
 
     // Допустимые диапазоны ТРМ251: Pb 0.001..9999, ti до 1092 минут,
     // td.ti 0..0.3. Рекомендацию вне диапазонов не выдаём.

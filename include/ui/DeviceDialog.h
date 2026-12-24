@@ -17,7 +17,8 @@ public:
                  ConnectionRepository& connections,
                  PidTestController*    pidController = nullptr,
                  DeviceManager*        deviceManager = nullptr,
-                 Database*             db = nullptr);
+                 Database*             db = nullptr,
+                 bool                  isAdmin = false);
     bool Changed() const { return changed_; }
 
 private:
@@ -47,6 +48,7 @@ private:
     PidTestController*    pidController_ = nullptr;
     DeviceManager*        deviceManager_ = nullptr;
     Database*             db_ = nullptr;
+    bool                  isAdmin_ = false;
 
     std::vector<Device>     items_;
     std::vector<Connection> connections_;

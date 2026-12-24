@@ -21,6 +21,10 @@ struct Config {
     int    maxTimeSec = 4 * 3600;
     bool   autoCycles = true;   // true — сам решает по устойчивости; false — ровно minCycles
     int    minCycles = 3;       // ручное число полных циклов 3..5
+    bool   preheatEnabled = true; // шаг 1 — предварительный прогрев
+    double preheatTemp = 0.0;   // температура прогрева, °C (по умолчанию 90 % уставки)
+    int    preheatRampMin = 30; // время выхода на температуру прогрева, мин
+    int    preheatHoldMin = 15; // выдержка при температуре прогрева, мин
     double thpSec = 1.0;        // tHP — для будущего ПИД, в CPr не участвует
     double tlSec = 0.05;        // t.L — минимальная длительность импульса ШИМ
 };
@@ -47,9 +51,14 @@ struct Recommendation {
     double tdSec = 0.0;         // Td = Pu / 6.3, с
     double tdTi = 0.0;          // отношение Td / Ti (параметр td.ti прибора)
     double pNom = 0.0;          // оценка номинальной мощности по скважности, %
-    double iMin = 0.0;          // ограничение минимума интеграла (смещение от P.nom), %
-    double iUPr = 0.0;          // ограничение максимума интеграла (смещение от P.nom), %
+    double iMin = 0.0;          // смещение минимума интеграла от P.nom, % (рекомендуется -15)
+    double iUPr = 0.0;          // смещение максимума интеграла от P.nom, % (рекомендуется +15)
     int    cyclesUsed = 0;      // сколько последних циклов усреднено
+    // Качество выборки: медианный интервал опроса и число отсчётов на период.
+    double sampleIntervalSec = 0.0;
+    double samplesPerPeriod = 0.0;
+    bool   pollTooRare = false;   // < 20 отсчётов на период — мало для скважности
+    int    recommendedPollSec = 0; // рекомендуемый период опроса (целое, ≥1 с)
 };
 
 enum class Outcome {
@@ -106,6 +115,7 @@ private:
     double tempMin_ = 0.0;
     double tempMax_ = 0.0;
     double lastTime_ = 0.0;
+    std::vector<double> sampleIntervals_; // интервалы между успешными опросами
 };
 
 // Медиана трёх значений (для 3 циклов — средний элемент).

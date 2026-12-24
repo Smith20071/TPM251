@@ -17,6 +17,7 @@ const wxColour kYellow(230, 180,  30);
 const wxColour kGray  (160, 160, 160);
 const wxColour kRed   (200,  50,  50);
 const wxColour kBlue  ( 80,  80, 200);
+const wxColour kTesting(190, 90,   0);
 
 // Ось температуры на плитке фиксированная: 0..1300 °C
 const double kGraphTempMin = 0.0;
@@ -840,7 +841,11 @@ void DeviceTile::renderTile(wxDC& dc) {
     dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
     wxString mtext;
-    if (state_.connected)                  mtext = modeText(state_.mode);
+    const bool preheating = state_.connected && state_.pid_test_no > 0 && state_.pid_test_phase == 1;
+    const bool testing = state_.connected && state_.pid_test_no > 0 && state_.pid_test_phase != 1;
+    if (preheating)                        mtext = "Прогрев";
+    else if (testing)                      mtext = "Калибровка ПИД";
+    else if (state_.connected)             mtext = modeText(state_.mode);
     else if (linkActive_ && !linkExpired_) mtext = "Соединение...";
     else                                   mtext = "Нет связи";
     const wxSize ms = dc.GetTextExtent(mtext);
@@ -860,7 +865,9 @@ void DeviceTile::renderTile(wxDC& dc) {
     const wxSize nameSz = dc.GetTextExtent(shownTitle);
 
     wxColour statusColour = kGray;
-    if (state_.connected)                  statusColour = modeColor(state_.mode);
+    if (preheating)                        statusColour = wxColour(140, 70, 190);
+    else if (testing)                      statusColour = kTesting;
+    else if (state_.connected)             statusColour = modeColor(state_.mode);
     else if (linkActive_ && !linkExpired_) statusColour = kYellow;
     dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));

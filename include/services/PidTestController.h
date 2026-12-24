@@ -48,6 +48,15 @@ public:
     int activeDeviceId() const { return active_ ? deviceId_ : 0; }
     int activeTestNo() const { return active_ ? testNo_ : 0; }
 
+    // Событие окончания теста для звукового/визуального оповещения оператора.
+    // Забирается из MainFrame в UI-потоке; для PidInterrupted не выставляется.
+    struct FinishNotice {
+        int deviceId = 0;
+        int testNo = 0;
+        bool recommendation = false;
+    };
+    bool takeFinishNotice(FinishNotice& out);
+
     struct Snapshot {
         bool active = false;
         bool thisDevice = false;
@@ -56,13 +65,14 @@ public:
     Snapshot snapshot(int deviceId) const;
 
 private:
-    enum class Phase { Idle, Loading, Starting, Running };
+    enum class Phase { Idle, Loading, Starting, Preheating, Running };
 
     void finish(EventType type, const wxString& details, const wxString& resultText,
                 bool sendStop);
     void abort(const wxString& reason, bool sendStop);
     void finishRecommended();
     void finishNoRecommendation(const wxString& reason, bool sendStop);
+    void beginCalibrationPhase();
     void sendStopCommand();
     wxString configText() const;
     wxString gapText() const;
@@ -97,4 +107,12 @@ private:
     double totalGapSec_ = 0.0;
     double gapThresholdSec_ = 300.0;
     bool   gapWarn_ = false;
+
+    // Предварительный прогрев (шаг 1 двухшаговой программы)
+    double preheatStartEpoch_ = 0.0;
+    double preheatDeadlineEpoch_ = 0.0;
+    double preheatDurationSec_ = 0.0;
+
+    bool         noticePending_ = false;
+    FinishNotice notice_;
 };

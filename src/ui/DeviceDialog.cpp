@@ -23,7 +23,8 @@ public:
                      const std::vector<Device>& allDevices,
                      PidTestController* pidController,
                      DeviceManager* deviceManager,
-                     Database* db)
+                     Database* db,
+                     bool isAdmin)
         : wxDialog(parent, wxID_ANY,
                    wxString::Format("Редактирование: %s", wxString::FromUTF8(d.name)),
                    wxDefaultPosition, wxSize(720, 760),
@@ -34,6 +35,7 @@ public:
         , pidController_(pidController)
         , deviceManager_(deviceManager)
         , db_(db)
+        , isAdmin_(isAdmin)
     {
         createControls();
         fillFromDevice(d_);
@@ -147,18 +149,21 @@ private:
         page->SetSizer(v);
         notebook->AddPage(page, "Печь", true);
 
-        wxPanel* pidPage = new wxPanel(notebook);
-        wxBoxSizer* pv = new wxBoxSizer(wxVERTICAL);
-        if (pidController_ && deviceManager_ && db_) {
-            pidPanel_ = new PidSetupPanel(pidPage, d_.id, pidController_,
-                                          deviceManager_, db_);
-            pv->Add(pidPanel_, 1, wxEXPAND);
-        } else {
-            pv->Add(new wxStaticText(pidPage, wxID_ANY,
-                "Подбор ПИД недоступен в этом режиме."), 0, wxALL, 12);
+        // Калибровка ПИД — опасная операция с нагревом, только администратор.
+        if (isAdmin_) {
+            wxPanel* pidPage = new wxPanel(notebook);
+            wxBoxSizer* pv = new wxBoxSizer(wxVERTICAL);
+            if (pidController_ && deviceManager_ && db_) {
+                pidPanel_ = new PidSetupPanel(pidPage, d_.id, pidController_,
+                                              deviceManager_, db_);
+                pv->Add(pidPanel_, 1, wxEXPAND);
+            } else {
+                pv->Add(new wxStaticText(pidPage, wxID_ANY,
+                    "Калибровка ПИД недоступна в этом режиме."), 0, wxALL, 12);
+            }
+            pidPage->SetSizer(pv);
+            notebook->AddPage(pidPage, "Калибровка ПИД", false);
         }
-        pidPage->SetSizer(pv);
-        notebook->AddPage(pidPage, "Подбор ПИД", false);
 
         outer->Add(notebook, 1, wxEXPAND | wxALL, 8);
         outer->Add(CreateButtonSizer(wxOK | wxCANCEL), 0,
@@ -317,6 +322,7 @@ private:
     PidTestController*             pidController_ = nullptr;
     DeviceManager*                 deviceManager_ = nullptr;
     Database*                      db_ = nullptr;
+    bool                           isAdmin_ = false;
 
     wxTextCtrl* nameCtrl_ = nullptr;
     wxChoice*   channelChoice_ = nullptr;
@@ -340,7 +346,8 @@ DeviceDialog::DeviceDialog(wxWindow* parent,
                            ConnectionRepository& connections,
                            PidTestController* pidController,
                            DeviceManager* deviceManager,
-                           Database* db)
+                           Database* db,
+                           bool isAdmin)
     : wxDialog(parent, wxID_ANY, "Устройства (печи)",
                wxDefaultPosition, wxSize(900, 500),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
@@ -348,7 +355,8 @@ DeviceDialog::DeviceDialog(wxWindow* parent,
     , connectionsRepo_(connections)
     , pidController_(pidController)
     , deviceManager_(deviceManager)
-    , db_(db)
+        , db_(db)
+        , isAdmin_(isAdmin)
 {
     createControls();
     reloadList();
@@ -602,7 +610,7 @@ void DeviceDialog::onEdit(wxCommandEvent&) {
     const int keepId = d->id;   // id печи не меняется: по нему и вернёмся
     Device copy = *d;
     EditDeviceDialog dlg(this, copy, connections_, items_,
-                         pidController_, deviceManager_, db_);
+                         pidController_, deviceManager_, db_, isAdmin_);
 
     if (dlg.ShowModal() != wxID_OK) {
         // Отмена: запись та же, список не перезагружали - вернуть только фокус

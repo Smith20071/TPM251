@@ -52,11 +52,18 @@ wxString PidTestController::configText() const {
     const wxString cycles = cfg_.autoCycles
         ? wxString("авто (по устойчивости)")
         : wxString::Format("%d (вручную)", cfg_.minCycles);
-    return wxString::Format(
+    wxString s = wxString::Format(
         "уставка=%d °C; HYS.C=%.1f °C; tHP=%.2f с; t.L=%.3f с; "
         "max_temp=%.1f °C; max_time=%d мин; циклы=%s; ПРГ %d",
         static_cast<int>(std::llround(cfg_.setpoint)), cfg_.hys, cfg_.thpSec,
         cfg_.tlSec, cfg_.maxTemp, cfg_.maxTimeSec / 60, cycles, slot_);
+    if (cfg_.preheatEnabled)
+        s += wxString::Format(
+            "; прогрев=вкл (шаг 1: %.0f °C, выход %d мин, выдержка %d мин)",
+            cfg_.preheatTemp, cfg_.preheatRampMin, cfg_.preheatHoldMin);
+    else
+        s += "; прогрев=выкл";
+    return s;
 }
 
 wxString PidTestController::gapText() const {
@@ -127,6 +134,17 @@ bool PidTestController::start(int deviceId, pidtune::Config cfg, wxString& error
         error = "Минимум полных циклов должен быть от 3 до 5.";
         return false;
     }
+    if (cfg.preheatEnabled) {
+        if (!(cfg.preheatTemp > 0.0) || cfg.preheatTemp > 1250.0) {
+            error = "Не задана температура прогрева (допустимо 1…1250 °C).";
+            return false;
+        }
+        if (cfg.preheatRampMin < 1 || cfg.preheatRampMin > 1092 ||
+            cfg.preheatHoldMin < 1 || cfg.preheatHoldMin > 1092) {
+            error = "Время выхода и выдержка прогрева должны быть от 1 до 1092 минут.";
+            return false;
+        }
+    }
     if (!(cfg.thpSec > 0.0) || !(cfg.tlSec > 0.0)) {
         error = "Параметры ШИМ tHP и t.L должны быть больше 0.";
         return false;
@@ -162,9 +180,25 @@ bool PidTestController::start(int deviceId, pidtune::Config cfg, wxString& error
         error = "Прибор сообщает неисправность: " + wxString::FromUTF8(st.error.c_str());
         return false;
     }
+    if (cfg.preheatEnabled && std::isfinite(st.temperature) &&
+        st.temperature > cfg.preheatTemp + std::max(1.0, cfg.hys)) {
+        error = wxString::Format(
+            "Температура печи %.1f °C выше температуры прогрева %.0f °C. "
+            "Остудите печь ниже температуры прогрева или измените её: "
+            "при разных начальных условиях калибровка будет искажена.",
+            st.temperature, cfg.preheatTemp);
+        return false;
+    }
 
     // Уставка шага прибора — целые °C. Округляем и фиксируем фактическое значение.
     cfg.setpoint = static_cast<double>(std::llround(cfg.setpoint));
+    if (cfg.preheatEnabled) {
+        cfg.preheatTemp = static_cast<double>(std::llround(cfg.preheatTemp));
+        if (!(cfg.preheatTemp > 0.0) || cfg.preheatTemp >= cfg.setpoint) {
+            error = "Температура прогрева должна быть ниже уставки калибровки.";
+            return false;
+        }
+    }
 
     // Параметры теста сохраняются в настройках печи (для следующего открытия
     // вкладки и после перезапуска программы).
@@ -176,6 +210,10 @@ bool PidTestController::start(int deviceId, pidtune::Config cfg, wxString& error
     d.pid_max_time_min = cfg.maxTimeSec / 60;
     d.pid_min_cycles = cfg.minCycles;
     d.pid_auto_cycles = cfg.autoCycles;
+    d.pid_preheat_enabled = cfg.preheatEnabled;
+    d.pid_preheat_temp = cfg.preheatTemp;
+    d.pid_preheat_ramp_min = cfg.preheatRampMin;
+    d.pid_preheat_hold_min = cfg.preheatHoldMin;
     if (!repo.update(d)) {
         error = "Не удалось сохранить параметры ПИД-теста в настройках печи.";
         return false;
@@ -207,25 +245,38 @@ bool PidTestController::start(int deviceId, pidtune::Config cfg, wxString& error
     totalGapSec_ = 0.0;
     gapWarn_ = false;
     gapThresholdSec_ = std::max(300.0, 2.0 * d.recovery_sec);
+    preheatStartEpoch_ = 0.0;
+    preheatDeadlineEpoch_ = 0.0;
+    preheatDurationSec_ = 0.0;
     commandDeadline_ = wxDateTime::Now() + wxTimeSpan::Seconds(75);
 
-    PidTestRegistry::setActive(deviceId, testNo_);
+    PidTestRegistry::setActive(deviceId, testNo_,
+        cfg_.preheatEnabled ? PidTestRegistry::Preheating : PidTestRegistry::Calibrating);
 
     EventLog::write(EventType::PidTestStarted,
-        wxString::Format("Тест №%d печь %d (%s): старт ПИД-теста; %s; версия %s",
+        wxString::Format("Калибровка №%d печь %d (%s): старт калибровки ПИД; %s; версия %s",
                          testNo_, deviceId, deviceName_, configText(),
                          heatcontrol::kAppVersion),
         deviceId);
 
-    // Одношаговая программа: время роста 0 (сразу на уставку), выдержка —
-    // страховочный таймаут прибора. Ограничение прибора — 1092 минуты.
+    // Двухшаговая программа (если включён прогрев): шаг 1 — выход на Tпрогр
+    // с заданным временем и выдержкой; шаг 2 — уставка калибровки.
+    // Без прогрева — прежняя одношаговая программа.
     DeviceCommand load;
     load.type = CommandType::LoadProgram;
     load.slot = slot_;
     load.t_scl = 0;            // H.min (значение времени в минутах)
     load.start_step = 1;
+    if (cfg_.preheatEnabled) {
+        Step pre;
+        pre.number = 1;
+        pre.temp = static_cast<int>(std::llround(cfg_.preheatTemp));
+        pre.rate_min = cfg_.preheatRampMin;
+        pre.hold_min = cfg_.preheatHoldMin;
+        load.steps.push_back(pre);
+    }
     Step s;
-    s.number = 1;
+    s.number = cfg_.preheatEnabled ? 2 : 1;
     s.temp = static_cast<int>(cfg_.setpoint);
     s.rate_min = 0;
     s.hold_min = std::min(cfg_.maxTimeSec / 60, 1092);
@@ -264,6 +315,16 @@ void PidTestController::finish(EventType type, const wxString& details,
                                const wxString& resultText, bool sendStop) {
     if (!active_) return;
     const int dev = deviceId_;
+    const int finishedTestNo = testNo_;
+    // Оператора оповещаем только о штатном окончании теста: с рекомендацией
+    // или без неё (истёк max_time). Прерванный вручную тест — действие самого
+    // оператора, отдельный сигнал не нужен.
+    if (type == EventType::PidRecommended || type == EventType::PidInsufficientData) {
+        notice_.deviceId = dev;
+        notice_.testNo = finishedTestNo;
+        notice_.recommendation = (type == EventType::PidRecommended);
+        noticePending_ = true;
+    }
     PidTestRegistry::setActive(dev, 0);
     EventLog::write(type, details, dev);
     DeviceRepository repo(db_);
@@ -283,6 +344,14 @@ void PidTestController::finish(EventType type, const wxString& details,
     gapOpen_ = false;
 }
 
+bool PidTestController::takeFinishNotice(FinishNotice& out) {
+    if (!noticePending_) return false;
+    out = notice_;
+    noticePending_ = false;
+    notice_ = FinishNotice();
+    return true;
+}
+
 void PidTestController::finishRecommended() {
     if (!active_ || !analyzer_) return;
     const auto& r = analyzer_->result();
@@ -298,6 +367,11 @@ void PidTestController::finishRecommended() {
     wxString result = resultTitle(testNo_, deviceId_, deviceName_) + "\n";
     result += "Завершён: " + now.Format("%d.%m.%Y %H:%M:%S") +
               "; длительность: " + fmtSeconds(elapsedSeconds()) + "\n";
+    if (cfg_.preheatEnabled && preheatDurationSec_ > 0.0)
+        result += wxString::Format(
+            "Предварительный прогрев: %s (цель %.0f °C, выход %d мин, выдержка %d мин)\n",
+            fmtSeconds(preheatDurationSec_), cfg_.preheatTemp,
+            cfg_.preheatRampMin, cfg_.preheatHoldMin);
     if (r.stabilityConfirmed) {
         result += wxString::Format(
             "Устойчивость последних 3 циклов подтверждена; в расчёт взято циклов: %d\n",
@@ -322,6 +396,30 @@ void PidTestController::finishRecommended() {
         rec.pb, fmtMinSec(rec.tiSec), static_cast<int>(std::llround(rec.tiSec)),
         rec.tdTi, rec.tdTi, rec.kc, rec.tiSec, rec.tdSec, rec.pNom, rec.iMin, rec.iUPr);
     result += "Параметры теста: " + configText() + "\n";
+    if (rec.pollTooRare) {
+        result += wxString::Format(
+            "ВНИМАНИЕ: низкая частота опроса — мало отсчётов на период!\n"
+            "  В среднем %.1f отсчёта на цикл (интервал опроса %.1f с, период %.1f с).\n"
+            "  Шаг квантования скважности ~ %.1f п.п. — результат может быть неточен.\n",
+            rec.samplesPerPeriod, rec.sampleIntervalSec, rec.pu,
+            100.0 / std::max(1.0, rec.samplesPerPeriod));
+        const double bestSamples = rec.pu / std::max(1, rec.recommendedPollSec);
+        if (rec.sampleIntervalSec <= rec.recommendedPollSec + 0.25) {
+            result += wxString::Format(
+                "  Период опроса уже минимально возможный (1 с), он даёт %.1f отсчёта "
+                "на период — интерпретируйте результат осторожно.\n",
+                bestSamples);
+        } else if (bestSamples < 20.0) {
+            result += wxString::Format(
+                "  Уменьшите период опроса до минимального 1 с: это даст около %.1f отсчёта "
+                "на период, что всё ещё меньше 20 — точность останется ограниченной.\n",
+                bestSamples);
+        } else {
+            result += wxString::Format(
+                "  Уменьшите период опроса до %d с (нужно не менее 20 отсчётов на период).\n",
+                rec.recommendedPollSec);
+        }
+    }
     result += gapText() + "\n";
     result += "Это начальная настройка. Введите значения вручную в ТРМ251, "
               "верните rEG.t=Pid и выполните проверочный прогон.\n";
@@ -333,6 +431,25 @@ void PidTestController::finishRecommended() {
         static_cast<int>(r.accepted.size()), gapText(), heatcontrol::kAppVersion);
     if (!r.stabilityConfirmed)
         details += "; ВНИМАНИЕ: устойчивость последних 3 циклов не подтверждена (ручное число циклов)";
+    if (rec.pollTooRare) {
+        const double bestSamples = rec.pu / std::max(1, rec.recommendedPollSec);
+        wxString pollNote;
+        if (rec.sampleIntervalSec <= rec.recommendedPollSec + 0.25) {
+            pollNote = wxString("период опроса уже минимальный 1 с");
+        } else if (bestSamples < 20.0) {
+            pollNote = wxString::Format(
+                "рекомендуется уменьшить период опроса до минимального 1 с, "
+                "но даже он даст лишь %.1f отсч./период — точность ограничена",
+                bestSamples);
+        } else {
+            pollNote = wxString::Format("рекомендуется уменьшить период опроса до %d с",
+                                        rec.recommendedPollSec);
+        }
+        details += wxString::Format(
+            "; ВНИМАНИЕ: редкий опрос — %.1f отсч./период, интервал %.1f с, период %.1f с; "
+            "%s (нужно не менее 20 отсч./период)",
+            rec.samplesPerPeriod, rec.sampleIntervalSec, rec.pu, pollNote);
+    }
     finish(EventType::PidRecommended, details, result, true);
 }
 
@@ -350,6 +467,11 @@ void PidTestController::finishNoRecommendation(const wxString& reason, bool send
     result += "Завершён без рекомендации: " + reason + "\n";
     result += "Завершён: " + now.Format("%d.%m.%Y %H:%M:%S") +
               "; длительность: " + fmtSeconds(elapsedSeconds()) + "\n";
+    if (cfg_.preheatEnabled && preheatDurationSec_ > 0.0)
+        result += wxString::Format(
+            "Предварительный прогрев: %s (цель %.0f °C, выход %d мин, выдержка %d мин)\n",
+            fmtSeconds(preheatDurationSec_), cfg_.preheatTemp,
+            cfg_.preheatRampMin, cfg_.preheatHoldMin);
     result += wxString::Format("Полных циклов: всего %d, принято %d (минимум %d)\n",
                                r.totalCompleted, static_cast<int>(r.accepted.size()),
                                cfg_.minCycles);
@@ -371,9 +493,12 @@ void PidTestController::finishNoRecommendation(const wxString& reason, bool send
 
 void PidTestController::stopByUser(int deviceId) {
     if (!active_ || deviceId != deviceId_) return;
-    const bool running = (phase_ == Phase::Running);
-    abort(running ? "остановлено оператором" : "остановлено оператором до запуска",
-          true);
+    const wxString reason = (phase_ == Phase::Running)
+        ? wxString("остановлено оператором")
+        : (phase_ == Phase::Preheating
+               ? wxString("остановлено оператором во время предварительного прогрева")
+               : wxString("остановлено оператором до запуска"));
+    abort(reason, true);
 }
 
 void PidTestController::abortAll(const wxString& reason, bool sendStop) {
@@ -405,31 +530,57 @@ bool PidTestController::onCommandResult(const CommandResult& res) {
             abort("ошибка запуска тестовой программы: " + msg, false);
             return true;
         }
-        phase_ = Phase::Running;
-        runStartedAt_ = wxDateTime::Now();
-        runStartEpoch_ = nowEpoch();
-        lastFreshEpoch_ = runStartEpoch_;
-        lastStamp_ = devices_.getState(deviceId_).lastUpdate;
-        gapOpen_ = false;
-        gapStartEpoch_ = 0.0;
-        gapWarn_ = false;
-        maxGapSec_ = 0.0;
-        totalGapSec_ = 0.0;
-        analyzer_.reset(new pidtune::Analyzer(cfg_));
+        if (cfg_.preheatEnabled) {
+            phase_ = Phase::Preheating;
+            preheatStartEpoch_ = nowEpoch();
+            preheatDeadlineEpoch_ = preheatStartEpoch_ +
+                (cfg_.preheatRampMin + cfg_.preheatHoldMin) * 60.0 + 300.0;
+            preheatDurationSec_ = 0.0;
+            lastFreshEpoch_ = preheatStartEpoch_;
+            lastStamp_ = devices_.getState(deviceId_).lastUpdate;
+            gapOpen_ = false;
+            gapStartEpoch_ = 0.0;
+            gapWarn_ = false;
+            maxGapSec_ = 0.0;
+            totalGapSec_ = 0.0;
+            analyzer_.reset();
+            PidTestRegistry::setActive(deviceId_, testNo_, PidTestRegistry::Preheating);
+            return true;
+        }
+        beginCalibrationPhase();
         return true;
     }
 
     return false;
 }
 
+void PidTestController::beginCalibrationPhase() {
+    if (!active_) return;
+    phase_ = Phase::Running;
+    runStartedAt_ = wxDateTime::Now();
+    runStartEpoch_ = nowEpoch();
+    if (preheatStartEpoch_ > 0.0)
+        preheatDurationSec_ = std::max(0.0, runStartEpoch_ - preheatStartEpoch_);
+    lastFreshEpoch_ = runStartEpoch_;
+    lastStamp_ = devices_.getState(deviceId_).lastUpdate;
+    gapOpen_ = false;
+    gapStartEpoch_ = 0.0;
+    gapWarn_ = false;
+    maxGapSec_ = 0.0;
+    totalGapSec_ = 0.0;
+    analyzer_.reset(new pidtune::Analyzer(cfg_));
+    PidTestRegistry::setActive(deviceId_, testNo_, PidTestRegistry::Calibrating);
+}
+
 void PidTestController::onState(const DeviceState& st) {
     if (!active_ || st.id != deviceId_) return;
-    if (phase_ != Phase::Running) return;
+    if (phase_ != Phase::Running && phase_ != Phase::Preheating) return;
 
     if (!st.connected) {
         if (!gapOpen_) {
             gapOpen_ = true;
-            gapStartEpoch_ = lastFreshEpoch_ > 0.0 ? lastFreshEpoch_ : runStartEpoch_;
+            gapStartEpoch_ = lastFreshEpoch_ > 0.0 ? lastFreshEpoch_
+                : (runStartEpoch_ > 0.0 ? runStartEpoch_ : preheatStartEpoch_);
         }
         return;
     }
@@ -475,14 +626,32 @@ void PidTestController::onState(const DeviceState& st) {
         abort(wxString::Format("изменена программа прибора: ПРГ %d вместо ПРГ %d", st.program, slot_), true);
         return;
     }
-    if (st.step != 1) {
-        abort(wxString::Format("изменён текущий шаг программы: %d вместо 1", st.step), true);
-        return;
+    if (phase_ == Phase::Preheating && st.step == 2) {
+        // Прибор сам перешёл на шаг 2 после выдержки нагрева.
+        // Только с этого момента начинает работать анализатор циклов.
+        beginCalibrationPhase();
     }
-    if (st.has_target_setpoint && std::fabs(st.target_setpoint - cfg_.setpoint) > 0.51) {
-        abort(wxString::Format("изменена уставка: %.1f °C вместо %.1f °C",
-                               st.target_setpoint, cfg_.setpoint), true);
-        return;
+    if (phase_ == Phase::Preheating) {
+        if (st.step != 1) {
+            abort(wxString::Format("изменён текущий шаг программы: %d вместо шага 1 (прогрев)", st.step), true);
+            return;
+        }
+        if (st.has_target_setpoint && std::fabs(st.target_setpoint - cfg_.preheatTemp) > 0.51) {
+            abort(wxString::Format("изменена уставка прогрева: %.1f °C вместо %.1f °C",
+                                   st.target_setpoint, cfg_.preheatTemp), true);
+            return;
+        }
+    } else {
+        const int expectedStep = cfg_.preheatEnabled ? 2 : 1;
+        if (st.step != expectedStep) {
+            abort(wxString::Format("изменён текущий шаг программы: %d вместо %d", st.step, expectedStep), true);
+            return;
+        }
+        if (st.has_target_setpoint && std::fabs(st.target_setpoint - cfg_.setpoint) > 0.51) {
+            abort(wxString::Format("изменена уставка: %.1f °C вместо %.1f °C",
+                                   st.target_setpoint, cfg_.setpoint), true);
+            return;
+        }
     }
     if (!std::isfinite(st.temperature)) {
         abort("температура недостоверна (не число)", true);
@@ -503,6 +672,7 @@ void PidTestController::onState(const DeviceState& st) {
         }
     }
 
+    if (phase_ == Phase::Preheating) return;
     analyzer_->addSample(sampleEpoch, st.temperature, st.output);
     const auto& r = analyzer_->result();
     if (r.outcome == pidtune::Outcome::Recommended) {
@@ -531,6 +701,13 @@ void PidTestController::tick() {
         return;
     }
 
+    if (phase_ == Phase::Preheating) {
+        if (preheatDeadlineEpoch_ > 0.0 && nowEpoch() > preheatDeadlineEpoch_) {
+            abort("истёк тайм-аут предварительного прогрева — прибор не перешёл "
+                  "к шагу калибровки", true);
+        }
+        return;
+    }
     if (phase_ != Phase::Running) return;
     if (nowEpoch() - runStartEpoch_ > cfg_.maxTimeSec) {
         const DeviceState cur = devices_.getState(deviceId_);
@@ -550,29 +727,51 @@ PidTestController::Snapshot PidTestController::snapshot(int deviceId) const {
     s.active = active_ && deviceId_ == deviceId;
     s.thisDevice = s.active;
     if (!active_) {
-        s.liveText = "ПИД-тест не выполняется.";
+        s.liveText = "Калибровка ПИД не выполняется.";
         return s;
     }
     if (deviceId != deviceId_) {
-        s.liveText = wxString::Format("Сейчас выполняется ПИД-тест на другой печи (печь %d, тест №%d).",
+        s.liveText = wxString::Format("Сейчас выполняется калибровка ПИД на другой печи (печь %d, калибровка №%d).",
                                       deviceId_, testNo_);
         return s;
     }
 
-    const wxString title = wxString::Format("Тест №%d (печь %d): ", testNo_, deviceId_);
+    const wxString title = wxString::Format("Калибровка ПИД №%d (печь %d): ", testNo_, deviceId_);
     if (phase_ == Phase::Loading) {
-        s.liveText = title + wxString::Format("загрузка одношаговой программы в ПРГ %d…", slot_);
+        s.liveText = title + wxString::Format(
+            "загрузка %s программы в ПРГ %d…",
+            cfg_.preheatEnabled ? "двухшаговой" : "одношаговой", slot_);
         return s;
     }
     if (phase_ == Phase::Starting) {
         s.liveText = title + "запуск программы…";
         return s;
     }
+    if (phase_ == Phase::Preheating) {
+        const DeviceState cur = devices_.getState(deviceId_);
+        wxString t = title + "ПРОГРЕВ (шаг 1 из 2)";
+        t += wxString::Format(
+            "\nЦель прогрева: %.0f °C; время выхода: %d мин; выдержка: %d мин",
+            cfg_.preheatTemp, cfg_.preheatRampMin, cfg_.preheatHoldMin);
+        if (cur.connected) {
+            t += wxString::Format("\nСейчас: %.1f °C", cur.temperature);
+            if (cur.has_target_setpoint)
+                t += wxString::Format("; целевая уставка шага: %.1f °C", cur.target_setpoint);
+            if (cur.has_setpoint)
+                t += wxString::Format("; мгновенная уставка: %.1f °C", cur.setpoint);
+        }
+        t += wxString::Format("\nПрошло с запуска: %s", fmtSeconds(elapsedSeconds()));
+        t += "\nПосле прогрева автоматически начнётся калибровка ПИД (шаг 2).";
+        s.liveText = t;
+        return s;
+    }
 
     const auto& r = analyzer_ ? analyzer_->result() : pidtune::Result();
     const int accepted = static_cast<int>(r.accepted.size());
     wxString t = title;
-    t += wxString::Format("ВЫПОЛНЯЕТСЯ  %s / %s", fmtSeconds(elapsedSeconds()),
+    const double testElapsed = runStartEpoch_ > 0.0
+        ? std::max(0.0, nowEpoch() - runStartEpoch_) : 0.0;
+    t += wxString::Format("КАЛИБРОВКА (шаг 2)  %s / %s", fmtSeconds(testElapsed),
                           fmtSeconds(static_cast<double>(cfg_.maxTimeSec)));
     if (cfg_.autoCycles)
         t += wxString::Format("\nПолных циклов: всего %d, принято %d "

@@ -20,8 +20,8 @@ void TelemetryLog::write(const DeviceState& state) {
 
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "INSERT INTO telemetry (device_id, created_at, temp, setpoint, output, target_setpoint, pid_test_no, mode) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        "INSERT INTO telemetry (device_id, created_at, temp, setpoint, output, target_setpoint, pid_test_no, mode, program, step) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     if (sqlite3_prepare_v2(db_->handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
         lastError_ = wxString::FromUTF8(sqlite3_errmsg(db_->handle()));
@@ -42,6 +42,8 @@ void TelemetryLog::write(const DeviceState& state) {
         sqlite3_bind_null(stmt, 6);
     sqlite3_bind_int(stmt, 7, PidTestRegistry::activeTestNo(state.id));
     sqlite3_bind_int(stmt, 8, state.mode);
+    sqlite3_bind_int(stmt, 9, state.program);
+    sqlite3_bind_int(stmt, 10, state.step);
 
     if (sqlite3_step(stmt) != SQLITE_DONE) {
         lastError_ = wxString::FromUTF8(sqlite3_errmsg(db_->handle()));

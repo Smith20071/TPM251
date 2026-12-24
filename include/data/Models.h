@@ -235,9 +235,13 @@ struct Device {
     double      pid_thp = 1.0;           // tHP, с (для будущего ПИД, не для CPr)
     double      pid_tl = 0.05;           // t.L, с
     int         pid_max_time_min = 240;  // максимум времени теста, мин (10..1440)
-    int         pid_min_cycles = 3;      // минимум полных циклов (3..5)
-    bool        pid_auto_cycles = true;  // автоматически решать по устойчивости
-    std::string pid_last_result;         // последний результат теста (текст для вкладки)
+    int         pid_min_cycles = 3;      // минимум полных циклов (3..5)                   
+    bool        pid_auto_cycles = true;  // автоматически решать по устойчивости           
+    bool        pid_preheat_enabled = true; // шаг 1 «Прогрев» перед калибровкой
+    double      pid_preheat_temp = 0.0;   // температура прогрева; 0 = авто 90 % уставки
+    int         pid_preheat_ramp_min = 30; // время выхода на температуру прогрева, мин
+    int         pid_preheat_hold_min = 15; // выдержка при температуре прогрева, мин
+    std::string pid_last_result;         // последний результат теста (текст для вкладки) 
     int         sort_order = 0;
     std::string notes;
     int         last_part_id = 0;    // последний выбранный рецепт (0 = нет)
@@ -334,4 +338,6 @@ struct TelemetryPoint {
     int         pid_test_no = 0;         // номер активного ПИД-теста (0 — обычная строка)
     int         mode = -1;               // режим прибора при опросе; -1 = неизвестен (старые строки)
     bool        has_mode = false;
+    int         program = 0;             // номер программы прибора при опросе (0 = нет данных)
+    int         step = 0;                // номер шага программы при опросе (0 = нет данных)
 };

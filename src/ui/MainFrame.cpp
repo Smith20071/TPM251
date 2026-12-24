@@ -40,6 +40,7 @@
 #include "services/UpdateInstaller.h"
 #include "services/UpdateInfo.h"
 #include "services/PidTestController.h"
+#include "services/PidTestRegistry.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
 #include "utils/WindowState.h"
@@ -103,6 +104,16 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
 
     alarmTimer_ = new wxTimer(this);
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        // Окончание ПИД-теста: звук стихает по длительности из настроек,
+        // но информационная плашка остаётся до действия оператора —
+        // он может вернуться позже и должен видеть результат.
+        if (alarmKind_ == AlarmKind::PidFinished || alarmKind_ == AlarmKind::PidFailed) {
+            if (alarmPlaying_) {
+                wxSound::Stop();
+                alarmPlaying_ = false;
+            }
+            return;
+        }
         stopAlarm();
     }, alarmTimer_->GetId());
 
@@ -231,8 +242,6 @@ void MainFrame::createMenuBar() {
     wxMenu* partsMenu = new wxMenu();
     partsMenu->Append(ID_Parts,  "Рецепты");
     partsMenu->Append(ID_Routes, "Технологические карты");
-    partsMenu->AppendSeparator();
-    partsMenu->Append(ID_PidTuning, "Подбор ПИД…");
     mb->Append(partsMenu, "&Программы");
 
     wxMenu* logMenu = new wxMenu();
@@ -247,6 +256,7 @@ void MainFrame::createMenuBar() {
     settingsMenu->Append(ID_Connections,    "Интерфейсы связи");
     settingsMenu->Append(ID_Devices,        "Устройства");
     settingsMenu->Append(ID_Settings,       "Общие параметры");
+    settingsMenu->Append(ID_PidTuning,      "Калибровка ПИД…");
     settingsMenu->AppendSeparator();
     settingsMenu->Append(ID_ExportReferences, "Экспорт справочников...");
     settingsMenu->Append(ID_ImportDefaults, "Загрузка справочников...");
@@ -325,6 +335,8 @@ void MainFrame::applyPermissions() {
     mb->Enable(ID_Settings,  false);
     mb->Enable(ID_Connections, false);
     mb->Enable(ID_Devices,   false);
+    // Калибровка ПИД включает реальный нагрев и опасна — только администратор.
+    mb->Enable(ID_PidTuning, false);
 }
 
 void MainFrame::updateStatusBar() {
@@ -912,7 +924,7 @@ void MainFrame::onDevices(wxCommandEvent&) {
 
     DeviceRepository     repo(app->db());
     ConnectionRepository connections(app->db());
-    DeviceDialog dlg(this, repo, connections, pidTest_.get(), &devices_, &app->db());
+    DeviceDialog dlg(this, repo, connections, pidTest_.get(), &devices_, &app->db(), user_.is_admin);
     dlg.ShowModal();
 
     // Во время активного ПИД-теста каналы не перезапускаем: тест должен
@@ -942,6 +954,11 @@ void MainFrame::onConnections(wxCommandEvent&) {
 }
 
 void MainFrame::onPidTuning(wxCommandEvent&) {
+    if (!user_.is_admin) {
+        wxMessageBox("Калибровка ПИД доступна только администратору.",
+                     "Калибровка ПИД", wxOK | wxICON_WARNING, this);
+        return;
+    }
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app || !pidTest_) return;
     PidTuneDialog dlg(this, 0, pidTest_.get(), &devices_, &app->db());
@@ -1261,6 +1278,10 @@ void MainFrame::onTileServiceChanged(wxCommandEvent& event) {
 // ============================================================
 void MainFrame::onDeviceState(wxThreadEvent& event) {
     DeviceState st = event.GetPayload<DeviceState>();
+    // Активный ПИД-тест виден плитке и телеметрии: пока он идёт, состояние
+    // показывается как «Тестирование», а не обычная «Работа».
+    st.pid_test_no = PidTestRegistry::activeTestNo(st.id);
+    st.pid_test_phase = static_cast<int>(PidTestRegistry::activePhase(st.id));
     if (dashboard_) {
         dashboard_->setDeviceState(st);
     }
@@ -1369,7 +1390,24 @@ void MainFrame::onLinkTick(wxTimerEvent&) {
 }
 
 void MainFrame::onPidTick(wxTimerEvent&) {
-    if (pidTest_) pidTest_->tick();
+    if (!pidTest_) return;
+    pidTest_->tick();
+    // Штатное окончание ПИД-теста: звук «Завершено» (finish.wav) и плашка
+    // с результатом; без рекомендации — error.wav и явная надпись.
+    PidTestController::FinishNotice notice;
+    while (pidTest_->takeFinishNotice(notice)) {
+        if (notice.recommendation) {
+            SetStatusText(wxString::Format(
+                "Печь %d: ПИД-тест №%d завершён — рекомендация готова",
+                notice.deviceId, notice.testNo), 2);
+            startAlarm(AlarmKind::PidFinished, notice.deviceId);
+        } else {
+            SetStatusText(wxString::Format(
+                "Печь %d: ПИД-тест №%d завершён без рекомендации",
+                notice.deviceId, notice.testNo), 2);
+            startAlarm(AlarmKind::PidFailed, notice.deviceId);
+        }
+    }
 }
 
 void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
@@ -1691,7 +1729,8 @@ void MainFrame::onDeviceError(wxThreadEvent& event) {
 void MainFrame::startAlarm(AlarmKind kind, int deviceId) {
     if (kind == AlarmKind::None) return;
 
-    const bool isError = (kind != AlarmKind::Finished);
+    const bool pidKind = (kind == AlarmKind::PidFinished || kind == AlarmKind::PidFailed);
+    const bool isError = (kind != AlarmKind::Finished && kind != AlarmKind::PidFinished);
 
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
@@ -1700,7 +1739,9 @@ void MainFrame::startAlarm(AlarmKind kind, int deviceId) {
     AppSettings cfg;
     if (!sr.load(cfg)) return;
 
-    if (!cfg.sound_enabled) return;
+    // Обычные сигналы при выключенном звуке не показываем; окончание
+    // ПИД-теста показываем плашкой всегда, даже если звук отключён.
+    if (!cfg.sound_enabled && !pidKind) return;
 
     // Запоминаем, что за событие (ошибка или завершение).
     // Ошибка приоритетнее: если уже играет завершение, а пришла ошибка —
@@ -1717,6 +1758,8 @@ void MainFrame::startAlarm(AlarmKind kind, int deviceId) {
     case AlarmKind::LinkLoss:     title = "Нет связи";            break;
     case AlarmKind::FurnaceAlarm: title = "Ошибка";               break;
     case AlarmKind::Finished:     title = "Программа завершена";  break;
+    case AlarmKind::PidFinished:  title = "ПИД-тест завершён — рекомендация готова"; break;
+    case AlarmKind::PidFailed:    title = "ПИД-тест завершён без рекомендации";     break;
     default:                      title = "Сообщение";            break;
     }
     alarmText_->SetLabel(wxString::Format("%s: Печь %d", title, alarmDeviceId_));
@@ -1724,7 +1767,7 @@ void MainFrame::startAlarm(AlarmKind kind, int deviceId) {
     Layout();
 
     // Проигрываем звук (если ещё не играет)
-    if (!alarmPlaying_) {
+    if (!alarmPlaying_ && cfg.sound_enabled) {
         wxString soundFile = isError ? "error.wav" : "finish.wav";
 
         wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
@@ -1782,7 +1825,11 @@ void MainFrame::updateAlarmPanel() {
     if (!alarmText_) return;
 
     wxString text;
-    if (alarmIsError_) {
+    if (alarmKind_ == AlarmKind::PidFinished) {
+        text = "ПИД-тест завершён — рекомендация готова: " + alarmDevices_;
+    } else if (alarmKind_ == AlarmKind::PidFailed) {
+        text = "ПИД-тест завершён без рекомендации: " + alarmDevices_;
+    } else if (alarmIsError_) {
         text = "Ошибка: " + alarmDevices_;
     } else {
         text = "Программа завершена: " + alarmDevices_;

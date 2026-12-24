@@ -80,7 +80,8 @@ void SettingsDialog::createControls() {
     soundEnabledCheck_ = new wxCheckBox(this, wxID_ANY,
         "Включить уведомление");
     soundEnabledCheck_->SetToolTip(
-        "Если включено, программа будет проигрывать звуковые файлы при завершении программы "
+        "Если включено, программа будет проигрывать звуковые файлы при завершении программы, "
+        "окончании подбора ПИД (finish.wav — рекомендация готова, error.wav — без рекомендации) "
         "или критической ошибке печи.\n"
         "Файлы: data/sounds/finish.wav и data/sounds/error.wav.");
     soundBox->Add(soundEnabledCheck_, 0, wxALL, 6);

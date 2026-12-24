@@ -34,6 +34,7 @@ private:
     void clampViewEnd();             // окно не выходит за «С–По»
     wxTimeSpan effectiveWindow() const; // ширина окна с учётом длины периода
     void updateNavigation();
+    void updateTestBanner();
     bool isLiveRange() const;        // «По» близко к now
 
     void onScaleChanged(wxCommandEvent&);
@@ -87,4 +88,5 @@ private:
     ChartPanel*       chart_         = nullptr;
     OverviewPanel*    overviewPanel_ = nullptr;
     wxStaticText*     statusText_    = nullptr;
+    wxStaticText*     testBanner_    = nullptr;
 };

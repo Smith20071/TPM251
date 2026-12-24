@@ -41,10 +41,12 @@ void fillPoint(sqlite3_stmt* stmt, TelemetryPoint& p) {
         p.mode = sqlite3_column_int(stmt, 8);
         p.has_mode = true;
     }
+    p.program = sqlite3_column_type(stmt, 9) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 9);
+    p.step    = sqlite3_column_type(stmt, 10) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 10);
 }
 
 const char* kSelectCols =
-    "SELECT id, device_id, created_at, temp, setpoint, output, target_setpoint, pid_test_no, mode FROM telemetry ";
+    "SELECT id, device_id, created_at, temp, setpoint, output, target_setpoint, pid_test_no, mode, program, step FROM telemetry ";
 
 } // namespace
 
