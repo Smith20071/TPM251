@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html><head>
+<meta charset="UTF-8">
+<title>HeatControl — Пример настройки Wi-Fi Modbus-конвертера USR-DR164</title>
+<style>
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 14px; color: #222; margin: 24px; line-height: 1.5; max-width: 920px; }
+h1 { font-size: 22px; color: #1a3a6b; border-bottom: 2px solid #1a3a6b; padding-bottom: 6px; }
+h2 { font-size: 17px; color: #1a3a6b; margin-top: 24px; }
+h3 { font-size: 15px; color: #333; margin-top: 18px; }
+code, pre { background: #f4f4f4; padding: 1px 5px; border-radius: 3px; font-family: Consolas, monospace; font-size: 13px; }
+pre { padding: 8px 10px; white-space: pre-wrap; }
+.note { background: #fff8e0; border-left: 4px solid #e0b040; padding: 8px 12px; margin: 12px 0; }
+.warn { background: #fff0f0; border-left: 4px solid #c05040; padding: 8px 12px; margin: 12px 0; }
+.tip { background: #eef5ff; border-left: 4px solid #4070c0; padding: 8px 12px; margin: 12px 0; }
+table { border-collapse: collapse; margin: 10px 0; }
+th, td { border: 1px solid #ccc; padding: 5px 10px; text-align: left; vertical-align: top; }
+th { background: #f0f0f0; }
+figure { margin: 12px 0 18px; padding: 8px; border: 1px solid #d0d7e2; background: #fafbfd; }
+figure img { max-width: 100%; height: auto; }
+figcaption { font-size: 12px; color: #555; margin-top: 6px; }
+ol, ul { padding-left: 22px; }
+li { margin: 5px 0; }
+.top { font-size: 12px; color: #666; margin-top: 24px; }
+</style></head><body>
+
+<h1>Пример настройки Wi-Fi Modbus-конвертера USR-DR164</h1>
+
+<p>Пример иллюстрирует настройку беспроводного конвертера <b>USR-DR164</b>
+для связи прибора ТРМ251 с HeatControl по сети Wi-Fi. Конвертер работает как
+<mark>TCP-сервер</mark> и преобразует Modbus TCP от компьютера в Modbus RTU
+на линии RS-485 прибора.</p>
+
+<div class="note">
+Значения ниже взяты со скриншотов конкретного экземпляра: SSID роутера
+<b>sh3</b>, IP-адрес конвертера <b>192.168.5.114</b>, скорость <b>115200</b>,
+порт <b>502</b>. В вашей сети SSID, пароль, IP-адрес и скорость могут быть
+другими. Пароль Wi-Fi на скриншоте скрыт — введите пароль своей сети.
+Логин и пароль веб-интерфейса USR-DR164 смотрите в паспорте/наклейке
+конвертера.
+</div>
+
+<h2>1. Подключение и вход в веб-интерфейс</h2>
+<ol>
+<li>Смонтируйте конвертер и подключите питание. Линию RS-485 соедините с
+ТРМ251: <b>A–A, B–B, GND–GND</b>. Питание прибора и конвертера — штатное.</li>
+<li>Для первичной настройки подключите компьютер/телефон к Wi-Fi точке доступа
+конвертера. В разделе System видно её имя <b>USR-DR164_E244</b> и адрес
+<b>10.10.100.254</b> (в вашем экземпляре имя и адрес могут отличаться).
+Откройте веб-интерфейс конвертера в браузере и войдите (логин/пароль — из
+документации или наклейки).</li>
+<li>Если конвертер уже подключён к вашей сети, компьютер должен быть в той же
+сети, что и конвертер (здесь — роутер <b>sh3</b>).</li>
+</ol>
+<figure>
+<img src="img/screenshots/example_usr_dr164_system.png" width="780" alt="USR-DR164 System: MID, версия, AP SSID USR-DR164_E244, STA SSID sh3, IP 192.168.5.114">
+<figcaption>Рис. 1. Раздел System: контроллер USR-DR164, после настройки Wi-Fi
+работает в STA, виден роутер sh3, IP 192.168.5.114.</figcaption>
+</figure>
+<p>Внизу раздела System смотрите итоговое состояние: <b>WiFi Work Mode — STA</b>,
+строка <b>STA Mode</b> — имя роутера, уровень сигнала и полученный IP-адрес.
+Первый скриншот полезно сохранить: по нему потом легко проверить, что
+настройка применилась.</p>
+
+<h2>2. Work Mode — выбираем STA и диапазон Wi-Fi</h2>
+<p>Откройте слева <b>Work Mode</b>. В примере выбрано:</p>
+<table>
+<tr><th>Поле</th><th>Значение примера</th></tr>
+<tr><td>Select Mode</td><td><b>STA mode</b> — конвертер подключается к роутеру как клиент</td></tr>
+<tr><td>WIFI Frequency</td><td><b>5G mode</b></td></tr>
+</table>
+<p>После выбора нажмите <b>Save</b>. <b>5G mode</b> здесь означает диапазон
+Wi-Fi <b>5 ГГц</b>, а не мобильный интернет. Если ваш роутер раздаёт только
+2,4 ГГц или SSID sh3 работает в 2,4 ГГц — выберите <b>2.4G mode</b>.
+Главное, чтобы роутер и конвертер поддерживали выбранный диапазон.</p>
+<figure>
+<img src="img/screenshots/example_usr_dr164_mode.png" width="720" alt="USR-DR164 Work Mode: STA mode, 5G mode">
+<figcaption>Рис. 2. Work Mode: STA mode и 5G mode (диапазон Wi-Fi 5 ГГц).</figcaption>
+</figure>
+<p><b>STA</b> — конвертер сам подключается к вашей Wi-Fi сети и получает
+адрес. Режим AP (точка доступа USR-DR164_E244) нужен только для первичного
+входа и настройки; для рабочей связи с HeatControl обычно используют STA.</p>
+
+<h2>3. STA Setting — параметры подключения к роутеру</h2>
+<p>Откройте <b>STA Setting</b>. В примере:</p>
+<table>
+<tr><th>Поле</th><th>Значение примера</th></tr>
+<tr><td>Network Name (SSID)</td><td>sh3 (имя вашего роутера; с учётом регистра)</td></tr>
+<tr><td>Encryption Method</td><td>WPA2PSK</td></tr>
+<tr><td>Encryption Algorithm</td><td>AES</td></tr>
+<tr><td>Password</td><td>пароль вашей Wi-Fi сети (на скриншоте скрыт точками)</td></tr>
+<tr><td>Obtain an IP address automatically</td><td><b>Enable</b></td></tr>
+<tr><td>IP Address / Subnet Mask / Gateway / DNS</td><td>поля неактивны — адреса получены автоматически: <b>192.168.5.114</b>, <b>255.255.255.0</b>, <b>192.168.5.254</b>, <b>192.168.5.254</b></td></tr>
+</table>
+<ol>
+<li>Введите SSID и пароль вашего роутера. При необходимости нажмите
+<b>Scan</b>, чтобы найти сеть.</li>
+<li>Для простоты оставьте <b>Obtain an IP address automatically — Enable</b>.
+После подключения конвертер получит адрес от роутера (в примере
+<b>192.168.5.114</b>).</li>
+<li>Нажмите <b>Save</b> и перезагрузите конвертер. Компьютер с HeatControl
+после настройки подключите к той же сети sh3 (или к той же локальной сети, где
+находится роутер).</li>
+</ol>
+<figure>
+<img src="img/screenshots/example_usr_dr164_sta.png" width="780" alt="USR-DR164 STA Setting: SSID sh3, WPA2PSK, AES, автоматическое получение IP 192.168.5.114">
+<figcaption>Рис. 3. STA Setting: SSID sh3, WPA2PSK/AES, автоматическое получение
+IP-адреса 192.168.5.114.</figcaption>
+</figure>
+<div class="tip">
+<b>Совет для стабильной работы:</b> если роутер выдаёт адреса из DHCP,
+закрепите адрес <b>192.168.5.114</b> за конвертером в настройках DHCP роутера
+или задайте статический IP вне диапазона DHCP. Если после перезагрузки
+конвертера IP изменится, HeatControl не найдёт шлюз по старому адресу.
+Проверить выданный адрес также можно в разделе <b>System → STA Mode → IP Address</b>.
+</div>
+
+<h2>4. Serial Setting — RS-485 и Modbus RTU</h2>
+<p>Откройте <b>Serial Setting</b>. Эти настройки должны совпадать с
+параметрами последовательного интерфейса ТРМ251 (в частности, со скоростью
+<code>bPS</code> прибора). В примере:</p>
+<table>
+<tr><th>Поле</th><th>Значение примера</th></tr>
+<tr><td>Baud Rate</td><td><b>115200</b></td></tr>
+<tr><td>Data Bit</td><td>8</td></tr>
+<tr><td>Parity Bit</td><td>None</td></tr>
+<tr><td>Stop Bit</td><td>1</td></tr>
+<tr><td>CTS/RTS</td><td>Disable</td></tr>
+<tr><td>Pack Interval</td><td>20</td></tr>
+<tr><td>Pack Size</td><td>256</td></tr>
+<tr><td>Com Heart</td><td>OFF</td></tr>
+<tr><td>ModBUS Enabled</td><td><b>Protocol Conversion</b></td></tr>
+</table>
+<p>Нажмите <b>Save</b>. Режим <b>Protocol Conversion</b> — это преобразование
+Modbus RTU ↔ Modbus TCP; не выбирайте OFF или прозрачную передачу, иначе
+HeatControl не сможет читать прибор.</p>
+<figure>
+<img src="img/screenshots/example_usr_dr164_serial.png" width="780" alt="USR-DR164 Serial Setting: 115200, 8 data bits, parity None, stop bit 1, Modbus Enabled Protocol Conversion">
+<figcaption>Рис. 4. Serial Setting: 115200, 8-N-1, CTS/RTS disable, Modbus
+Enabled — Protocol Conversion.</figcaption>
+</figure>
+<div class="note">
+Если в ТРМ251 стоит другая скорость (например, 9600 или 115200), установите
+на конвертере такую же скорость. Формат для ТРМ251: <b>8 бит данных, без
+чётности, 1 стоп-бит</b>. После изменения Serial Setting перезагрузите
+конвертер.
+</div>
+
+<h2>5. Net Setting — TCP-сервер и порт 502</h2>
+<p>Откройте <b>Net Setting</b>. В примере для <b>Socket A</b>:</p>
+<table>
+<tr><th>Поле</th><th>Значение примера</th></tr>
+<tr><td>Protocol</td><td><b>TCP-Server</b></td></tr>
+<tr><td>Port ID</td><td><b>502</b></td></tr>
+<tr><td>Server Address</td><td>пусто (для TCP-Server не требуется)</td></tr>
+<tr><td>TCP Time Out Setting</td><td>600</td></tr>
+<tr><td>Net heart</td><td>OFF</td></tr>
+<tr><td>Reg Set</td><td>OFF</td></tr>
+<tr><td>Socket B — Protocol</td><td><b>NONE</b></td></tr>
+</table>
+<p>Нажмите <b>Save</b>. Конвертер будет слушать входящие подключения на
+порту <b>502</b> по адресу, полученному при подключении к Wi-Fi
+(в примере <b>192.168.5.114</b>). HeatControl подключается к нему как
+TCP-клиент. Режим TCP-Server настраивается именно на конвертере — в
+HeatControl вводится только IP-адрес и порт шлюза.</p>
+<figure>
+<img src="img/screenshots/example_usr_dr164_net.png" width="780" alt="USR-DR164 Net Setting: Socket A TCP-Server, port 502, Socket B NONE">
+<figcaption>Рис. 5. Net Setting: Socket A — TCP-Server, Port ID 502, Socket B —
+NONE.</figcaption>
+</figure>
+
+<h2>6. Проверьте итог в разделе System</h2>
+<p>После сохранения настроек перезагрузите конвертер (пункт <b>Reboot</b>) и
+откройте <b>System</b>. Должно быть:</p>
+<ul>
+<li><b>WiFi Work Mode — STA</b>;</li>
+<li>в <b>STA Mode</b> — имя вашего роутера (в примере sh3), уровень сигнала и
+<b>IP Address 192.168.5.114</b>;</li>
+<li>в <b>AP mode</b> — служебная точка доступа конвертера; она может
+оставаться доступной, но рабочей является именно STA-строка.</li>
+</ul>
+<p>Если в System указан другой IP или связь с роутером не установлена —
+проверьте SSID, пароль, диапазон 2,4/5 ГГц и DHCP роутера, затем повторите
+разделы 2–3.</p>
+
+<h2>7. Настройка подключения в HeatControl</h2>
+<ol>
+<li>На компьютере, подключённом к той же сети, откройте
+<b>Настройки → Интерфейсы связи → Добавить</b>.</li>
+<li>Тип — <b>TCP (шлюз в сети)</b>. Заполните:
+<table>
+<tr><th>Поле</th><th>Значение примера</th></tr>
+<tr><td>Название</td><td>USR-DR164 (печь 1)</td></tr>
+<tr><td>Адрес (host)</td><td><b>192.168.5.114</b> — IP конвертера из раздела System</td></tr>
+<tr><td>Порт</td><td><b>502</b></td></tr>
+<tr><td>Таймаут ответа, мс</td><td>1000–2000</td></tr>
+<tr><td>Интерфейс включён</td><td>галочка установлена</td></tr>
+</table>
+Нажмите <b>OK</b>.</li>
+<li>Проверьте <b>Настройки → Устройства → Изменить</b>: выберите созданный
+TCP-интерфейс, укажите <b>Адрес прибора (Addr) = 16</b> (или другой адрес,
+заданный в ТРМ251), поставьте «Устройство включено», сохраните.</li>
+<li>На плитке печи включите <b>«Включена»</b> — должны появиться температура и
+режим прибора.</li>
+</ol>
+<p>Параметры ТРМ251 для этого примера: <code>Prot=rTU</code>,
+<code>bPS=115.2</code> (115200 бод, как на конвертере), <code>Len=8</code>,
+<code>PrtY=no</code>, <code>Sbit=1</code>, <code>A.Len=8</code>,
+<code>Addr=16</code>, <code>nEt.S=on</code>. Если скорость прибора другая —
+измените её на конвертере (Serial Setting → Baud Rate).</p>
+
+<h2>8. Быстрая проверка связи с компьютера</h2>
+<p>В PowerShell выполните:</p>
+<pre>ping 192.168.5.114
+Test-NetConnection 192.168.5.114 -Port 502</pre>
+<p>Ожидается <code>TcpTestSucceeded : True</code>. Затем в HeatControl
+проверьте связь с печью. Если ping проходит, а порт закрыт или HeatControl не
+читает данные — смотрите таблицу ниже.</p>
+
+<h2>Если связи нет</h2>
+<table>
+<tr><th>Симптом</th><th>Что проверить</th></tr>
+<tr><td>В System IP 10.10.100.254 или режим AP</td><td>Конвертер не подключился к роутеру: проверьте Work Mode = STA, SSID/пароль, диапазон Wi-Fi (2.4G/5G), сигнал и Save/Reboot.</td></tr>
+<tr><td>IP 192.168.5.114 не пингуется</td><td>Компьютер в другой сети/гостевом Wi-Fi; роутер выдал другой IP; включена изоляция клиентов. Проверьте System → STA Mode → IP Address и сеть компьютера.</td></tr>
+<tr><td>Порт 502 закрыт</td><td>Net Setting → Socket A Protocol = TCP-Server, Port ID = 502, Save и перезагрузка. Проверьте, что IP в HeatControl совпадает с текущим IP конвертера.</td></tr>
+<tr><td>TCP-соединение есть, но нет данных ТРМ251</td><td>Serial Setting: скорость должна совпадать с <code>bPS</code> прибора, 8-N-1; ModBUS Enabled = Protocol Conversion; линия A–A, B–B, GND–GND; в ТРМ251 <code>Prot=rTU</code>, <code>Addr=16</code>, <code>nEt.S=on</code>.</td></tr>
+<tr><td>Связь нестабильна</td><td>Слабый Wi-Fi (проверьте Signal Strength в System), зарезервируйте IP за конвертером, уберите источник помех от антенны; проверьте таймаут HeatControl и скорость линии RS-485.</td></tr>
+</table>
+
+<h2>Краткая шпаргалка</h2>
+<table>
+<tr><th>Раздел USR-DR164</th><th>Что задать в примере</th></tr>
+<tr><td>System</td><td>Только проверка: MID USR-DR164; STA → sh3 → IP 192.168.5.114</td></tr>
+<tr><td>Work Mode</td><td>STA mode; WIFI Frequency 5G mode (по роутеру)</td></tr>
+<tr><td>STA Setting</td><td>SSID sh3; WPA2PSK/AES; пароль сети; Obtain IP automatically Enable</td></tr>
+<tr><td>Serial Setting</td><td>115200; 8; None; 1; CTS/RTS Disable; Pack Interval 20; Pack Size 256; Com Heart OFF; Modbus Enabled Protocol Conversion</td></tr>
+<tr><td>Net Setting</td><td>Socket A TCP-Server; Port ID 502; TCP Time Out 600; Net heart OFF; Reg Set OFF; Socket B NONE</td></tr>
+<tr><td>HeatControl → Интерфейсы связи</td><td>Тип TCP; адрес 192.168.5.114; порт 502; таймаут 1000–2000 мс</td></tr>
+<tr><td>HeatControl → Устройства</td><td>Этот TCP-интерфейс; адрес прибора 16; устройство и обслуживание включены</td></tr>
+</table>
+
+<p class="top"><a href="index.html">← Содержание справки</a> ·
+<a href="trm251_setup.html">Настройка ТРМ251</a> ·
+<a href="connections.html">Интерфейсы связи</a> ·
+<a href="example_quenching.html">Пример: закалка 40Х</a></p>
+</body></html>

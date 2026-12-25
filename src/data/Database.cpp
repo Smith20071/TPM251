@@ -984,6 +984,80 @@ bool Database::initSchema() {
         }
     }
 
+    // 6. Старые сборки на нерусской Windows записывали русские строки
+    //    в UTF-8 как «Ïîëüçîâàòåëü» (CP1251-байты, прочитанные как CP1252)
+    //    или как «РџРѕР» (UTF-8, прочитанный как CP1251). Исправляем такие
+    //    уже сохранённые значения в журнале, типах событий и именах
+    //    пользователей; новые записи после исправления кодировки уже верны.
+    {
+        static wxCSConv cp1251(wxT("CP1251"));
+        static wxCSConv latin1(wxT("ISO-8859-1"));
+        auto cyrillicCount = [](const wxString& x) {
+            int n = 0;
+            for (size_t i = 0; i < x.length(); ++i) {
+                const wxUniChar c = x[i];
+                if (c >= 0x0400 && c <= 0x04FF) ++n;
+            }
+            return n;
+        };
+        auto repairA = [&](const wxString& s) -> wxString {
+            if (s.empty() || cyrillicCount(s) > 0) return s;
+            wxScopedCharBuffer bytes = s.mb_str(latin1);
+            if (!bytes) return s;
+            wxString cand(bytes.data(), cp1251);
+            return cyrillicCount(cand) >= 2 ? cand : s;
+        };
+        auto looksUtf8Mojibake = [&](const wxString& s) {
+            static const wxChar* marks[] = {
+                wxT("Р°"), wxT("Рµ"), wxT("Рё"), wxT("Рѕ"), wxT("С‚"), wxT("СЃ"),
+                wxT("РЅ"), wxT("Р»"), wxT("Р±"), wxT("РІ"), wxT("Рґ"), wxT("Р¶"),
+                wxT("Р·"), wxT("Р№"), wxT("СЏ"), wxT("С‡"), wxT("С€"), wxT("Рћ")
+            };
+            int hits = 0;
+            for (const wxChar* m : marks) if (s.Contains(m)) ++hits;
+            return hits >= 2;
+        };
+        auto repairB = [&](const wxString& s) -> wxString {
+            if (!looksUtf8Mojibake(s)) return s;
+            wxScopedCharBuffer bytes = s.utf8_str();
+            if (!bytes) return s;
+            wxString cand(bytes.data(), cp1251);
+            return cyrillicCount(cand) >= 2 && !looksUtf8Mojibake(cand) ? cand : s;
+        };
+        auto repairColumn = [&](const char* table, const char* column, bool allowB) {
+            std::vector<std::pair<long long, std::string>> fixes;
+            const std::string sel = std::string("SELECT id, ") + column + " FROM " + table +
+                                    " WHERE " + column + " IS NOT NULL AND " + column + "<>''";
+            sqlite3_stmt* st = nullptr;
+            if (sqlite3_prepare_v2(db_, sel.c_str(), -1, &st, nullptr) != SQLITE_OK) return;
+            while (sqlite3_step(st) == SQLITE_ROW) {
+                const unsigned char* raw = sqlite3_column_text(st, 1);
+                const std::string src = raw ? reinterpret_cast<const char*>(raw) : "";
+                const wxString s = wxString::FromUTF8(src.c_str());
+                wxString fixed = repairA(s);
+                if (allowB && fixed == s) fixed = repairB(s);
+                if (fixed != s)
+                    fixes.push_back({sqlite3_column_int64(st, 0), fixed.utf8_string()});
+            }
+            sqlite3_finalize(st);
+            if (fixes.empty()) return;
+            const std::string upd = std::string("UPDATE ") + table + " SET " + column + "=? WHERE id=?";
+            sqlite3_stmt* up = nullptr;
+            if (sqlite3_prepare_v2(db_, upd.c_str(), -1, &up, nullptr) == SQLITE_OK) {
+                for (const auto& f : fixes) {
+                    sqlite3_reset(up);
+                    sqlite3_bind_text(up, 1, f.second.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int64(up, 2, f.first);
+                    sqlite3_step(up);
+                }
+                sqlite3_finalize(up);
+            }
+        };
+        repairColumn("event_types", "name", true);
+        repairColumn("users", "name", true);
+        repairColumn("log", "details", false);
+    }
+
     return true;
 }
 

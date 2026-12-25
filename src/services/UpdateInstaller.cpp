@@ -685,6 +685,30 @@ int RunUpdaterHelper() {
     if (!stagedResources.empty() && wxFileName::DirExists(stagedResources))
         removeDirRetry(stagedResources);
 
+    // От предыдущего обновления мог остаться HeatControl.exe.old. Его нельзя
+    // перезаписать простым MoveFileEx: если файл ещё занят (защитник, старый
+    // экземпляр), получим ERROR_ACCESS_DENIED и обновление сорвётся.
+    // Убираем старую резервную копию в сторону, освобождая имя backupExe.
+    if (wxFileExists(backupExe)) {
+        bool removed = false;
+        for (int i = 0; i < 20 && !removed; ++i) {
+            removed = DeleteFileW(backupExe.wc_str()) != 0 || !wxFileExists(backupExe);
+            if (!removed) ::Sleep(200);
+        }
+        if (!removed) {
+            const wxString stale = backupExe + wxString::Format(
+                ".stale_%llu", static_cast<unsigned long long>(GetTickCount64()));
+            if (!MoveFileExW(backupExe.wc_str(), stale.wc_str(), 0)) {
+                error = withWinError("Не удалось убрать старую резервную копию программы",
+                                     GetLastError());
+                rollbackResources();
+                showHelperError(error + "\nТекущая версия оставлена без изменений.");
+                launchOld();
+                return 4;
+            }
+        }
+    }
+
     if (!moveWithRetry(targetExe, backupExe)) {
         error = withWinError("Не удалось сохранить старую версию программы",
                              GetLastError());
