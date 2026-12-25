@@ -15,8 +15,19 @@
 #include "utils/WindowState.h"
 #include <wx/stdpaths.h>
 #include <wx/filename.h>
+#include <wx/strconv.h>
 
 bool App::OnInit() {
+    // Узкие строковые литералы собираются в CP1251 (-fexec-charset=CP1251).
+    // wxWidgets по умолчанию декодирует char* через системную ANSI-кодировку
+    // (wxConvLibc), поэтому на нерусской Windows меню и сообщения становятся
+    // «Ôàéë». Принудительно используем CP1251 на всех машинах.
+    static wxCSConv cp1251Conv(wxFONTENCODING_CP1251);
+    wxMBConv* oldLibc = wxConvLibcPtr;
+    wxConvLibcPtr = &cp1251Conv;
+    if (wxConvCurrent == oldLibc || wxConvCurrent == nullptr)
+        wxConvCurrent = &cp1251Conv;
+
     // Режим помощника обновления: никакой БД, логов и окон входа.
     if (updates::IsUpdaterHelperMode()) {
         helperMode_ = true;
