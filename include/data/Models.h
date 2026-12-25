@@ -287,6 +287,7 @@ struct AppSettings {
     int last_device_id = 0;          // 0 = не выбрана (или 1..8)
     int telemetry_scale = 10;        // масштаб графика телеметрии, мин
     int telemetry_temp_max = 1300;   // верх шкалы температуры графика, °C
+    bool telemetry_show_power = true; // показывать нижнюю панель мощности
     std::string close_action = "tray"; // "tray" или "close"
     int history_depth_days = 30;     // глубина истории в списке запусков, дней
     bool sound_enabled = true;       // звуковое оповещение включено

@@ -226,6 +226,11 @@ bool parseManifest(const std::string& jsonText,
         const bool hasResources = j.contains("resources") && !j["resources"].is_null();
 
         out.version = version;
+        if (j.contains("build") && j["build"].is_number_integer())
+            out.build = j["build"].get<int>();
+        if (out.build < 0) out.build = 0;
+        if (j.contains("allow_same_version") && j["allow_same_version"].is_boolean())
+            out.allowSameVersion = j["allow_same_version"].get<bool>();
         out.exe = j["exe"].get<std::string>();
         out.size = size;
         out.sha256 = sha;

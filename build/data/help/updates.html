@@ -199,5 +199,5 @@ Inno Setup 6. Он показывает выбор папки установки
 <p class="top"><a href="index.html">← Содержание справки</a> ·
 <a href="settings.html">Общие параметры</a></p>
 
-</body>
+<h2>Локальная папка тестовых сборок</h2><p>В «Настройки → Общие параметры → Адрес обновлений» можно указать не ссылку Яндекс.Диска, а путь к локальной папке. Для тестовой сборки выполните <code>python tools/build_local_update.py</code>: номер сборки увеличится, а в <code>release/local-test</code> появятся <code>update.json</code>, <code>HeatControl.exe</code>, <code>help.zip</code>, <code>resources.zip</code>. Версия при этом не меняется; <code>update.json</code> содержит <code>build</code> и <code>allow_same_version=true</code>, и штатное обновление установит более новую сборку той же версии. Для интернет-канала этот флаг игнорируется.</p></body>
 </html>

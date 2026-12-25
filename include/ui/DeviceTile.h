@@ -8,6 +8,7 @@
 wxDECLARE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);   // extraLong = номер программы
 wxDECLARE_EVENT(EVT_TILE_START_FROM_STEP_CLICKED, wxCommandEvent); // extraLong = программа * 10 + шаг
+wxDECLARE_EVENT(EVT_TILE_STEP_EDIT_REQUESTED, wxCommandEvent); // extraLong = операция*100 + программа*10 + шаг
 wxDECLARE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);   // extraLong = 1 включить / 0 выключить
 
@@ -54,6 +55,7 @@ private:
 
     void postStart(int slot);
     void postStartFromStep(int slot, int step);
+    void postStepEdit(int op, int slot, int step);
     // ПКМ по заполненной ячейке шага: только при связи и режимах Стоп/Завершено.
     bool startFromStepAllowed() const;
     bool stepConfigured(int slot, int step) const;

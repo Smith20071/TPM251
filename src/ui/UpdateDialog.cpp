@@ -1,5 +1,6 @@
 #include "ui/UpdateDialog.h"
 #include "Version.h"
+#include "BuildNumber.h"
 #include "services/UpdateInstaller.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
@@ -163,12 +164,15 @@ void UpdateDialog::refreshUi() {
             break;
 
         case State::Available: {
-            title_->SetLabel(wxString("Доступно обновление ") +
-                             wxString::FromUTF8(manifest_.version));
+            wxString newVersion = wxString::FromUTF8(manifest_.version);
+            if (manifest_.build > 0)
+                newVersion += wxString::Format(" (сборка %d)", manifest_.build);
+            title_->SetLabel(wxString("Доступно обновление ") + newVersion);
             wxString text = wxString("Установлена версия: ") +
-                            wxString::FromUTF8(currentVersion_) + "\n" +
+                            wxString::FromUTF8(currentVersion_) +
+                            wxString::Format(" (сборка %d)", heatcontrol::kBuildNumber) + "\n" +
                             wxString("Новая версия: ") +
-                            wxString::FromUTF8(manifest_.version) +
+                            newVersion +
                             "\n\nИстория изменений (новые версии сверху):\n" +
                             changesText(manifest_.changes) +
                             "\nРазмер файла: " + sizeText(manifest_.size);
@@ -282,7 +286,7 @@ void UpdateDialog::startCheck() {
     refreshUi();
     Logger::info(wxString("Обновления: ручная проверка ") +
                  wxString::FromUTF8(publicUrl_));
-    if (!service_.CheckForUpdate(publicUrl_, currentVersion_,
+    if (!service_.CheckForUpdate(publicUrl_, currentVersion_, heatcontrol::kBuildNumber,
             [this](const updates::CheckResult& r) { onCheck(r); })) {
         showError(service_.lastError(), RetryKind::Check);
     }

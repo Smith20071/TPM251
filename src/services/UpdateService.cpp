@@ -1,4 +1,6 @@
 #include "services/UpdateService.h"
+#include <wx/file.h>
+#include <wx/filename.h>
 #include "Version.h"
 
 #include <wx/app.h>
@@ -102,10 +104,47 @@ bool UpdateService::startRequest(const std::string& url, wxWebRequest::Storage s
 
 bool UpdateService::CheckForUpdate(const std::string& publicUrl,
                                    const std::string& currentVersion,
+                                   int currentBuild,
                                    CheckCallback done) {
     if (phase_ != Phase::Idle) {
         last_error_ = U8("Предыдущая операция обновления ещё выполняется");
         return false;
+    }
+    // Локальная папка тестовых сборок: читаем update.json напрямую.
+    const wxString folder = wxString::FromUTF8(publicUrl.c_str());
+    if (wxFileName::DirExists(folder)) {
+        currentVersion_ = currentVersion;
+        currentBuild_ = currentBuild;
+        checkCallback_ = std::move(done);
+        phase_ = Phase::Idle;
+        const wxString manifestPath = folder + wxFILE_SEP_PATH + "update.json";
+        if (!wxFile::Exists(manifestPath)) {
+            finishCheck(false, false, Manifest(), U8("В локальной папке нет update.json"));
+            return true;
+        }
+        wxFile file;
+        if (!file.Open(manifestPath, wxFile::read)) {
+            finishCheck(false, false, Manifest(), U8("Не удалось открыть update.json в локальной папке"));
+            return true;
+        }
+        wxString text;
+        file.ReadAll(&text, wxConvUTF8);
+        file.Close();
+        Manifest m; std::string err;
+        if (!parseManifest(text.utf8_string(), "", m, err)) {
+            finishCheck(false, false, Manifest(), err);
+            return true;
+        }
+        Version cur, cand;
+        if (!parseVersion(currentVersion, cur) || !parseVersion(m.version, cand)) {
+            finishCheck(false, false, Manifest(), U8("Неверный формат версии"));
+            return true;
+        }
+        const int cmp = compareVersions(cand, cur);
+        const bool available = cmp > 0 ||
+            (cmp == 0 && m.allowSameVersion && m.build > currentBuild);
+        finishCheck(true, available, m, "");
+        return true;
     }
     publicUrl_ = yandexdisk::normalizePublicUrl(publicUrl);
     if (!yandexdisk::isValidPublicUrl(publicUrl_)) {
@@ -148,6 +187,8 @@ bool UpdateService::Download(const std::string& publicUrl,
         last_error_ = U8("Некорректное описание обновления");
         return false;
     }
+    if (wxFileName::DirExists(wxString::FromUTF8(publicUrl.c_str())))
+        return copyLocalFile(publicUrl, manifest.exe, destinationFile, std::move(done));
     return startFileDownload(publicUrl, manifest.version, manifest.exe,
                              destinationFile, std::move(done));
 }
@@ -161,6 +202,8 @@ bool UpdateService::DownloadHelp(const std::string& publicUrl,
         last_error_ = U8("В описании обновления нет архива справки");
         return false;
     }
+    if (wxFileName::DirExists(wxString::FromUTF8(publicUrl.c_str())))
+        return copyLocalFile(publicUrl, manifest.help.file, destinationFile, std::move(done));
     return startFileDownload(publicUrl, manifest.version, manifest.help.file,
                              destinationFile, std::move(done));
 }
@@ -174,8 +217,40 @@ bool UpdateService::DownloadResources(const std::string& publicUrl,
         last_error_ = U8("В описании обновления нет архива ресурсов");
         return false;
     }
+    if (wxFileName::DirExists(wxString::FromUTF8(publicUrl.c_str())))
+        return copyLocalFile(publicUrl, manifest.resources.file, destinationFile, std::move(done));
     return startFileDownload(publicUrl, manifest.version, manifest.resources.file,
                              destinationFile, std::move(done));
+}
+
+bool UpdateService::copyLocalFile(const std::string& folder,
+                                  const std::string& name,
+                                  const std::string& destinationFile,
+                                  DownloadCallback done) {
+    if (phase_ != Phase::Idle) {
+        last_error_ = U8("Предыдущая операция обновления ещё выполняется");
+        return false;
+    }
+    const wxString src = wxString::FromUTF8(folder.c_str()) + wxFILE_SEP_PATH +
+                         wxString::FromUTF8(name.c_str());
+    if (!wxFile::Exists(src)) {
+        last_error_ = U8("В локальной папке нет файла ") + name;
+        return false;
+    }
+    wxFileName dest(wxString::FromUTF8(destinationFile.c_str()));
+    const wxString dir = dest.GetPath();
+    if (!wxFileName::DirExists(dir) &&
+        !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+        last_error_ = U8("Не удалось создать папку для обновления");
+        return false;
+    }
+    if (!wxCopyFile(src, dest.GetFullPath(), true)) {
+        last_error_ = U8("Не удалось скопировать файл из локальной папки");
+        return false;
+    }
+    phase_ = Phase::Idle;
+    if (done) done(true, destinationFile, "");
+    return true;
 }
 
 bool UpdateService::startFileDownload(const std::string& publicUrl,

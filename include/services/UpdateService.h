@@ -48,6 +48,7 @@ public:
     // false — запустить не удалось; причина в lastError().
     bool CheckForUpdate(const std::string& publicUrl,
                         const std::string& currentVersion,
+                        int currentBuild,
                         CheckCallback done);
 
     // Скачивает exe из папки <manifest.version> в destinationFile.
@@ -106,6 +107,8 @@ private:
     void finishCheck(bool ok, bool available, const Manifest& latest,
                      const std::string& error);
     void finishDownload(bool ok, const std::string& error);
+    bool copyLocalFile(const std::string& folder, const std::string& name,
+                       const std::string& destinationFile, DownloadCallback done);
 
     Phase phase_ = Phase::Idle;
     wxWebRequest request_;
@@ -115,6 +118,7 @@ private:
 
     std::string publicUrl_;
     std::string currentVersion_;
+    int currentBuild_ = 0;
     CheckCallback checkCallback_;
     DownloadCallback downloadCallback_;
 

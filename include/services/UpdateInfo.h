@@ -23,6 +23,8 @@ bool isVersionFolderName(const std::string& name);
 
 struct Manifest {
     std::string version;
+    int         build = 0;             // номер сборки (для локальной папки)
+    bool        allowSameVersion = false; // разрешить обновление при равной версии
     std::string exe;
     long long   size = 0;
     std::string sha256;                // нижний регистр

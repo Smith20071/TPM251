@@ -98,6 +98,11 @@ public:
         tempMax_ = maxTemp;
         Refresh();
     }
+    void setDrawXLabels(bool v) {
+        if (drawXLabels_ == v) return;
+        drawXLabels_ = v;
+        Refresh();
+    }
 
 private:
     void onWheel(wxMouseEvent& e) {
@@ -124,9 +129,9 @@ private:
         dc.SetBackground(wxBrush(*wxWHITE));
         dc.Clear();
 
-        // Сверху оставлено место для легенды и четырёх строк текущих значений;
-        // справа — для второй шкалы (мощность 0…100 %) и её заголовка.
-        const int padL = 55, padR = 66, padT = 116, padB = 25;
+        // Сверху оставлено место для легенды и текущих значений; справа —
+        // небольшой отступ под подписи нижней панели мощности.
+        const int padL = 55, padR = 60, padT = 116, padB = 25;
         wxRect plot(padL, padT, W - padL - padR, H - padT - padB);
         if (plot.width <= 10 || plot.height <= 10) return;
 
@@ -181,25 +186,8 @@ private:
             if (norm > 1) norm = 1;
             return plot.y + plot.height - static_cast<int>(norm * plot.height);
         };
-        auto yForPower = [&](double pct) -> int {
-            double norm = pct / 100.0;
-            if (norm < 0.0) norm = 0.0;
-            if (norm > 1.0) norm = 1.0;
-            return plot.y + plot.height - static_cast<int>(norm * plot.height);
-        };
-
-        // Мощность (фиолетовая непрерывная кривая, правая ось 0…100 %).
-        // В ПИД это плавная величина (скважность ШИМ), в CPr — частный случай
-        // 0/100 %, поэтому соединяем соседние точки отрезками, не ступенькой.
-        dc.SetPen(wxPen(kPowerColour, 2));
-        wxPoint prevO; bool haveO = false;
-        for (const auto& p : pts) {
-            if (!p.has_output) { haveO = false; continue; }
-            wxPoint pt(xFor(wxString::FromUTF8(p.created_at)),
-                       yForPower(p.output / 10.0));
-            if (haveO) dc.DrawLine(prevO, pt);
-            prevO = pt; haveO = true;
-        }
+        // Мощность вынесена в отдельную нижнюю панель PowerChartPanel:
+        // импульсный выход 0/100 % больше не перекрывает температуру.
 
         // Целевая уставка текущего шага (синяя сплошная) — основная уставка.
         dc.SetPen(wxPen(wxColour(45, 110, 210), 2));
@@ -241,32 +229,8 @@ private:
             dc.DrawText(s, plot.x - ts.x - 5, y - ts.y / 2);
         }
 
-        // Правая ось — мощность, всегда 0…100 %. Своя, независимая от
-        // температуры шкала; горизонтальную сетку по ней не рисуем, чтобы
-        // не было двух несовпадающих сеток.
-        {
-            const int right = plot.x + plot.width;
-            const int powerStep = (plot.height >= 160) ? 20 : 50;
-            dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                              wxFONTWEIGHT_NORMAL));
-            for (int v = 0; v <= 100; v += powerStep) {
-                const int y = yForPower(static_cast<double>(v));
-                dc.SetPen(wxPen(kPowerColour, 1));
-                dc.DrawLine(right, y, right + 4, y);
-                dc.SetTextForeground(kPowerColour);
-                wxString s = wxString::Format("%d", v);
-                wxSize ts = dc.GetTextExtent(s);
-                dc.DrawText(s, right + 7, y - ts.y / 2);
-            }
-            const wxString title = wxT("Мощность, %");
-            dc.SetTextForeground(kPowerColour);
-            // Заголовок правой оси — вертикально в поле правого отступа:
-            // не пересекается с блоком текущих значений сверху и с «100».
-            dc.DrawRotatedText(title, W - 12,
-                               plot.y + plot.height / 2 + 44, 90);
-        }
-
-        // Ось X
+        // Ось X (если нижняя панель мощности скрыта — подписи здесь)
+        if (drawXLabels_)
         for (int i = 0; i <= 4; ++i) {
             time_t t = tFrom + static_cast<time_t>(span * i / 4.0);
             wxDateTime dt(t);
@@ -301,8 +265,6 @@ private:
                        wxT("Целевая уставка"));
             legendItem(wxColour(0, 150, 70), 1, wxPENSTYLE_SHORT_DASH,
                        wxT("Мгновенная уставка"));
-            legendItem(kPowerColour, 2, wxPENSTYLE_SOLID,
-                       wxT("Мощность (правая ось)"));
         }
 
         // Текущие значения — справа вверху, над графиком.
@@ -374,12 +336,6 @@ private:
                 dc.SetPen(*wxTRANSPARENT_PEN);
                 dc.SetBrush(wxBrush(wxColour(200, 60, 60)));
                 dc.DrawCircle(px, py, 4);
-                if (p.has_output) {
-                    const int pOw = yForPower(p.output / 10.0);
-                    dc.SetBrush(wxBrush(kPowerColour));
-                    dc.DrawCircle(px, pOw, 4);
-                }
-
                 // Подпись рядом с курсором
                 wxDateTime t = parseIso(p.created_at);
                 wxString label = wxString::Format("%s  %.1f °C",
@@ -419,6 +375,113 @@ private:
     wxDateTime from_, to_;
     wxPoint    mousePos_ = wxPoint(-1, -1);
     int        tempMax_ = 1300;
+    bool       drawXLabels_ = true;
+};
+
+// ============================================================
+//  PowerChartPanel — отдельная нижняя панель мощности.
+//  По X — то же время, что у ChartPanel; по Y — 0…100 %.
+//  Чтобы импульсы 0/100 % не превращались в сплошную штриховку, в каждом
+//  пиксельном столбце показывается СРЕДНЯЯ мощность попавших в него точек.
+// ============================================================
+class PowerChartPanel : public wxPanel {
+public:
+    explicit PowerChartPanel(wxWindow* parent)
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                  wxFULL_REPAINT_ON_RESIZE)
+    {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        SetMinSize(wxSize(300, 130));
+        Bind(wxEVT_PAINT, &PowerChartPanel::onPaint, this);
+        Bind(wxEVT_MOUSEWHEEL, &PowerChartPanel::onWheel, this);
+    }
+    void setData(const std::vector<TelemetryPoint>* view,
+                 const wxDateTime& from, const wxDateTime& to)
+    {
+        view_ = view; from_ = from; to_ = to; Refresh();
+    }
+private:
+    void onWheel(wxMouseEvent& e) {
+        wxMouseEvent copy(e);
+        wxPostEvent(GetParent(), copy);
+    }
+    void onPaint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(this);
+        const wxSize sz = GetClientSize();
+        const int W = sz.x, H = sz.y;
+        if (W <= 0 || H <= 0) return;
+        dc.SetBackground(wxBrush(*wxWHITE)); dc.Clear();
+        const int padL = 55, padR = 60, padT = 20, padB = 22;
+        wxRect plot(padL, padT, W - padL - padR, H - padT - padB);
+        if (plot.width <= 10 || plot.height <= 10) return;
+        dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+        dc.SetTextForeground(kPowerColour);
+        dc.DrawText(wxT("Мощность, % (средняя за столбец времени)"), plot.x, 3);
+        auto yFor = [&](double pct) {
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            return plot.y + plot.height - static_cast<int>(pct / 100.0 * plot.height);
+        };
+        for (int v : {0, 50, 100}) {
+            int y = yFor(v);
+            dc.SetPen(wxPen(v == 50 ? wxColour(225,225,225) : wxColour(120,120,120), 1));
+            dc.DrawLine(plot.x, y, plot.x + plot.width, y);
+            wxString t = wxString::Format("%d", v);
+            wxSize ts = dc.GetTextExtent(t);
+            dc.SetTextForeground(kPowerColour);
+            dc.DrawText(t, plot.x + plot.width + 7, y - ts.y / 2);
+        }
+        dc.SetPen(wxPen(wxColour(120,120,120),1)); dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawRectangle(plot);
+        if (!view_ || view_->empty()) {
+            dc.SetTextForeground(wxColour(150,150,150));
+            dc.DrawText(wxT("Нет данных за выбранный интервал"), plot.x + 10, plot.y + plot.height / 2 - 8);
+            return;
+        }
+        time_t tFrom = from_.GetTicks(), tTo = to_.GetTicks();
+        double span = static_cast<double>(tTo - tFrom); if (span <= 0) span = 1.0;
+        auto xFor = [&](const wxString& iso) -> int {
+            wxDateTime t = parseIso(iso.ToStdString());
+            if (!t.IsValid()) return plot.x;
+            double frac = static_cast<double>(t.GetTicks() - tFrom) / span;
+            if (frac < 0) frac = 0;
+            if (frac > 1) frac = 1;
+            return plot.x + static_cast<int>(frac * plot.width);
+        };
+        std::vector<double> sum(plot.width, 0.0);
+        std::vector<int> cnt(plot.width, 0);
+        for (const auto& p : *view_) {
+            if (!p.has_output) continue;
+            int x = xFor(wxString::FromUTF8(p.created_at)) - plot.x;
+            if (x < 0) x = 0;
+            if (x >= plot.width) x = plot.width - 1;
+            sum[x] += p.output / 10.0; ++cnt[x];
+        }
+        dc.SetPen(wxPen(wxColour(170,110,200),1));
+        dc.SetBrush(wxBrush(wxColour(205,170,225)));
+        for (int x = 0; x < plot.width; ++x) if (cnt[x] > 0) {
+            int y = yFor(sum[x] / cnt[x]);
+            dc.DrawRectangle(plot.x + x, y, 1, plot.y + plot.height - y);
+        }
+        dc.SetPen(wxPen(kPowerColour, 2));
+        wxPoint prev; bool have = false;
+        for (int x = 0; x < plot.width; ++x) if (cnt[x] > 0) {
+            wxPoint pt(plot.x + x, yFor(sum[x] / cnt[x]));
+            if (have) dc.DrawLine(prev, pt);
+            prev = pt; have = true;
+        }
+        dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+        dc.SetTextForeground(wxColour(60,60,60));
+        for (int i = 0; i <= 4; ++i) {
+            time_t t = tFrom + static_cast<time_t>(span * i / 4.0);
+            wxString tstr = wxDateTime(t).Format("%H:%M");
+            wxSize ts = dc.GetTextExtent(tstr);
+            int x = plot.x + plot.width * i / 4;
+            dc.DrawText(tstr, x - ts.x / 2, plot.y + plot.height + 4);
+        }
+    }
+    const std::vector<TelemetryPoint>* view_ = nullptr;
+    wxDateTime from_, to_;
 };
 
 // ============================================================
@@ -656,12 +719,14 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
     // из настроек, если он больше старого значения по умолчанию (10 мин).
     int windowMin = 60;
     int tempMax = 1300;
+    bool showPower = true;
     if (App* app = dynamic_cast<App*>(wxTheApp)) {
         SettingsRepository sr(app->db());
         AppSettings cfg;
         if (sr.load(cfg)) {
             if (cfg.telemetry_scale > 10) windowMin = cfg.telemetry_scale;
             if (cfg.telemetry_temp_max > 0) tempMax = cfg.telemetry_temp_max;
+            showPower = cfg.telemetry_show_power;
         }
     }
 
@@ -680,6 +745,10 @@ TelemetryDialog::TelemetryDialog(wxWindow* parent,
     viewEnd_   = rangeTo_;
 
     createControls();
+    if (powerCheck_) {
+        powerCheck_->SetValue(showPower);
+        updatePowerVisibility();
+    }
     scaleChoice_->SetSelection(scaleIndex);
     tempScaleChoice_->SetSelection(tempScaleIndex);
     chart_->setTempMax(tempMax_);
@@ -773,6 +842,23 @@ void TelemetryDialog::createControls() {
     tempScaleChoice_->SetToolTip("Верхняя граница шкалы температуры на графике.");
     top->Add(tempScaleChoice_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 14);
 
+    powerCheck_ = new wxCheckBox(this, wxID_ANY, "Мощность");
+    powerCheck_->SetValue(true);
+    powerCheck_->SetToolTip("Показывать нижнюю панель мощности. Снимите галочку, "
+                            "чтобы график температуры занял всю высоту.");
+    powerCheck_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+        updatePowerVisibility();
+        if (App* app = dynamic_cast<App*>(wxTheApp)) {
+            SettingsRepository sr(app->db());
+            AppSettings cfg;
+            if (sr.load(cfg)) {
+                cfg.telemetry_show_power = powerCheck_->GetValue();
+                sr.save(cfg);
+            }
+        }
+    });
+    top->Add(powerCheck_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 14);
+
     top->AddStretchSpacer();
 
     statusText_ = new wxStaticText(this, wxID_ANY, "");
@@ -797,11 +883,15 @@ void TelemetryDialog::createControls() {
     chart_ = new ChartPanel(this);
     v->Add(chart_, 1, wxEXPAND | wxLEFT | wxRIGHT, 8);
 
+    // Отдельная нижняя панель мощности: импульсы 0/100 % не перекрывают
+    // график температуры. Показывается по галочке «Мощность».
+    powerChart_ = new PowerChartPanel(this);
+    v->Add(powerChart_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+
     // --- Обзорная полоса ---
     overviewPanel_ = new OverviewPanel(this);
     v->Add(overviewPanel_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
     v->SetItemMinSize(overviewPanel_, -1, 60);
-
     // --- Кнопка «Закрыть» ---
     wxBoxSizer* bottom = new wxBoxSizer(wxHORIZONTAL);
     bottom->AddStretchSpacer();
@@ -809,6 +899,7 @@ void TelemetryDialog::createControls() {
     v->Add(bottom, 0, wxEXPAND | wxALL, 8);
 
     SetSizer(v);
+    updatePowerVisibility();
     Layout();
 
     Bind(wxEVT_CHOICE,       &TelemetryDialog::onScaleChanged, this, scaleChoice_->GetId());
@@ -943,6 +1034,7 @@ void TelemetryDialog::rebuildView() {
     const wxDateTime to = viewEnd_.IsValid() ? viewEnd_ : rangeTo_;
     if (data_.empty()) {
         if (chart_) chart_->setData(&view_, viewFrom(), to);
+        if (powerChart_) powerChart_->setData(&view_, viewFrom(), to);
         return;
     }
 
@@ -1014,6 +1106,17 @@ void TelemetryDialog::rebuildView() {
     }
 
     if (chart_) chart_->setData(&view_, from, to);
+    if (powerChart_) powerChart_->setData(&view_, from, to);
+}
+
+void TelemetryDialog::updatePowerVisibility() {
+    if (!powerChart_ || !powerCheck_) return;
+    const bool show = powerCheck_->GetValue();
+    powerChart_->Show(show);
+    // При видимой нижней панели подписи времени рисуются под ней;
+    // иначе они возвращаются под основной график.
+    if (chart_) chart_->setDrawXLabels(!show);
+    Layout();
 }
 
 void TelemetryDialog::rebuildOverview() {

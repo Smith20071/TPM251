@@ -662,6 +662,17 @@ bool ChannelThread::processCommands(Worker& w) {
                 break;
             }
 
+            // Проверка обратным чтением: не сообщаем об успехе, пока прибор
+            // не вернул записанные шаги без расхождений.
+            {
+                std::vector<uint16_t> readback;
+                if (!client_->readHoldingRegisters(slotBase(cmd.slot), 20, readback) ||
+                    readback.size() < 20 || readback != stepRegs) {
+                    msg = "ошибка проверки записи шагов: прибор вернул другие значения";
+                    break;
+                }
+            }
+
             updateState(w, [&](DeviceState& s) {
                 s.program = cmd.slot;
 

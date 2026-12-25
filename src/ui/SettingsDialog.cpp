@@ -3,6 +3,7 @@
 #include "utils/HelpManager.h"
 #include "services/EventLog.h"
 #include <algorithm>
+#include <wx/filename.h>
 
 SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     : wxDialog(parent, wxID_ANY, "Общие настройки",
@@ -117,12 +118,13 @@ void SettingsDialog::createControls() {
         "Обновления программы");
 
     updateBox->Add(new wxStaticText(this, wxID_ANY,
-                       "Адрес публичной папки Яндекс.Диска:"),
+                       "Адрес обновлений (Яндекс.Диск или локальная папка):"),
                    0, wxLEFT | wxRIGHT | wxTOP, 6);
     updateUrlCtrl_ = new wxTextCtrl(this, wxID_ANY);
-    updateUrlCtrl_->SetHint("https://disk.yandex.ru/d/...");
+    updateUrlCtrl_->SetHint("https://disk.yandex.ru/d/... или F:\\HeatControl-test");
     updateUrlCtrl_->SetToolTip(
-        "Ссылка на публичную папку с подпапками версий (например, 0.4.0).\n"
+        "Ссылка на публичную папку Яндекс.Диска или путь к локальной папке тестовых сборок "
+        "(update.json, HeatControl.exe, help.zip, resources.zip).\n"
         "Пустое поле — автоматическая проверка отключена.");
     updateBox->Add(updateUrlCtrl_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
 
@@ -210,13 +212,14 @@ bool SettingsDialog::collectSettings() {
     url.Trim(true);
     url.Trim(false);
     const std::string urlUtf8 = url.utf8_string();
+    const bool localFolder = !url.IsEmpty() && wxFileName::DirExists(url);
     if (urlUtf8.size() > 2048 ||
-        (!urlUtf8.empty() &&
+        (!urlUtf8.empty() && !localFolder &&
          urlUtf8.compare(0, 8, "https://") != 0 &&
          urlUtf8.compare(0, 7, "http://") != 0)) {
         wxMessageBox(
-            "Адрес папки обновлений должен начинаться с https:// или http://.\n"
-            "Например: https://disk.yandex.ru/d/xxxxxxxx",
+            "Укажите адрес https:// или http:// либо существующий путь к локальной папке.\n"
+            "Например: https://disk.yandex.ru/d/xxxxxxxx или F:\\HeatControl-test",
             "Обновления программы", wxOK | wxICON_WARNING, this);
         updateUrlCtrl_->SetFocus();
         return false;

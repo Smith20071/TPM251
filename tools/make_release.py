@@ -27,6 +27,11 @@ import sys
 import zipfile
 from pathlib import Path
 
+try:
+    from make_history import generate_history
+except ImportError:
+    generate_history = None
+
 
 def read_version(root: Path) -> str:
     path = root / "include" / "Version.h"
@@ -38,6 +43,14 @@ def read_version(root: Path) -> str:
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
         raise SystemExit(f"Неверная версия в Version.h: {version!r} (нужно X.Y.Z)")
     return version
+
+
+def read_build_number(root: Path) -> int:
+    path = root / "include" / "BuildNumber.h"
+    if not path.is_file():
+        return 0
+    m = re.search(r"kBuildNumber\s*=\s*(\d+)", path.read_text(encoding="utf-8"))
+    return int(m.group(1)) if m else 0
 
 
 def parse_note_version(name: str) -> tuple[int, int, int] | None:
@@ -52,6 +65,8 @@ def read_note_lines(notes: Path) -> list[str]:
     for raw in notes.read_text(encoding="utf-8-sig").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
+            continue
+        if line.lower().startswith("дата:"):
             continue
         for prefix in ("- ", "— ", "• ", "* "):
             if line.startswith(prefix):
@@ -240,7 +255,8 @@ def read_install_readme(root: Path) -> str:
 
 
 def build_install_zip(out_path: Path, exe_src: Path, data_dir: Path,
-                      help_dir: Path, readme_text: str) -> int:
+                      help_dir: Path, readme_text: str,
+                      history_path: Path | None = None) -> int:
     """Установочный архив для нового пользователя: без базы данных."""
     entries: list[tuple[Path, str]] = [
         (exe_src, "HeatControl/HeatControl.exe"),
@@ -254,8 +270,11 @@ def build_install_zip(out_path: Path, exe_src: Path, data_dir: Path,
             if p.is_file():
                 entries.append((p, "HeatControl/" + arc_root + "/" +
                                 p.relative_to(folder).as_posix()))
-    write_zip_entries(entries, out_path,
-                      {"HeatControl/READ_ME.txt": readme_text})
+    text_entries = {"HeatControl/READ_ME.txt": readme_text}
+    if history_path and history_path.is_file():
+        text_entries["HeatControl/history.txt"] = history_path.read_text(
+            encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    write_zip_entries(entries, out_path, text_entries)
     return len(entries)
 
 
@@ -348,6 +367,12 @@ def main() -> int:
     if not help_dir.is_absolute():
         help_dir = (root / help_dir).resolve()
 
+    # История изменений — единый источник tools/release_notes/*.txt:
+    # HTML-страница справки + history.txt рядом с README и в комплектах.
+    if generate_history is not None:
+        generate_history(root, help_dir, [root / "history.txt"])
+    history_txt = root / "history.txt"
+
     notes = Path(args.notes) if args.notes else None
     if notes is not None and not notes.is_absolute():
         notes = (root / notes).resolve()
@@ -382,6 +407,7 @@ def main() -> int:
 
     manifest = {
         "version": version,
+        "build": read_build_number(root),
         "exe": exe_dst.name,
         "size": size,
         "sha256": digest,
@@ -404,7 +430,7 @@ def main() -> int:
 
     install_zip = out_root / f"HeatControl-{version}.zip"
     install_files = build_install_zip(install_zip, exe_src, data_dir, help_dir,
-                                      readme_text)
+                                      readme_text, history_txt)
 
     setup_path: Path | None = None
     setup_note = ""

@@ -7,6 +7,7 @@
 wxDEFINE_EVENT(EVT_TILE_TELEMETRY_CLICKED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_START_CLICKED,     wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_START_FROM_STEP_CLICKED, wxCommandEvent);
+wxDEFINE_EVENT(EVT_TILE_STEP_EDIT_REQUESTED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);
 
@@ -359,7 +360,7 @@ void DeviceTile::onMouseMove(wxMouseEvent& e) {
     // Ненавязчивая подсказка: рука и короткий tooltip только над шагом,
     // с которого сейчас действительно можно запустить программу.
     if (overStep) {
-        const wxString tip = wxString::Format("ПКМ — запуск с шага %d", step);
+        const wxString tip = wxString::Format("ПКМ — запуск или изменение шага %d", step);
         if (stepToolTip_ != tip) {
             SetToolTip(tip);
             stepToolTip_ = tip;
@@ -385,31 +386,45 @@ void DeviceTile::onMouseLeave(wxMouseEvent& e) {
 }
 
 void DeviceTile::onContextMenu(wxContextMenuEvent& e) {
-    if (!startFromStepAllowed()) {
-        e.Skip();
-        return;
-    }
-
     wxPoint screenPos = e.GetPosition();
     if (screenPos == wxDefaultPosition) screenPos = wxGetMousePosition();
     const wxPoint pos = ScreenToClient(screenPos);
     int slot = 0, step = 0;
-    if (!stepCellAt(pos, slot, step) || !stepConfigured(slot, step)) {
+    if (!service_ || !state_.connected || !stepCellAt(pos, slot, step)) {
         e.Skip();
         return;
     }
-
+    const bool configured = stepConfigured(slot, step);
+    const bool canEdit = state_.mode == 0;
     wxMenu menu;
-    wxMenuItem* item = menu.Append(wxID_ANY,
-        wxString::Format("Запуск с шага %d", step));
-    const int id = item->GetId();
-    int chosen = 0;
-    menu.Bind(wxEVT_MENU, [&chosen](wxCommandEvent& ev) {
-        chosen = ev.GetId();
-    }, id);
+    std::vector<std::pair<int,int>> actions; // id -> op (0=start, 1=edit, 2=delete, 3=insert, 4=add)
+    auto addItem = [&](const wxString& label, int op) {
+        const int id = wxWindow::NewControlId();
+        menu.Append(id, label);
+        actions.push_back({id, op});
+    };
+    if (configured && startFromStepAllowed())
+        addItem(wxString::Format("Запустить с шага %d", step), 0);
+    if (canEdit) {
+        if (configured) {
+            addItem(wxString::Format("Изменить шаг %d…", step), 1);
+            addItem(wxString::Format("Добавить шаг перед %d…", step), 3);
+            addItem(wxString::Format("Удалить шаг %d", step), 2);
+        } else {
+            addItem(wxString::Format("Добавить шаг %d…", step), 4);
+        }
+    }
+    if (menu.GetMenuItemCount() == 0) { e.Skip(); return; }
+    int chosen = -1;
+    for (const auto& a : actions)
+        menu.Bind(wxEVT_MENU, [&chosen](wxCommandEvent& ev) { chosen = ev.GetId(); }, a.first);
     PopupMenu(&menu, pos);
-
-    if (chosen == id) postStartFromStep(slot, step);
+    for (const auto& a : actions) {
+        if (a.first != chosen) continue;
+        if (a.second == 0) postStartFromStep(slot, step);
+        else postStepEdit(a.second, slot, step);
+        return;
+    }
 }
 
 bool DeviceTile::startFromStepAllowed() const {
@@ -511,6 +526,14 @@ void DeviceTile::postStartFromStep(int slot, int step) {
     wxCommandEvent evt(EVT_TILE_START_FROM_STEP_CLICKED);
     evt.SetInt(deviceId_);
     evt.SetExtraLong(slot * 10 + step);
+    evt.SetEventObject(this);
+    wxPostEvent(GetParent(), evt);
+}
+
+void DeviceTile::postStepEdit(int op, int slot, int step) {
+    wxCommandEvent evt(EVT_TILE_STEP_EDIT_REQUESTED);
+    evt.SetInt(deviceId_);
+    evt.SetExtraLong(op * 100 + slot * 10 + step);
     evt.SetEventObject(this);
     wxPostEvent(GetParent(), evt);
 }

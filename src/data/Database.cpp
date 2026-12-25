@@ -246,6 +246,7 @@ CREATE TABLE app_settings (
     last_device_id     INTEGER,
     telemetry_scale    INTEGER NOT NULL DEFAULT 10,
     telemetry_temp_max INTEGER NOT NULL DEFAULT 1300,
+    telemetry_show_power INTEGER NOT NULL DEFAULT 1,
     close_action       TEXT    NOT NULL DEFAULT 'tray',
     history_depth_days INTEGER NOT NULL DEFAULT 30,
     sound_enabled      INTEGER NOT NULL DEFAULT 1 CHECK(sound_enabled IN (0,1)),
@@ -798,6 +799,7 @@ bool Database::initSchema() {
             { "update_pending_version", "update_pending_version TEXT NOT NULL DEFAULT ''" },
             { "update_pending_changes", "update_pending_changes TEXT NOT NULL DEFAULT ''" },
             { "telemetry_temp_max", "telemetry_temp_max INTEGER NOT NULL DEFAULT 1300" },
+            { "telemetry_show_power", "telemetry_show_power INTEGER NOT NULL DEFAULT 1" },
         };
         for (const auto& c : cols)
             if (!ensureColumn(db_, "app_settings", c.column, c.ddl)) return false;

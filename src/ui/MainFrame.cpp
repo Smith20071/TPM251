@@ -1,4 +1,5 @@
 #include "ui/MainFrame.h"
+#include "ui/ProgramStepDialog.h"
 #include "ui/MaterialDialog.h"
 #include "ui/ModeDialog.h"
 #include "ui/CoolingDialog.h"
@@ -46,6 +47,7 @@
 #include "utils/WindowState.h"
 #include "app/App.h"
 #include "Version.h"
+#include "BuildNumber.h"
 #include "ui/AppIcon.xpm"
 #include <wx/notifmsg.h>
 #include <algorithm>
@@ -144,6 +146,7 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(EVT_TILE_TELEMETRY_CLICKED, &MainFrame::onTileTelemetry, this);
     Bind(EVT_TILE_START_CLICKED,     &MainFrame::onTileStart,     this);
     Bind(EVT_TILE_START_FROM_STEP_CLICKED, &MainFrame::onTileStartFromStep, this);
+    Bind(EVT_TILE_STEP_EDIT_REQUESTED, &MainFrame::onTileStepEdit, this);
     Bind(EVT_TILE_STOP_CLICKED,      &MainFrame::onTileStop,      this);
     Bind(EVT_TILE_SERVICE_CHANGED,   &MainFrame::onTileServiceChanged, this);
 
@@ -264,6 +267,7 @@ void MainFrame::createMenuBar() {
 
     wxMenu* helpMenu = new wxMenu();
     helpMenu->Append(ID_HelpContents, "Содержание справки\tF1");
+    helpMenu->Append(ID_History, "История изменений");
     helpMenu->AppendSeparator();
     helpMenu->Append(ID_CheckUpdates, "Проверить обновления...");
     helpMenu->AppendSeparator();
@@ -297,6 +301,7 @@ void MainFrame::createMenuBar() {
     Bind(wxEVT_MENU, &MainFrame::onExportSettings, this, ID_ExportSettings);
     Bind(wxEVT_MENU, &MainFrame::onImportSettings, this, ID_ImportSettings);
     Bind(wxEVT_MENU, &MainFrame::onHelpContents, this, ID_HelpContents);
+    Bind(wxEVT_MENU, &MainFrame::onHistory, this, ID_History);
     Bind(wxEVT_MENU, &MainFrame::onCheckUpdates, this, ID_CheckUpdates);
     Bind(wxEVT_MENU, &MainFrame::onLog,       this, ID_Log);
     Bind(wxEVT_MENU, &MainFrame::onRoutes, this, ID_Routes);
@@ -522,7 +527,8 @@ void MainFrame::onAbout(wxCommandEvent&) {
     wxMessageBox(
         "HeatControl\n"
         "Система управления муфельными печами\n"
-        "Версия " + wxString::FromAscii(heatcontrol::kAppVersion) + "\n\n"
+        "Версия " + wxString::FromAscii(heatcontrol::kAppVersion) +
+        wxString::Format(", сборка %d", heatcontrol::kBuildNumber) + "\n\n"
         "2026",
         "О программе", wxOK | wxICON_INFORMATION, this);
 }
@@ -616,6 +622,7 @@ void MainFrame::startAutoUpdateCheck() {
     Logger::info(wxString("Обновления: автопроверка (режим ") +
                  wxString::FromUTF8(cfg.update_mode) + ")");
     if (!autoUpdater_->CheckForUpdate(cfg.update_url, heatcontrol::kAppVersion,
+            heatcontrol::kBuildNumber,
             [this](const updates::CheckResult& result) {
                 onAutoCheckFinished(result);
             })) {
@@ -1171,6 +1178,116 @@ void MainFrame::onTileStartFromStep(wxCommandEvent& event) {
         id, slot, startStep));
 }
 
+void MainFrame::onTileStepEdit(wxCommandEvent& event) {
+    if (!user_.is_admin) {
+        wxMessageBox("Изменять шаги программы может только администратор.",
+                     "Шаг программы", wxOK | wxICON_WARNING, this);
+        return;
+    }
+    const int id = event.GetInt();
+    const long packed = event.GetExtraLong();
+    const int op = static_cast<int>(packed / 100);
+    const int slot = static_cast<int>((packed / 10) % 10);
+    const int step = static_cast<int>(packed % 10);
+    if (slot < 1 || slot > 3 || step < 1 || step > 5 || op < 1 || op > 4) return;
+    if (pidTest_ && pidTest_->isActiveFor(id)) {
+        wxMessageBox("На этой печи выполняется калибровка ПИД. Остановите её, "
+                     "прежде чем изменять шаги программы.",
+                     "Шаг программы", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    const DeviceState st = devices_.getState(id);
+    if (!st.connected || st.mode != 0) {
+        wxMessageBox("Изменять шаги можно только при связи с печью и в режиме «Стоп».\n"
+                     "Если печь в «Работа» или «Завершено», сначала остановите её.",
+                     "Шаг программы", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    std::vector<Step> steps(5);
+    for (int i = 0; i < 5; ++i) {
+        steps[i].number = i + 1;
+        if (slot >= 1 && slot <= 3) {
+            for (const auto& s : st.slotSteps[slot - 1])
+                if (s.number == i + 1) { steps[i] = s; steps[i].number = i + 1; break; }
+        }
+    }
+    const int idx = step - 1;
+    const bool configured = steps[idx].temp > 0;
+    Step edited;
+    if (op == 1) {
+        if (!configured) return;
+        ProgramStepDialog dlg(this, slot, step, steps[idx], false);
+        if (dlg.ShowModal() != wxID_OK) return;
+        edited = dlg.result();
+        steps[idx] = edited;
+    } else if (op == 2) {
+        if (!configured) return;
+        const Step old = steps[idx];
+        wxString q = wxString::Format(
+            "Удалить шаг %d из ПРГ %d?\n\nШаг %d: %d °C, нагрев %d мин, выдержка %d мин.\n\n"
+            "Последующие шаги сдвинутся на один вверх, шаг 5 освободится.",
+            step, slot, step, old.temp, old.rate_min, old.hold_min);
+        if (wxMessageBox(q, "Удалить шаг", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+            return;
+        for (int i = idx; i < 4; ++i) steps[i] = steps[i + 1];
+        steps[4] = Step();
+    } else if (op == 3) {
+        if (!configured) return;
+        if (steps[4].temp > 0) {
+            wxMessageBox("Все пять шагов заняты. Чтобы вставить шаг, сначала удалите один из них.",
+                         "Добавить шаг", wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        Step initial; initial.number = step; initial.temp = idx > 0 ? steps[idx - 1].temp : steps[idx].temp;
+        initial.rate_min = 10; initial.hold_min = 10;
+        ProgramStepDialog dlg(this, slot, step, initial, true);
+        if (dlg.ShowModal() != wxID_OK) return;
+        edited = dlg.result();
+        wxString q = wxString::Format(
+            "Вставить новый шаг %d перед шагом %d?\n\nПрежние шаги %d…4 сдвинутся на один вниз.\n"
+            "Новый шаг: %d °C, нагрев %d мин, выдержка %d мин.",
+            step, step, step, edited.temp, edited.rate_min, edited.hold_min);
+        if (wxMessageBox(q, "Добавить шаг", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+            return;
+        for (int i = 4; i > idx; --i) steps[i] = steps[i - 1];
+        steps[idx] = edited;
+    } else if (op == 4) {
+        if (configured) return;
+        Step initial; initial.number = step; initial.temp = idx > 0 ? steps[idx - 1].temp : 100;
+        initial.rate_min = 10; initial.hold_min = 10;
+        ProgramStepDialog dlg(this, slot, step, initial, true);
+        if (dlg.ShowModal() != wxID_OK) return;
+        edited = dlg.result();
+        steps[idx] = edited;
+    }
+    for (int i = 0; i < 5; ++i) steps[i].number = i + 1;
+    wxString summary;
+    for (int i = 0; i < 5; ++i) {
+        if (steps[i].temp > 0)
+            summary += wxString::Format("  Шаг %d: %d °C, выход %d мин, выдержка %d мин\n",
+                                        i + 1, steps[i].temp, steps[i].rate_min, steps[i].hold_min);
+        else summary += wxString::Format("  Шаг %d: пусто\n", i + 1);
+    }
+    wxString q = wxString::Format(
+        "Записать изменения в ПРГ %d печи %d?\n\n%s\n"
+        "Прибор остановлен; после записи будет выбран ПРГ %d. Запуск программы не выполняется.",
+        slot, id, summary, slot);
+    if (wxMessageBox(q, "Шаг программы", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+        return;
+    DeviceCommand cmd;
+    cmd.type = CommandType::LoadProgram;
+    cmd.slot = slot;
+    cmd.start_step = 1;
+    cmd.t_scl = 0;
+    cmd.steps = steps;
+    devices_.sendCommand(id, cmd);
+    EventLog::write(EventType::DeviceUpdated,
+        wxString::Format("ПРГ %d, шаг %d: изменение шагов программы (операция %d); %s",
+                         slot, step, op, summary), id);
+    Logger::info(wxString::Format("Запись шагов ПРГ %d в печь %d (операция %d, шаг %d)",
+                                  slot, id, op, step));
+}
+
 void MainFrame::onTileStop(wxCommandEvent& event) {
     int id = event.GetInt();
 
@@ -1646,6 +1763,10 @@ void MainFrame::onImportDefaults(wxCommandEvent&) {
 
 void MainFrame::onHelpContents(wxCommandEvent&) {
     HelpManager::showHelp(this, "index");
+}
+
+void MainFrame::onHistory(wxCommandEvent&) {
+    HelpManager::showHelp(this, "history");
 }
 
 void MainFrame::onTrayMenuOpen(wxCommandEvent&) {

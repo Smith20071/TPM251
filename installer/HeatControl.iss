@@ -4,7 +4,7 @@
 ;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=0.4.6 installer\HeatControl.iss
 
 #ifndef AppVersion
-#define AppVersion "0.4.38"
+#define AppVersion "0.4.42"
 #endif
 
 #define MyAppName "HeatControl"
@@ -62,6 +62,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\build\HeatControl.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "READ_ME.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
+Source: "..\history.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\data\help\*"; DestDir: "{app}\data\help"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\data\sounds\*"; DestDir: "{app}\data\sounds"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\data\seed\*"; DestDir: "{app}\data\seed"; Flags: ignoreversion recursesubdirs createallsubdirs

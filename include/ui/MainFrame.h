@@ -47,6 +47,7 @@ private:
     ID_ExportSettings,
         ID_ImportSettings,
         ID_HelpContents,        // <-- должен быть здесь
+        ID_History,
         ID_CheckUpdates,
         ID_TrayOpen,      // новый
         ID_TrayExit,      // новый
@@ -97,6 +98,7 @@ private:
     void onTileTelemetry(wxCommandEvent& event);
     void onTileStart(wxCommandEvent& event);
     void onTileStartFromStep(wxCommandEvent& event);
+    void onTileStepEdit(wxCommandEvent& event);
     void onTileStop(wxCommandEvent& event);
     void onTileServiceChanged(wxCommandEvent& event);
 
@@ -105,6 +107,7 @@ private:
     void onRoutes(wxCommandEvent& event);
 
     void onHelpContents(wxCommandEvent& event);
+    void onHistory(wxCommandEvent& event);
     void onCheckUpdates(wxCommandEvent& event);
     void showPendingWhatsNew();
     void startAutoUpdateCheck();

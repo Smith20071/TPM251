@@ -11,6 +11,7 @@
 #include "data/Database.h"
 
 class ChartPanel;
+class PowerChartPanel;
 class OverviewPanel;
 
 class TelemetryDialog : public wxDialog {
@@ -35,6 +36,7 @@ private:
     wxTimeSpan effectiveWindow() const; // ширина окна с учётом длины периода
     void updateNavigation();
     void updateTestBanner();
+    void updatePowerVisibility();
     bool isLiveRange() const;        // «По» близко к now
 
     void onScaleChanged(wxCommandEvent&);
@@ -86,6 +88,8 @@ private:
     wxButton*         btnNow_        = nullptr;
 
     ChartPanel*       chart_         = nullptr;
+    PowerChartPanel*  powerChart_    = nullptr;
+    wxCheckBox*       powerCheck_    = nullptr;
     OverviewPanel*    overviewPanel_ = nullptr;
     wxStaticText*     statusText_    = nullptr;
     wxStaticText*     testBanner_    = nullptr;
