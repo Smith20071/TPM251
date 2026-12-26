@@ -169,6 +169,68 @@ bool parseManifest(const std::string& jsonText,
             return false;
         }
 
+        int build = 0;
+        if (j.contains("build") && j["build"].is_number_integer())
+            build = j["build"].get<int>();
+        if (build < 0) build = 0;
+        bool allowSame = false;
+        if (j.contains("allow_same_version") && j["allow_same_version"].is_boolean())
+            allowSame = j["allow_same_version"].get<bool>();
+
+        if (!j.contains("changes") || !j["changes"].is_array() ||
+            j["changes"].empty()) {
+            error = U8("update.json: не указан список изменений");
+            return false;
+        }
+        std::vector<std::string> changes;
+        for (const auto& item : j["changes"]) {
+            if (!item.is_string()) {
+                error = U8("update.json: список изменений должен состоять из строк");
+                return false;
+            }
+            std::string text = item.get<std::string>();
+            if (trimCopy(text).empty() || text.size() > 4000) {
+                error = U8("update.json: пустая или слишком длинная строка изменений");
+                return false;
+            }
+            changes.push_back(text);
+        }
+        if (changes.size() > 100) {
+            error = U8("update.json: слишком много пунктов изменений");
+            return false;
+        }
+
+        int format = 1;
+        if (j.contains("format")) {
+            if (!j["format"].is_number_integer()) {
+                error = U8("update.json: поле format должно быть целым числом");
+                return false;
+            }
+            format = j["format"].get<int>();
+            if (format != 2) {
+                error = U8("update.json: неподдерживаемая версия формата");
+                return false;
+            }
+        }
+
+        out.version = version;
+        out.build = build;
+        out.allowSameVersion = allowSame;
+        out.changes = std::move(changes);
+
+        if (format == 2) {
+            if (!j.contains("package") || !j["package"].is_object()) {
+                error = U8("update.json: не указан пакет обновления (package)");
+                return false;
+            }
+            Manifest::Package package;
+            if (!parsePackageField(j, "package", package, error)) return false;
+            out.format = 2;
+            out.hasPackage = true;
+            out.package = package;
+            return true;
+        }
+
         if (!j.contains("exe") || !j["exe"].is_string() ||
             !isSimpleExeName(j["exe"].get<std::string>())) {
             error = U8("update.json: неверное имя exe");
@@ -195,29 +257,6 @@ bool parseManifest(const std::string& jsonText,
         std::transform(sha.begin(), sha.end(), sha.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-        if (!j.contains("changes") || !j["changes"].is_array() ||
-            j["changes"].empty()) {
-            error = U8("update.json: не указан список изменений");
-            return false;
-        }
-        std::vector<std::string> changes;
-        for (const auto& item : j["changes"]) {
-            if (!item.is_string()) {
-                error = U8("update.json: список изменений должен состоять из строк");
-                return false;
-            }
-            std::string text = item.get<std::string>();
-            if (trimCopy(text).empty() || text.size() > 4000) {
-                error = U8("update.json: пустая или слишком длинная строка изменений");
-                return false;
-            }
-            changes.push_back(text);
-        }
-        if (changes.size() > 100) {
-            error = U8("update.json: слишком много пунктов изменений");
-            return false;
-        }
-
         Manifest::Package help;
         if (!parsePackageField(j, "help", help, error)) return false;
         Manifest::Package resources;
@@ -225,16 +264,10 @@ bool parseManifest(const std::string& jsonText,
         const bool hasHelp = j.contains("help") && !j["help"].is_null();
         const bool hasResources = j.contains("resources") && !j["resources"].is_null();
 
-        out.version = version;
-        if (j.contains("build") && j["build"].is_number_integer())
-            out.build = j["build"].get<int>();
-        if (out.build < 0) out.build = 0;
-        if (j.contains("allow_same_version") && j["allow_same_version"].is_boolean())
-            out.allowSameVersion = j["allow_same_version"].get<bool>();
+        out.format = 1;
         out.exe = j["exe"].get<std::string>();
         out.size = size;
         out.sha256 = sha;
-        out.changes = std::move(changes);
         out.hasHelp = hasHelp;
         out.help = help;
         out.hasResources = hasResources;
@@ -244,6 +277,16 @@ bool parseManifest(const std::string& jsonText,
         error = U8("update.json: ошибка разбора (") + e.what() + ")";
         return false;
     }
+}
+
+bool isNewerManifest(const Manifest& manifest,
+                     const Version& currentVersion,
+                     int currentBuild) {
+    Version candidate;
+    if (!parseVersion(manifest.version, candidate)) return false;
+    const int cmp = compareVersions(candidate, currentVersion);
+    if (cmp != 0) return cmp > 0;
+    return manifest.allowSameVersion && manifest.build > currentBuild;
 }
 
 std::string encodeChanges(const std::vector<std::string>& changes) {

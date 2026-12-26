@@ -1,10 +1,10 @@
-﻿; HeatControl — установщик для простого пользователя (Inno Setup 6).
+; HeatControl — установщик для простого пользователя (Inno Setup 6).
 ; Сборка: python tools/make_release.py  (передаёт /DAppVersion=<версия>)
 ; Либо вручную:
 ;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=0.4.6 installer\HeatControl.iss
 
 #ifndef AppVersion
-#define AppVersion "0.4.44"
+#define AppVersion "0.4.47"
 #endif
 
 #define MyAppName "HeatControl"

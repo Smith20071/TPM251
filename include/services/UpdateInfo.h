@@ -22,6 +22,9 @@ std::string versionToString(const Version& v);
 bool isVersionFolderName(const std::string& name);
 
 struct Manifest {
+    // 1 — старый манифест с отдельными exe/help/resources;
+    // 2 — единый ZIP-пакет (package), внутри которого полный манифест.
+    int         format = 1;
     std::string version;
     int         build = 0;             // номер сборки (для локальной папки)
     bool        allowSameVersion = false; // разрешить обновление при равной версии
@@ -44,6 +47,10 @@ struct Manifest {
     // Новый формат: resources.zip с папками help/, sounds/, seed/.
     bool        hasResources = false;
     Package     resources;
+
+    // Формат 2: один архив обновления, SHA-256 и размер относятся к архиву.
+    bool        hasPackage = false;
+    Package     package;
 };
 
 // Разбор и проверка update.json. Если expectedVersion не пуст, версия
@@ -52,6 +59,11 @@ bool parseManifest(const std::string& jsonText,
                    const std::string& expectedVersion,
                    Manifest& out,
                    std::string& error);
+
+// Есть ли в манифесте версия/сборка новее установленной.
+bool isNewerManifest(const Manifest& manifest,
+                     const Version& currentVersion,
+                     int currentBuild);
 
 // Сериализация changes для хранения в настройках (JSON-массив строк).
 std::string encodeChanges(const std::vector<std::string>& changes);

@@ -256,12 +256,16 @@ CREATE TABLE app_settings (
     window_y           INTEGER NOT NULL DEFAULT -1,
     window_width       INTEGER NOT NULL DEFAULT 900,
     window_height      INTEGER NOT NULL DEFAULT 650,
-    update_url         TEXT    NOT NULL DEFAULT 'https://disk.yandex.ru/d/rlLCFFazr-DsmA',
+    update_url         TEXT    NOT NULL DEFAULT '', -- историческое имя: локальная папка обновлений
     update_mode        TEXT    NOT NULL DEFAULT 'start',
     update_last_check  INTEGER NOT NULL DEFAULT 0,
     update_last_run_version TEXT NOT NULL DEFAULT '',
     update_pending_version  TEXT NOT NULL DEFAULT '',
-    update_pending_changes  TEXT NOT NULL DEFAULT ''
+    update_pending_changes  TEXT NOT NULL DEFAULT '',
+    installation_id    TEXT    NOT NULL DEFAULT '',
+    send_stats         INTEGER NOT NULL DEFAULT 1 CHECK(send_stats IN (0,1)),
+    stats_consent_version INTEGER NOT NULL DEFAULT 0,
+    stats_last_sent    INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT INTO app_settings (id) VALUES (1);
@@ -792,7 +796,7 @@ bool Database::initSchema() {
     // 2g. Настройки онлайн-обновлений (в базах прежних версий этих колонок нет)
     {
         struct { const char* column; const char* ddl; } cols[] = {
-            { "update_url", "update_url TEXT NOT NULL DEFAULT 'https://disk.yandex.ru/d/rlLCFFazr-DsmA'" },
+            { "update_url", "update_url TEXT NOT NULL DEFAULT ''" },
             { "update_mode", "update_mode TEXT NOT NULL DEFAULT 'start'" },
             { "update_last_check", "update_last_check INTEGER NOT NULL DEFAULT 0" },
             { "update_last_run_version", "update_last_run_version TEXT NOT NULL DEFAULT ''" },
@@ -800,10 +804,41 @@ bool Database::initSchema() {
             { "update_pending_changes", "update_pending_changes TEXT NOT NULL DEFAULT ''" },
             { "telemetry_temp_max", "telemetry_temp_max INTEGER NOT NULL DEFAULT 1300" },
             { "telemetry_show_power", "telemetry_show_power INTEGER NOT NULL DEFAULT 1" },
+            { "installation_id", "installation_id TEXT NOT NULL DEFAULT ''" },
+            { "send_stats", "send_stats INTEGER NOT NULL DEFAULT 1 CHECK(send_stats IN (0,1))" },
+            { "stats_consent_version", "stats_consent_version INTEGER NOT NULL DEFAULT 0" },
+            { "stats_last_sent", "stats_last_sent INTEGER NOT NULL DEFAULT 0" },
         };
         for (const auto& c : cols)
             if (!ensureColumn(db_, "app_settings", c.column, c.ddl)) return false;
     }
+
+    // 2h. Согласие на статистику: по умолчанию включено. Версия 1 текста согласия
+    //     применяется один раз и для новых баз, и для баз тестовой сборки 18
+    //     (там send_stats по умолчанию был 0). После этого явный выбор
+    //     пользователя (в т.ч. снятая галочка) не перезаписывается.
+    {
+        sqlite3_stmt* st = nullptr;
+        int consentVersion = 0;
+        if (sqlite3_prepare_v2(db_,
+                "SELECT stats_consent_version FROM app_settings WHERE id=1",
+                -1, &st, nullptr) == SQLITE_OK) {
+            if (sqlite3_step(st) == SQLITE_ROW)
+                consentVersion = sqlite3_column_int(st, 0);
+            sqlite3_finalize(st);
+        }
+        if (consentVersion < 1) {
+            if (!exec("UPDATE app_settings SET send_stats=1, "
+                      "stats_consent_version=1 WHERE id=1")) return false;
+        }
+    }
+
+    // 2i. Старые значения update_url (ссылка Яндекс.Диска) больше не являются
+    //     пользовательской настройкой: список источников встроен в программу,
+    //     а в колонке хранится только необязательный путь к локальной папке.
+    if (!exec("UPDATE app_settings SET update_url = '' "
+              "WHERE update_url LIKE 'http://%' OR update_url LIKE 'https://%'"))
+        return false;
 
     // 3. Заполнение event_types, если пусто
     {
@@ -982,80 +1017,6 @@ bool Database::initSchema() {
             }
             Logger::info(wxString::Format("Имя печи %d переведено из CP1251 в UTF-8", f.id).ToStdString());
         }
-    }
-
-    // 6. Старые сборки на нерусской Windows записывали русские строки
-    //    в UTF-8 как «Ïîëüçîâàòåëü» (CP1251-байты, прочитанные как CP1252)
-    //    или как «РџРѕР» (UTF-8, прочитанный как CP1251). Исправляем такие
-    //    уже сохранённые значения в журнале, типах событий и именах
-    //    пользователей; новые записи после исправления кодировки уже верны.
-    {
-        static wxCSConv cp1251(wxT("CP1251"));
-        static wxCSConv latin1(wxT("ISO-8859-1"));
-        auto cyrillicCount = [](const wxString& x) {
-            int n = 0;
-            for (size_t i = 0; i < x.length(); ++i) {
-                const wxUniChar c = x[i];
-                if (c >= 0x0400 && c <= 0x04FF) ++n;
-            }
-            return n;
-        };
-        auto repairA = [&](const wxString& s) -> wxString {
-            if (s.empty() || cyrillicCount(s) > 0) return s;
-            wxScopedCharBuffer bytes = s.mb_str(latin1);
-            if (!bytes) return s;
-            wxString cand(bytes.data(), cp1251);
-            return cyrillicCount(cand) >= 2 ? cand : s;
-        };
-        auto looksUtf8Mojibake = [&](const wxString& s) {
-            static const wxChar* marks[] = {
-                wxT("Р°"), wxT("Рµ"), wxT("Рё"), wxT("Рѕ"), wxT("С‚"), wxT("СЃ"),
-                wxT("РЅ"), wxT("Р»"), wxT("Р±"), wxT("РІ"), wxT("Рґ"), wxT("Р¶"),
-                wxT("Р·"), wxT("Р№"), wxT("СЏ"), wxT("С‡"), wxT("С€"), wxT("Рћ")
-            };
-            int hits = 0;
-            for (const wxChar* m : marks) if (s.Contains(m)) ++hits;
-            return hits >= 2;
-        };
-        auto repairB = [&](const wxString& s) -> wxString {
-            if (!looksUtf8Mojibake(s)) return s;
-            wxScopedCharBuffer bytes = s.utf8_str();
-            if (!bytes) return s;
-            wxString cand(bytes.data(), cp1251);
-            return cyrillicCount(cand) >= 2 && !looksUtf8Mojibake(cand) ? cand : s;
-        };
-        auto repairColumn = [&](const char* table, const char* column, bool allowB) {
-            std::vector<std::pair<long long, std::string>> fixes;
-            const std::string sel = std::string("SELECT id, ") + column + " FROM " + table +
-                                    " WHERE " + column + " IS NOT NULL AND " + column + "<>''";
-            sqlite3_stmt* st = nullptr;
-            if (sqlite3_prepare_v2(db_, sel.c_str(), -1, &st, nullptr) != SQLITE_OK) return;
-            while (sqlite3_step(st) == SQLITE_ROW) {
-                const unsigned char* raw = sqlite3_column_text(st, 1);
-                const std::string src = raw ? reinterpret_cast<const char*>(raw) : "";
-                const wxString s = wxString::FromUTF8(src.c_str());
-                wxString fixed = repairA(s);
-                if (allowB && fixed == s) fixed = repairB(s);
-                if (fixed != s)
-                    fixes.push_back({sqlite3_column_int64(st, 0), fixed.utf8_string()});
-            }
-            sqlite3_finalize(st);
-            if (fixes.empty()) return;
-            const std::string upd = std::string("UPDATE ") + table + " SET " + column + "=? WHERE id=?";
-            sqlite3_stmt* up = nullptr;
-            if (sqlite3_prepare_v2(db_, upd.c_str(), -1, &up, nullptr) == SQLITE_OK) {
-                for (const auto& f : fixes) {
-                    sqlite3_reset(up);
-                    sqlite3_bind_text(up, 1, f.second.c_str(), -1, SQLITE_TRANSIENT);
-                    sqlite3_bind_int64(up, 2, f.first);
-                    sqlite3_step(up);
-                }
-                sqlite3_finalize(up);
-            }
-        };
-        repairColumn("event_types", "name", true);
-        repairColumn("users", "name", true);
-        repairColumn("log", "details", false);
     }
 
     return true;

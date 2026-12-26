@@ -9,6 +9,8 @@
 #include "modbus/DeviceState.h"
 #include "services/UpdateService.h"
 
+namespace statsreport { class StatsReporter; }
+
 class DeviceManager;
 class DashboardPanel;
 class PidTestController;
@@ -112,6 +114,8 @@ private:
     void showPendingWhatsNew();
     void startAutoUpdateCheck();
     void onAutoCheckFinished(const updates::CheckResult& result);
+    void maybeSendStats();
+    void onStatsSent(bool ok);
     void finalizeUpdateInstall(const updates::Manifest& manifest,
                                const wxString& stagedExe,
                                const wxString& stagedHelpDir,
@@ -168,6 +172,7 @@ private:
 
     // Онлайн-обновления
     std::unique_ptr<updates::UpdateService> autoUpdater_;
+    std::unique_ptr<statsreport::StatsReporter> statsReporter_;
     bool manualUpdateDialogOpen_ = false;
     bool exitingForUpdate_ = false;
 };

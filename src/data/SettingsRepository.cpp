@@ -1,4 +1,5 @@
 #include "data/SettingsRepository.h"
+#include "utils/InstallationId.h"
 
 bool SettingsRepository::load(AppSettings& out) {
     sqlite3_stmt* stmt = nullptr;
@@ -9,7 +10,7 @@ bool SettingsRepository::load(AppSettings& out) {
         "       window_x, window_y, window_width, window_height, "
         "       update_url, update_mode, update_last_check, update_last_run_version, "
         "       update_pending_version, update_pending_changes, telemetry_temp_max, "
-        "       telemetry_show_power "
+        "       telemetry_show_power, installation_id, send_stats, stats_last_sent "
         "FROM app_settings WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -54,7 +55,12 @@ bool SettingsRepository::load(AppSettings& out) {
         const unsigned char* t = sqlite3_column_text(stmt, idx);
         return t ? reinterpret_cast<const char*>(t) : "";
     };
-    out.update_url = textCol(15);
+    out.update_local_dir = textCol(15);
+    // Колонка исторически называлась update_url. Старый URL Яндекс.Диска
+    // больше не пользовательская настройка — источники встроены в программу.
+    if (out.update_local_dir.compare(0, 7, "http://") == 0 ||
+        out.update_local_dir.compare(0, 8, "https://") == 0)
+        out.update_local_dir.clear();
     out.update_mode = textCol(16);
     if (out.update_mode != "never" && out.update_mode != "weekly")
         out.update_mode = "start";
@@ -65,6 +71,9 @@ bool SettingsRepository::load(AppSettings& out) {
     out.telemetry_temp_max = sqlite3_column_int(stmt, 21);
     if (out.telemetry_temp_max <= 0) out.telemetry_temp_max = 1300;
     out.telemetry_show_power = sqlite3_column_int(stmt, 22) != 0;
+    out.installation_id = textCol(23);
+    out.send_stats = sqlite3_column_int(stmt, 24) != 0;
+    out.stats_last_sent = sqlite3_column_int64(stmt, 25);
 
     sqlite3_finalize(stmt);
     return true;
@@ -80,7 +89,8 @@ bool SettingsRepository::save(const AppSettings& s) {
         "  window_x = ?, window_y = ?, window_width = ?, window_height = ?, "
         "  update_url = ?, update_mode = ?, update_last_check = ?, update_last_run_version = ?, "
         "  update_pending_version = ?, update_pending_changes = ?, telemetry_temp_max = ?, "
-        "  telemetry_show_power = ? "
+        "  telemetry_show_power = ?, installation_id = ?, send_stats = ?, "
+        "  stats_last_sent = ? "
         "WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -108,7 +118,7 @@ bool SettingsRepository::save(const AppSettings& s) {
     sqlite3_bind_int (stmt, 13, s.window_y);
     sqlite3_bind_int (stmt, 14, s.window_width);
     sqlite3_bind_int (stmt, 15, s.window_height);
-    sqlite3_bind_text(stmt, 16, s.update_url.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 16, s.update_local_dir.c_str(), -1, SQLITE_TRANSIENT);
     const std::string mode = (s.update_mode == "never" || s.update_mode == "weekly")
                                  ? s.update_mode : std::string("start");
     sqlite3_bind_text(stmt, 17, mode.c_str(), -1, SQLITE_TRANSIENT);
@@ -118,9 +128,25 @@ bool SettingsRepository::save(const AppSettings& s) {
     sqlite3_bind_text(stmt, 21, s.update_pending_changes.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int (stmt, 22, s.telemetry_temp_max);
     sqlite3_bind_int (stmt, 23, s.telemetry_show_power ? 1 : 0);
+    sqlite3_bind_text(stmt, 24, s.installation_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int (stmt, 25, s.send_stats ? 1 : 0);
+    sqlite3_bind_int64(stmt, 26, s.stats_last_sent);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());
     sqlite3_finalize(stmt);
     return ok;
+}
+
+std::string SettingsRepository::ensureInstallationId() {
+    AppSettings s;
+    if (!load(s)) return std::string();
+    if (!s.installation_id.empty()) {
+        last_error_.clear();
+        return s.installation_id;
+    }
+    s.installation_id = installation::generateId();
+    if (!save(s)) return std::string();
+    last_error_.clear();
+    return s.installation_id;
 }

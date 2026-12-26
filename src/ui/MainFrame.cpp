@@ -39,6 +39,7 @@
 #include "services/SettingsExporter.h"
 #include "services/SettingsImporter.h"
 #include "services/UpdateInstaller.h"
+#include "services/StatsReporter.h"
 #include "services/UpdateInfo.h"
 #include "services/PidTestController.h"
 #include "services/PidTestRegistry.h"
@@ -200,6 +201,7 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
         updateStatusBar();
         showPendingWhatsNew();
         startAutoUpdateCheck();
+        maybeSendStats();
     });
 }
 
@@ -524,11 +526,23 @@ void MainFrame::onClose(wxCloseEvent& event) {
 }
 
 void MainFrame::onAbout(wxCommandEvent&) {
+    std::string installationId;
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (app) {
+        SettingsRepository repo(app->db());
+        AppSettings cfg;
+        if (repo.load(cfg)) installationId = cfg.installation_id;
+    }
+    const wxString idText = installationId.empty()
+        ? wxString("не сформирован")
+        : wxString::FromUTF8(installationId);
     wxMessageBox(
         "HeatControl\n"
         "Система управления муфельными печами\n"
         "Версия " + wxString::FromAscii(heatcontrol::kAppVersion) +
-        wxString::Format(", сборка %d", heatcontrol::kBuildNumber) + "\n\n"
+        wxString::Format(", сборка %d", heatcontrol::kBuildNumber) + "\n"
+        "ID установки: " + idText + "\n\n"
+        "E-mail: i.s.kuznetcov@mail.ru\n"
         "2026",
         "О программе", wxOK | wxICON_INFORMATION, this);
 }
@@ -536,6 +550,53 @@ void MainFrame::onAbout(wxCommandEvent&) {
 // ============================================================
 //  Онлайн-обновления
 // ============================================================
+
+void MainFrame::maybeSendStats() {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+    SettingsRepository repo(app->db());
+    AppSettings cfg;
+    if (!repo.load(cfg)) {
+        Logger::error("Статистика: не удалось загрузить настройки: " +
+                      wxString::FromUTF8(repo.lastError()));
+        return;
+    }
+    if (!cfg.send_stats || cfg.installation_id.empty()) return;
+    if (statsReporter_ && statsReporter_->IsBusy()) return;
+    if (!statsReporter_) statsReporter_ = std::make_unique<statsreport::StatsReporter>();
+    Logger::info("Статистика: отправка обезличенного отчёта");
+    if (!statsReporter_->Send(cfg.installation_id, heatcontrol::kAppVersion,
+            heatcontrol::kBuildNumber,
+            [this](bool ok) { onStatsSent(ok); })) {
+        Logger::error("Статистика: не удалось запустить отправку: " +
+                      wxString::FromUTF8(statsReporter_->lastError()));
+    }
+}
+
+void MainFrame::onStatsSent(bool ok) {
+    if (!ok) {
+        Logger::error("Статистика: отчёт не отправлен: " +
+                      wxString::FromUTF8(statsReporter_ ? statsReporter_->lastError()
+                                                       : std::string()));
+        return;
+    }
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+    SettingsRepository repo(app->db());
+    AppSettings cfg;
+    if (!repo.load(cfg)) {
+        Logger::error("Статистика: не удалось загрузить настройки после отправки: " +
+                      wxString::FromUTF8(repo.lastError()));
+        return;
+    }
+    cfg.stats_last_sent = static_cast<long long>(wxDateTime::Now().GetTicks());
+    if (!repo.save(cfg))
+        Logger::error("Статистика: не удалось сохранить дату отправки: " +
+                      wxString::FromUTF8(repo.lastError()));
+    else
+        Logger::info("Статистика: отчёт отправлен");
+}
+
 void MainFrame::showPendingWhatsNew() {
     App* app = dynamic_cast<App*>(wxTheApp);
     if (!app) return;
@@ -602,10 +663,6 @@ void MainFrame::startAutoUpdateCheck() {
         return;
     }
     if (cfg.update_mode == "never") return;
-    if (cfg.update_url.empty()) {
-        Logger::info("Обновления: автопроверка пропущена - адрес папки не задан");
-        return;
-    }
 
     const long long now = static_cast<long long>(wxDateTime::Now().GetTicks());
     const long long week = 7LL * 24 * 60 * 60;
@@ -621,7 +678,8 @@ void MainFrame::startAutoUpdateCheck() {
 
     Logger::info(wxString("Обновления: автопроверка (режим ") +
                  wxString::FromUTF8(cfg.update_mode) + ")");
-    if (!autoUpdater_->CheckForUpdate(cfg.update_url, heatcontrol::kAppVersion,
+    const auto sources = updates::defaultUpdateSources(cfg.update_local_dir);
+    if (!autoUpdater_->CheckForUpdate(sources, heatcontrol::kAppVersion,
             heatcontrol::kBuildNumber,
             [this](const updates::CheckResult& result) {
                 onAutoCheckFinished(result);
@@ -638,14 +696,16 @@ void MainFrame::onAutoCheckFinished(const updates::CheckResult& result) {
     SettingsRepository repo(app->db());
     AppSettings cfg;
     const long long now = static_cast<long long>(wxDateTime::Now().GetTicks());
-    if (repo.load(cfg)) {
+    if (!repo.load(cfg)) {
+        Logger::error("Обновления: не удалось загрузить настройки после автопроверки: " +
+                      wxString::FromUTF8(repo.lastError()));
+    } else if (result.ok) {
+        // Неудачная проверка не должна блокировать следующий запуск
+        // (особенно в режиме «раз в неделю»).
         cfg.update_last_check = now;
         if (!repo.save(cfg))
             Logger::error("Обновления: не удалось сохранить дату проверки: " +
                           wxString::FromUTF8(repo.lastError()));
-    } else {
-        Logger::error("Обновления: не удалось загрузить настройки после автопроверки: " +
-                      wxString::FromUTF8(repo.lastError()));
     }
 
     if (!result.ok) {
@@ -662,9 +722,8 @@ void MainFrame::onAutoCheckFinished(const updates::CheckResult& result) {
     Logger::info("Обновления: доступна версия " +
                  wxString::FromUTF8(result.latest.version));
     if (manualUpdateDialogOpen_ || exitingForUpdate_) return;
-    if (cfg.update_url.empty()) return;
 
-    UpdateDialog dlg(this, cfg.update_url, result);
+    UpdateDialog dlg(this, updates::defaultUpdateSources(cfg.update_local_dir), result);
     if (dlg.ShowModal() == wxID_OK && dlg.InstallRequested())
         finalizeUpdateInstall(dlg.ApprovedManifest(), dlg.StagedExe(),
                               dlg.StagedHelpDir(), dlg.StagedResourcesDir());
@@ -682,24 +741,15 @@ void MainFrame::onCheckUpdates(wxCommandEvent&) {
                      "Обновления", wxOK | wxICON_ERROR, this);
         return;
     }
-    if (cfg.update_url.empty()) {
-        wxMessageBox(
-            "Адрес папки обновлений не задан.\n\n"
-            "Обратитесь к администратору: «Настройки» - «Общие параметры» -\n"
-            "«Обновления программы».",
-            "Проверка обновлений", wxOK | wxICON_INFORMATION, this);
-        return;
-    }
-
     manualUpdateDialogOpen_ = true;
-    UpdateDialog dlg(this, cfg.update_url);
+    UpdateDialog dlg(this, updates::defaultUpdateSources(cfg.update_local_dir));
     const int rc = dlg.ShowModal();
     manualUpdateDialogOpen_ = false;
 
-    // Ручная проверка тоже считается последней проверкой для режима
-    // «Раз в неделю» (даже если пользователь закрыл окно).
+    // Ручная проверка считается последней только при успешном ответе хотя бы
+    // одного источника; неудачная попытка не должна блокировать недельный режим.
     AppSettings fresh;
-    if (repo.load(fresh)) {
+    if (dlg.CheckSucceeded() && repo.load(fresh)) {
         fresh.update_last_check = static_cast<long long>(wxDateTime::Now().GetTicks());
         if (!repo.save(fresh))
             Logger::error("Обновления: не удалось сохранить дату ручной проверки: " +

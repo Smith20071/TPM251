@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Подготовка папки релиза HeatControl для публикации на Яндекс.Диске.
+"""Подготовка релиза HeatControl: старый формат для Яндекса и новый репозиторий.
 
 Создаёт release/<версия>/HeatControl.exe, help.zip, resources.zip и update.json,
 установочный архив release/HeatControl-<версия>.zip и (если установлен Inno
 Setup 6) установщик release/HeatControl_Setup_<версия>.exe для новых
 пользователей. Базы данных в комплектах нет; help, sounds и seed внутри.
+Дополнительно собирает новый репозиторий release/updates/:
+  update.json                      — манифест формата 2 (единый пакет)
+  <версия>/HeatControl-update-<версия>.zip
+      — manifest update.json + HeatControl.exe + help.zip + resources.zip.
+Старый release/<версия>/ остаётся для переходной публикации на Яндекс.Диске.
 В установочный архив и установщик попадает один и тот же README из
 installer/READ_ME.txt (в начале — логин и пароль для первого входа).
 Версия берётся из include/Version.h, размер и SHA-256 считаются по файлам.
@@ -405,9 +410,10 @@ def main() -> int:
     resources_size = resources_dst.stat().st_size
     resources_digest = sha256_file(resources_dst)
 
+    build_number = read_build_number(root)
     manifest = {
         "version": version,
-        "build": read_build_number(root),
+        "build": build_number,
         "exe": exe_dst.name,
         "size": size,
         "sha256": digest,
@@ -426,6 +432,38 @@ def main() -> int:
     manifest_path = out_dir / "update.json"
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8", newline="\n")
+
+    # Новый формат: один ZIP-пакет на релиз. Внутри — полный старый манифест
+    # и те же три полезных файла. Внешний update.json — только указатель.
+    updates_root = out_root / "updates"
+    package_dir = updates_root / version
+    package_dir.mkdir(parents=True, exist_ok=True)
+    package_path = package_dir / f"HeatControl-update-{version}.zip"
+    write_zip_entries(
+        [
+            (manifest_path, "update.json"),
+            (exe_dst, exe_dst.name),
+            (help_dst, help_dst.name),
+            (resources_dst, resources_dst.name),
+        ],
+        package_path,
+    )
+    package_size = package_path.stat().st_size
+    package_digest = sha256_file(package_path)
+    package_manifest = {
+        "format": 2,
+        "version": version,
+        "build": build_number,
+        "package": {
+            "file": package_path.name,
+            "size": package_size,
+            "sha256": package_digest,
+        },
+        "changes": changes,
+    }
+    (updates_root / "update.json").write_text(
+        json.dumps(package_manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8", newline="\n")
 
     install_zip = out_root / f"HeatControl-{version}.zip"
@@ -451,6 +489,19 @@ def main() -> int:
         else:
             setup_path = build_setup_exe(root, out_root, version, iscc)
 
+    if setup_path is not None:
+        # Установщик кладём в ту же папку версии, что и пакет обновления:
+        # пользователь может скачать его прямо из /updates/<версия>/.
+        setup_in_version = package_dir / setup_path.name
+        if setup_in_version.resolve() != setup_path.resolve():
+            shutil.copyfile(setup_path, setup_in_version)
+
+    try:
+        from make_site import build_site
+        site_index = build_site(root, updates_root, out_root / "site")
+    except Exception as e:
+        raise SystemExit(f"Не удалось собрать сайт: {e}")
+
     print(f"Релиз {version}: {out_dir}")
     print(f"  {exe_dst.name}: {size} байт")
     print(f"  sha256: {digest}")
@@ -458,6 +509,9 @@ def main() -> int:
     print(f"  sha256 help.zip: {help_digest}")
     print(f"  {resources_dst.name}: {resources_size} байт ({resources_files} файлов, {resources_raw_bytes} байт до сжатия)")
     print(f"  sha256 resources.zip: {resources_digest}")
+    print(f"  Новый репозиторий: {updates_root}")
+    print(f"  Пакет обновления: {package_path} ({package_size} байт)")
+    print(f"  sha256 пакета: {package_digest}")
     print(f"  Установочный архив: {install_zip} ({install_files} файлов + READ_ME.txt)")
     if setup_path is not None:
         print(f"  Установщик Inno Setup: {setup_path} ({setup_path.stat().st_size} байт)")
@@ -465,7 +519,9 @@ def main() -> int:
     elif setup_note:
         print(f"  {setup_note}")
     print(f"  версий в истории изменений: {len(changes)}")
-    print("Загрузите эту папку целиком в публичную папку HeatControl на Яндекс.Диске.")
+    print(f"  Сайт: {site_index}")
+    print("Старый формат (release/<версия>/) — для переходной публикации на Яндекс.Диске.")
+    print("Новый формат (release/updates/) — для hc.cnclink.ru/updates/.")
     return 0
 
 

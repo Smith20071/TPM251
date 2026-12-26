@@ -3,11 +3,12 @@
 #include "utils/HelpManager.h"
 #include "services/EventLog.h"
 #include <algorithm>
+#include <wx/dirdlg.h>
 #include <wx/filename.h>
 
 SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     : wxDialog(parent, wxID_ANY, "Общие настройки",
-               wxDefaultPosition, wxSize(640, 680),
+               wxDefaultPosition, wxSize(640, 720),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
     , repo_(repo)
 {
@@ -20,8 +21,13 @@ SettingsDialog::SettingsDialog(wxWindow* parent, SettingsRepository& repo)
     oldSettings_ = settings_;
     createControls();
     fillControls();
-    WindowState::attach(this, "dlg.settings",
-                        wxSize(640, 680), wxSize(620, 620));
+    // Минимальный размер берём из sizer с учётом текущего шрифта/DPI:
+    // сохранённый старый размер окна не должен обрезать кнопки.
+    const wxSize fitted = GetSize();
+    const wxSize defSize(std::max(640, fitted.x), std::max(720, fitted.y));
+    const wxSize minSize(std::max(620, fitted.x), fitted.y);
+    SetSize(defSize);
+    WindowState::attach(this, "dlg.settings", defSize, minSize);
     HelpManager::bindF1(this, "settings");
 }
 
@@ -118,15 +124,29 @@ void SettingsDialog::createControls() {
         "Обновления программы");
 
     updateBox->Add(new wxStaticText(this, wxID_ANY,
-                       "Адрес обновлений (Яндекс.Диск или локальная папка):"),
+                       "Локальная папка обновлений (необязательно):"),
                    0, wxLEFT | wxRIGHT | wxTOP, 6);
-    updateUrlCtrl_ = new wxTextCtrl(this, wxID_ANY);
-    updateUrlCtrl_->SetHint("https://disk.yandex.ru/d/... или F:\\HeatControl-test");
-    updateUrlCtrl_->SetToolTip(
-        "Ссылка на публичную папку Яндекс.Диска или путь к локальной папке тестовых сборок "
-        "(update.json, HeatControl.exe, help.zip, resources.zip).\n"
-        "Пустое поле — автоматическая проверка отключена.");
-    updateBox->Add(updateUrlCtrl_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+    wxBoxSizer* updateLocalRow = new wxBoxSizer(wxHORIZONTAL);
+    updateLocalDirCtrl_ = new wxTextCtrl(this, wxID_ANY);
+    updateLocalDirCtrl_->SetHint("Например: F:\\HeatControl-updates");
+    updateLocalDirCtrl_->SetToolTip(
+        "Папка с update.json и пакетом обновления. Если в ней есть обновление "
+        "новее установленного, оно используется первым.\n"
+        "Если папка пуста или не содержит обновления, проверяются hc.cnclink.ru "
+        "и Яндекс.Диск.");
+    updateLocalRow->Add(updateLocalDirCtrl_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    updateLocalBrowseBtn_ = new wxButton(this, wxID_ANY, "Обзор…");
+    updateLocalRow->Add(updateLocalBrowseBtn_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    updateLocalClearBtn_ = new wxButton(this, wxID_ANY, "Очистить");
+    updateLocalRow->Add(updateLocalClearBtn_, 0, wxALIGN_CENTER_VERTICAL);
+    updateBox->Add(updateLocalRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+
+    wxStaticText* updateSourcesHint = new wxStaticText(this, wxID_ANY,
+        "Порядок проверки: локальная папка -> hc.cnclink.ru -> Яндекс.Диск. "
+        "Локальная папка необязательна; пустое поле её отключает.");
+    updateSourcesHint->SetForegroundColour(wxColour(120, 120, 120));
+    updateSourcesHint->Wrap(480);
+    updateBox->Add(updateSourcesHint, 0, wxLEFT | wxRIGHT | wxTOP, 6);
 
     wxBoxSizer* updateModeRow = new wxBoxSizer(wxHORIZONTAL);
     updateModeRow->Add(new wxStaticText(this, wxID_ANY, "Проверять обновления:"),
@@ -153,6 +173,23 @@ void SettingsDialog::createControls() {
 
     v->Add(updateBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
+    // --- Статистика: обезличенные параметры, согласие включено по умолчанию ---
+    const wxString statsInfoText =
+        "Данная статистика обезличена и включает только следующие параметры: "
+        "случайный ID установки (12 цифр), версия программы и номер сборки. "
+        "При включённой галочке обезличенный отчёт отправляется при каждом "
+        "запуске программы на https://hc.cnclink.ru/api/stats; при снятой — "
+        "не отправляется. "
+        "Статистика поможет нам в развитии программы.";
+    wxBoxSizer* statsBox = new wxBoxSizer(wxVERTICAL);
+    statsCheck_ = new wxCheckBox(this, wxID_ANY, "Отправлять статистику");
+    statsCheck_->SetToolTip(statsInfoText);
+    statsBox->Add(statsCheck_, 0, wxBOTTOM, 4);
+    wxStaticText* statsInfo = new wxStaticText(this, wxID_ANY, statsInfoText);
+    statsInfo->Wrap(520);
+    statsBox->Add(statsInfo, 0, wxLEFT, 22);
+    v->Add(statsBox, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+
     wxStaticText* hint = new wxStaticText(this, wxID_ANY,
         "Период опроса общий для всех печей. Параметры подключения "
         "каждой печи настраиваются в разделе «Настройки - Устройства».");
@@ -169,10 +206,14 @@ void SettingsDialog::createControls() {
     h->Add(new wxButton(this, wxID_CANCEL, "Отмена"), 0);
     v->Add(h, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
-    SetSizer(v);
+    SetSizerAndFit(v);
 
     Bind(wxEVT_BUTTON, &SettingsDialog::onSave,  this, wxID_OK);
     Bind(wxEVT_BUTTON, &SettingsDialog::onClose, this, wxID_CANCEL);
+    Bind(wxEVT_BUTTON, &SettingsDialog::onBrowseUpdateFolder, this,
+         updateLocalBrowseBtn_->GetId());
+    Bind(wxEVT_BUTTON, &SettingsDialog::onClearUpdateFolder, this,
+         updateLocalClearBtn_->GetId());
 }
 
 void SettingsDialog::fillControls() {
@@ -191,11 +232,13 @@ void SettingsDialog::fillControls() {
                                  ? settings_.sound_duration_sec : 300);
     soundVolumeCtrl_->SetValue(settings_.sound_volume);
 
-    updateUrlCtrl_->SetValue(wxString::FromUTF8(settings_.update_url));
+    updateLocalDirCtrl_->SetValue(wxString::FromUTF8(settings_.update_local_dir));
     int mode = 0;   // при старте
     if (settings_.update_mode == "weekly") mode = 1;
     else if (settings_.update_mode == "never") mode = 2;
     updateModeChoice_->SetSelection(mode);
+
+    statsCheck_->SetValue(settings_.send_stats);
 }
 
 bool SettingsDialog::collectSettings() {
@@ -208,28 +251,26 @@ bool SettingsDialog::collectSettings() {
     settings_.sound_duration_sec = soundDurationCtrl_->GetValue();
     settings_.sound_volume       = soundVolumeCtrl_->GetValue();
 
-    wxString url = updateUrlCtrl_->GetValue();
-    url.Trim(true);
-    url.Trim(false);
-    const std::string urlUtf8 = url.utf8_string();
-    const bool localFolder = !url.IsEmpty() && wxFileName::DirExists(url);
-    if (urlUtf8.size() > 2048 ||
-        (!urlUtf8.empty() && !localFolder &&
-         urlUtf8.compare(0, 8, "https://") != 0 &&
-         urlUtf8.compare(0, 7, "http://") != 0)) {
+    wxString localDir = updateLocalDirCtrl_->GetValue();
+    localDir.Trim(true);
+    localDir.Trim(false);
+    const std::string localDirUtf8 = localDir.utf8_string();
+    if (localDirUtf8.size() > 2048 ||
+        (!localDir.IsEmpty() && !wxFileName::DirExists(localDir))) {
         wxMessageBox(
-            "Укажите адрес https:// или http:// либо существующий путь к локальной папке.\n"
-            "Например: https://disk.yandex.ru/d/xxxxxxxx или F:\\HeatControl-test",
+            "Укажите существующую папку с обновлениями или оставьте поле пустым.\n"
+            "Например: F:\\HeatControl-updates",
             "Обновления программы", wxOK | wxICON_WARNING, this);
-        updateUrlCtrl_->SetFocus();
+        updateLocalDirCtrl_->SetFocus();
         return false;
     }
-    settings_.update_url = urlUtf8;
+    settings_.update_local_dir = localDirUtf8;
     switch (updateModeChoice_->GetSelection()) {
         case 1: settings_.update_mode = "weekly"; break;
         case 2: settings_.update_mode = "never";  break;
         default: settings_.update_mode = "start"; break;
     }
+    settings_.send_stats = statsCheck_->GetValue();
     // Остальные поля (last_user_name, last_device_id, window_x/y/w/h)
     // не редактируются здесь и сохраняются такими, какими были загружены.
 
@@ -249,8 +290,10 @@ void SettingsDialog::onSave(wxCommandEvent&) {
     EventLog::diff("Период опроса",       oldSettings_.poll_interval_sec, settings_.poll_interval_sec, ch);
     EventLog::diff("Подтверждать запуск", oldSettings_.confirm_start,     settings_.confirm_start,     ch);
     EventLog::diff("Раскладка",           oldSettings_.last_layout,       settings_.last_layout,       ch);
-    EventLog::diff("Адрес обновлений",    oldSettings_.update_url,        settings_.update_url,        ch);
+    EventLog::diff("Локальная папка обновлений", oldSettings_.update_local_dir,
+                   settings_.update_local_dir, ch);
     EventLog::diff("Режим обновлений",    oldSettings_.update_mode,       settings_.update_mode,       ch);
+    EventLog::diff("Отправлять статистику", oldSettings_.send_stats,       settings_.send_stats,        ch);
     if (!ch.IsEmpty())
         EventLog::write(EventType::SettingsUpdated, ch);
 
@@ -259,4 +302,20 @@ void SettingsDialog::onSave(wxCommandEvent&) {
 
 void SettingsDialog::onClose(wxCommandEvent&) {
     EndModal(wxID_CANCEL);
+}
+
+void SettingsDialog::onBrowseUpdateFolder(wxCommandEvent&) {
+    wxString initial = updateLocalDirCtrl_->GetValue();
+    initial.Trim(true);
+    initial.Trim(false);
+    if (!initial.IsEmpty() && !wxFileName::DirExists(initial))
+        initial.clear();
+    wxDirDialog dlg(this, "Выберите папку с обновлениями", initial,
+                    wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+    if (dlg.ShowModal() == wxID_OK)
+        updateLocalDirCtrl_->SetValue(dlg.GetPath());
+}
+
+void SettingsDialog::onClearUpdateFolder(wxCommandEvent&) {
+    updateLocalDirCtrl_->Clear();
 }

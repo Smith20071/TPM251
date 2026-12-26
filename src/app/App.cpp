@@ -142,6 +142,17 @@ bool App::OnInit() {
                      "Настройки", wxOK | wxICON_WARNING);
     } else {
         Logger::info("Настройки загружены (poll=" + std::to_string(cfg.poll_interval_sec) + " с)");
+        // ID установки: один раз для новой базы или базы, обновлённой со старой версии.
+        // Если ID уже есть — не меняем его никогда.
+        if (cfg.installation_id.empty()) {
+            const std::string id = settings.ensureInstallationId();
+            if (!id.empty()) {
+                cfg.installation_id = id;
+                Logger::info("Создан ID установки: " + id);
+            } else {
+                Logger::error("Не удалось создать ID установки: " + settings.lastError());
+            }
+        }
     }
 
     // Первый запуск: показываем README из папки программы, чтобы логин и

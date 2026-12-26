@@ -15,12 +15,13 @@ class wxTimer;
 // Для уже найденного обновления (тихая автопроверка) передаётся результат.
 class UpdateDialog : public wxDialog {
 public:
-    UpdateDialog(wxWindow* parent, const std::string& publicUrl);
-    UpdateDialog(wxWindow* parent, const std::string& publicUrl,
+    UpdateDialog(wxWindow* parent, const std::vector<updates::UpdateSource>& sources);
+    UpdateDialog(wxWindow* parent, const std::vector<updates::UpdateSource>& sources,
                  const updates::CheckResult& found);
     ~UpdateDialog() override;
 
     bool InstallRequested() const { return installRequested_; }
+    bool CheckSucceeded() const { return lastCheckOk_; }
     const updates::Manifest& ApprovedManifest() const { return approved_; }
     const wxString& StagedExe() const { return stagedExe_; }
     const wxString& StagedHelpDir() const { return stagedHelpDir_; }
@@ -54,7 +55,8 @@ private:
     void cleanupStaged();
     void updateProgressLabel();
 
-    std::string publicUrl_;
+    std::vector<updates::UpdateSource> sources_;
+    updates::UpdateSource selectedSource_;
     std::string currentVersion_;
     updates::Manifest manifest_;
     updates::Manifest approved_;
@@ -67,11 +69,8 @@ private:
     wxString stagedHelpDir_;
     wxString stagedResourcesDir_;
     wxString downloadFile_;
-    wxString helpDownloadFile_;
-    wxString resourcesDownloadFile_;
-    bool downloadingHelp_ = false;
-    bool downloadingResources_ = false;
     bool installRequested_ = false;
+    bool lastCheckOk_ = false;
     bool closingAfterCancel_ = false;
 
     wxStaticText* title_ = nullptr;

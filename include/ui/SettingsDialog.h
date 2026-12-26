@@ -19,6 +19,8 @@ private:
 
     void onSave(wxCommandEvent&);
     void onClose(wxCommandEvent&);
+    void onBrowseUpdateFolder(wxCommandEvent&);
+    void onClearUpdateFolder(wxCommandEvent&);
 
     SettingsRepository& repo_;
     AppSettings         settings_;
@@ -38,6 +40,11 @@ private:
     wxSpinCtrl* soundVolumeCtrl_;
 
     // Обновления программы
-    wxTextCtrl* updateUrlCtrl_;
+    wxTextCtrl* updateLocalDirCtrl_;
+    wxButton*   updateLocalBrowseBtn_;
+    wxButton*   updateLocalClearBtn_;
     wxChoice*   updateModeChoice_;
+
+    // Статистика программы
+    wxCheckBox* statsCheck_;
 };

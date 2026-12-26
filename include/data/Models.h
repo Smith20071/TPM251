@@ -299,12 +299,18 @@ struct AppSettings {
     int window_height = 650;
 
     // Обновления программы
-    std::string update_url = "https://disk.yandex.ru/d/rlLCFFazr-DsmA";
+    // Необязательная локальная папка с update.json (источник проверяется первым).
+    std::string update_local_dir;
     std::string update_mode = "start";   // "never" | "start" | "weekly"
     long long   update_last_check = 0;   // unix-время (UTC), сек
     std::string update_last_run_version; // версия, запущенная в прошлый раз
     std::string update_pending_version;  // версия, для которой ждём показа «Что нового»
     std::string update_pending_changes;  // JSON-массив строк (changes из манифеста)
+
+    // Идентификатор установки и разрешение на статистику
+    std::string installation_id;     // 12 случайных цифр; создаётся при первом запуске
+    bool send_stats = true;          // разрешение отправлять статистику (по умолчанию включено)
+    long long stats_last_sent = 0;   // unix-время последней успешной отправки статистики
 };
 
 // ============================================================

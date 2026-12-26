@@ -11,9 +11,21 @@
 #include "services/YandexDisk.h"
 
 // Асинхронные сетевые операции обновления (wxWebRequest/WinHTTP):
-// проверка публичной папки Яндекс.Диска и скачивание exe / help.zip.
-// Callback-и вызываются в GUI-потоке.
+// источники проверяются по порядку local -> hc.cnclink.ru -> Яндекс.Диск.
+// Используется первый источник, который предлагает обновление новее
+// установленного; скачивается единый ZIP-пакет. Callback-и — в GUI-потоке.
 namespace updates {
+
+struct UpdateSource {
+    enum class Kind { LocalFolder, HttpStatic, YandexPublic };
+    Kind kind = Kind::HttpStatic;
+    std::string location;  // путь к папке либо базовый URL
+    std::string label;     // для журнала и интерфейса
+};
+
+// Встроенный порядок источников: локальная папка (если задана), наш сервер,
+// публичная папка Яндекс.Диска.
+std::vector<UpdateSource> defaultUpdateSources(const std::string& localFolder);
 
 struct CheckResult {
     bool ok = false;             // проверка выполнена (нет сетевой/серверной ошибки)
@@ -21,6 +33,7 @@ struct CheckResult {
     Manifest latest;             // самый старший валидный манифест (может быть пустым)
     std::string currentVersion;
     std::string error;           // UTF-8, заполнено при ok=false
+    UpdateSource source;         // откуда взят манифест обновления
 };
 
 class UpdateService : public wxEvtHandler {
@@ -37,38 +50,28 @@ public:
 
     bool IsBusy() const { return phase_ != Phase::Idle; }
     bool IsDownloading() const {
-        return phase_ == Phase::ExeHref || phase_ == Phase::ExeData;
+        return phase_ == Phase::PackageHref || phase_ == Phase::PackageData;
     }
     bool IsCancelling() const { return cancelling_; }
 
     long long BytesReceived() const;
     long long BytesExpected() const;
 
-    // true — операция запущена, результат придёт через done.
-    // false — запустить не удалось; причина в lastError().
-    bool CheckForUpdate(const std::string& publicUrl,
+    // true — операция запущена или завершилась синхронно (локальная папка);
+    // результат придёт через done. false — запустить не удалось; причина в lastError().
+    bool CheckForUpdate(const std::vector<UpdateSource>& sources,
                         const std::string& currentVersion,
                         int currentBuild,
                         CheckCallback done);
 
-    // Скачивает exe из папки <manifest.version> в destinationFile.
-    // Размер и SHA-256 проверяет вызывающая сторона после успешного скачивания.
-    bool Download(const std::string& publicUrl,
-                  const Manifest& manifest,
-                  const std::string& destinationFile,
-                  DownloadCallback done);
-
-    // Скачивает help.zip из папки <manifest.version> (если он есть в манифесте).
-    bool DownloadHelp(const std::string& publicUrl,
-                      const Manifest& manifest,
-                      const std::string& destinationFile,
-                      DownloadCallback done);
-
-    // Скачивает resources.zip (справка, звуки, стартовые справочники).
-    bool DownloadResources(const std::string& publicUrl,
-                           const Manifest& manifest,
-                           const std::string& destinationFile,
-                           DownloadCallback done);
+    // Скачивает единый ZIP-пакет в destinationFile. Сначала пробует источник
+    // preferred (он дал манифест), затем остальные зеркала из sources для того
+    // же version/package.file. Размер и SHA-256 проверяются до успеха.
+    bool DownloadPackage(const std::vector<UpdateSource>& sources,
+                         const UpdateSource& preferred,
+                         const Manifest& manifest,
+                         const std::string& destinationFile,
+                         DownloadCallback done);
 
     // Отмена активной операции; придёт обычный callback с ошибкой «отменено».
     void Cancel();
@@ -78,11 +81,14 @@ public:
 private:
     enum class Phase {
         Idle,
+        StaticManifest,
+        YandexRootHref,
+        YandexRootData,
         Listing,
         ManifestHref,
         ManifestData,
-        ExeHref,
-        ExeData
+        PackageHref,
+        PackageData
     };
 
     struct Candidate {
@@ -94,21 +100,22 @@ private:
     void handleCompleted(wxWebRequestEvent& evt);
 
     bool startRequest(const std::string& url, wxWebRequest::Storage storage);
-    bool finishRequest();
-    bool startFileDownload(const std::string& publicUrl,
-                           const std::string& version,
-                           const std::string& remoteName,
-                           const std::string& destinationFile,
-                           DownloadCallback done);
+    bool isDownloadPhase() const;
 
-    void startNextCandidate();
-    void skipCandidate();
+    void startSource(size_t index);
+    void startYandexLegacyListing();
+    void considerManifest(const Manifest& manifest);
+    void failSource(const std::string& error);
+    void finishSources();
+    void startNextLegacyCandidate();
+    void skipLegacyCandidate();
+
+    void startNextDownloadSource();
+    void failDownloadSource(const std::string& error);
 
     void finishCheck(bool ok, bool available, const Manifest& latest,
-                     const std::string& error);
+                     const UpdateSource& source, const std::string& error);
     void finishDownload(bool ok, const std::string& error);
-    bool copyLocalFile(const std::string& folder, const std::string& name,
-                       const std::string& destinationFile, DownloadCallback done);
 
     Phase phase_ = Phase::Idle;
     wxWebRequest request_;
@@ -116,20 +123,30 @@ private:
     std::string pendingError_;
     std::string last_error_;
 
-    std::string publicUrl_;
     std::string currentVersion_;
     int currentBuild_ = 0;
     CheckCallback checkCallback_;
     DownloadCallback downloadCallback_;
 
     // Проверка
+    std::vector<UpdateSource> sources_;
+    size_t sourceIndex_ = 0;
+    std::string sourceError_;
+    std::vector<std::string> sourceErrors_;
+    bool haveValidManifest_ = false;
+    Manifest bestManifest_;
+    UpdateSource bestSource_;
     int listingOffset_ = 0;
     std::vector<yandexdisk::PublicItem> listingItems_;
     std::vector<Candidate> candidates_;
     size_t candidateIndex_ = 0;
     std::string lastCandidateError_;
 
-    // Скачивание
+    // Скачивание единого пакета
+    std::vector<UpdateSource> downloadSources_;
+    size_t downloadSourceIndex_ = 0;
+    Manifest downloadManifest_;
+    std::vector<std::string> downloadSourceErrors_;
     std::string downloadDest_;
     std::string downloadHref_;
 };
