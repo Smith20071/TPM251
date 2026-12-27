@@ -11,6 +11,7 @@ wxDECLARE_EVENT(EVT_TILE_START_FROM_STEP_CLICKED, wxCommandEvent); // extraLong 
 wxDECLARE_EVENT(EVT_TILE_STEP_EDIT_REQUESTED, wxCommandEvent); // extraLong = операция*100 + программа*10 + шаг
 wxDECLARE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);   // extraLong = 1 включить / 0 выключить
+wxDECLARE_EVENT(EVT_TILE_WARMUP_CLICKED,    wxCommandEvent);   // int = id печи
 
 // ============================================================
 //  Плитка печи. Показывает температуру, состояние и то, что
@@ -36,6 +37,10 @@ public:
     // active — идёт ожидание, expired — время вышло (полоска красная).
     void setLinkRecovery(bool active, bool expired, int totalSec,
                          const wxDateTime& since);
+
+    // Иконка планировщика «Прогрев печи» рядом с часами:
+    // 0 — не запланирован (серая), 1 — взведён/идёт (зелёная), 2 — ошибка (красная).
+    void setWarmupState(int state, const wxString& tip);
 
     // Отрисовать плитку в произвольный DC (в размере клиентской области).
     // Нужно для проверок без показа окна: см. scratch/render_tile.cpp.
@@ -71,6 +76,7 @@ private:
     // текущего шага. Возвращает высоту, которую заняла.
     int  drawPrograms(wxDC& dc, int x, int y, int w);
     void drawSparkline(wxDC& dc, const wxRect& rect);
+    void drawWarmupIcon(wxDC& dc, const wxRect& rect);
 
     int                   deviceId_;
     wxString              deviceName_;
@@ -99,6 +105,10 @@ private:
     wxTimer    blinkTimer_;
 
     wxRect graphRect_;
+
+    int      warmupState_ = 0;
+    wxString warmupTip_;
+    wxRect   warmupIconRect_;
 
     static constexpr int kHistoryMinutes = 60;   // окно 1 час
 };

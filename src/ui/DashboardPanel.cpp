@@ -27,6 +27,7 @@ DashboardPanel::DashboardPanel(wxWindow* parent)
     Bind(EVT_TILE_STEP_EDIT_REQUESTED, &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_STOP_CLICKED,      &DashboardPanel::forwardTileEvent, this);
     Bind(EVT_TILE_SERVICE_CHANGED,   &DashboardPanel::forwardTileEvent, this);
+    Bind(EVT_TILE_WARMUP_CLICKED,    &DashboardPanel::forwardTileEvent, this);
 
     // Начальная пустая раскладка — покажет emptyHint
     rebuildGrid({});
@@ -134,6 +135,12 @@ void DashboardPanel::setLinkRecovery(int deviceId, bool active, bool expired,
     if (deviceId < 1 || deviceId > 8) return;
     auto* t = tiles_[deviceId - 1];
     if (t) t->setLinkRecovery(active, expired, totalSec, since);
+}
+
+void DashboardPanel::setWarmupState(int deviceId, int state, const wxString& tip) {
+    if (deviceId < 1 || deviceId > 8) return;
+    auto* t = tiles_[deviceId - 1];
+    if (t) t->setWarmupState(state, tip);
 }
 
 // ============================================================

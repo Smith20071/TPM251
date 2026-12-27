@@ -42,6 +42,9 @@ public:
     void setLinkRecovery(int deviceId, bool active, bool expired,
                          int totalSec, const wxDateTime& since);
 
+    // Иконка планировщика «Прогрев печи» на плитке
+    void setWarmupState(int deviceId, int state, const wxString& tip);
+
 private:
     void createTiles();
     void rebuildGrid(const std::vector<int>& ids);

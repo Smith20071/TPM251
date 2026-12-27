@@ -84,6 +84,14 @@ enum class EventType : int {
     PidInterrupted      = 73,   // тест прерван (авария/оператор/ошибка)
     PidInsufficientData = 74,   // тест завершён без рекомендации
 
+    // Планировщик «Прогрев печи» (75–80)
+    WarmupArmed         = 75,
+    WarmupCancelled     = 76,
+    WarmupStarted       = 77,
+    WarmupInterrupted   = 78,
+    WarmupFinished      = 79,
+    WarmupError         = 80,
+
     // Резерв (60–64)
     Other1              = 60,
     Other2              = 61,

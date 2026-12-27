@@ -372,15 +372,26 @@ bool SettingsImporter::process(bool write, SettingsImportReport& out) {
         const int recovery    = fInt(f, "recovery_sec", 30);
         const int sortOrder   = fInt(f, "sort_order", 0);
         const std::string notes = fText(f, "notes");
+        const int warmupTemp  = fInt(f, "warmup_temp", 400);
+        const int warmupRamp  = fInt(f, "warmup_ramp_min", 60);
+        const int warmupHold  = fInt(f, "warmup_hold_min", 120);
+        const int warmupExtra = fInt(f, "warmup_extra_min", 20);
+        const int warmupSlot  = fInt(f, "warmup_slot", 3);
+        const int warmupReady = fInt(f, "warmup_ready_min", 510);
 
         if (exists) {
             Stmt s(db, "UPDATE devices SET name=?, addr=?, connection_id=?, enable=?, "
                        "service=?, recovery_sec=?, sort_order=?, notes=?, "
+                       "warmup_temp=?, warmup_ramp_min=?, warmup_hold_min=?, "
+                       "warmup_extra_min=?, warmup_slot=?, warmup_ready_min=?, "
                        "updated_at=datetime('now','localtime') WHERE id=?");
             s.text(1, name); s.i32(2, addr);
             if (connId > 0) s.i32(3, connId); else s.null(3);
             s.i32(4, enable); s.i32(5, service); s.i32(6, recovery);
-            s.i32(7, sortOrder); s.text(8, notes); s.i32(9, id);
+            s.i32(7, sortOrder); s.text(8, notes);
+            s.i32(9, warmupTemp); s.i32(10, warmupRamp); s.i32(11, warmupHold);
+            s.i32(12, warmupExtra); s.i32(13, warmupSlot); s.i32(14, warmupReady);
+            s.i32(15, id);
             if (!s.done()) {
                 db_.exec("ROLLBACK");
                 lastError_ = sqlite3_errmsg(db);
@@ -389,11 +400,16 @@ bool SettingsImporter::process(bool write, SettingsImportReport& out) {
             out.devices.updated++;
         } else {
             Stmt s(db, "INSERT INTO devices (id, name, addr, connection_id, enable, "
-                       "service, recovery_sec, sort_order, notes) VALUES (?,?,?,?,?,?,?,?,?)");
+                       "service, recovery_sec, sort_order, notes, warmup_temp, "
+                       "warmup_ramp_min, warmup_hold_min, warmup_extra_min, "
+                       "warmup_slot, warmup_ready_min) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
             s.i32(1, id); s.text(2, name); s.i32(3, addr);
             if (connId > 0) s.i32(4, connId); else s.null(4);
             s.i32(5, enable); s.i32(6, service); s.i32(7, recovery);
             s.i32(8, sortOrder); s.text(9, notes);
+            s.i32(10, warmupTemp); s.i32(11, warmupRamp); s.i32(12, warmupHold);
+            s.i32(13, warmupExtra); s.i32(14, warmupSlot); s.i32(15, warmupReady);
             if (!s.done()) {
                 db_.exec("ROLLBACK");
                 lastError_ = sqlite3_errmsg(db);

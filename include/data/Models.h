@@ -242,10 +242,41 @@ struct Device {
     int         pid_preheat_ramp_min = 30; // время выхода на температуру прогрева, мин
     int         pid_preheat_hold_min = 15; // выдержка при температуре прогрева, мин
     std::string pid_last_result;         // последний результат теста (текст для вкладки) 
+    // --- Планировщик «Прогрев печи» (параметры печи) ---
+    int         warmup_temp = 400;        // уставка прогрева, °C
+    int         warmup_ramp_min = 60;     // время выхода на уставку, мин
+    int         warmup_hold_min = 120;    // основная выдержка (прогрев), мин
+    int         warmup_extra_min = 20;    // доп. подогрев после готовности, мин
+    int         warmup_slot = 3;          // слот ПРГ (1..3)
+    int         warmup_ready_min = 510;   // время готовности, минут от полуночи (08:30)
     int         sort_order = 0;
     std::string notes;
     int         last_part_id = 0;    // последний выбранный рецепт (0 = нет)
     std::string updated_at;
+};
+
+// ============================================================
+//  Задание планировщика «Прогрев печи» (одно на печь)
+// ============================================================
+struct WarmupTask {
+    int         device_id = 0;
+    int         slot = 3;
+    int         temp = 400;
+    int         ramp_min = 60;
+    int         hold_min = 120;
+    int         extra_min = 20;
+    long long   start_at = 0;      // unix-время старта программы прогрева
+    long long   ready_at = 0;      // unix-время готовности (начало доп. шага)
+    long long   started_at = 0;    // фактический старт
+    std::string status;            // armed | starting | running | error
+    std::string message;           // причина ошибки/отмены
+    long long   created_at = 0;
+    long long   updated_at = 0;
+
+    bool isActive() const {
+        return status == "armed" || status == "starting" ||
+               status == "running";
+    }
 };
 
 // ============================================================

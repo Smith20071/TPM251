@@ -87,7 +87,9 @@ bool SettingsExporter::run(const std::string& zipPath, SettingsExportReport& out
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db,
                 "SELECT d.id, d.name, d.addr, COALESCE(c.name, ''), d.enable, "
-                "       d.service, d.recovery_sec, d.sort_order, d.notes "
+                "       d.service, d.recovery_sec, d.sort_order, d.notes, "
+                "       d.warmup_temp, d.warmup_ramp_min, d.warmup_hold_min, "
+                "       d.warmup_extra_min, d.warmup_slot, d.warmup_ready_min "
                 "FROM devices d LEFT JOIN connections c ON c.id = d.connection_id "
                 "ORDER BY d.sort_order, d.id",
                 -1, &st, nullptr) == SQLITE_OK) {
@@ -97,7 +99,10 @@ bool SettingsExporter::run(const std::string& zipPath, SettingsExportReport& out
                 const struct { const char* key; int idx; } fields[] = {
                     { "name", 1 }, { "addr", 2 }, { "connection", 3 }, { "enable", 4 },
                     { "service", 5 }, { "recovery_sec", 6 }, { "sort_order", 7 },
-                    { "notes", 8 },
+                    { "notes", 8 }, { "warmup_temp", 9 },
+                    { "warmup_ramp_min", 10 }, { "warmup_hold_min", 11 },
+                    { "warmup_extra_min", 12 }, { "warmup_slot", 13 },
+                    { "warmup_ready_min", 14 },
                 };
                 for (const auto& f : fields)
                     csv += row({ U("Печь"), devKey, f.key, colText(st, f.idx) });

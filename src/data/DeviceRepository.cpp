@@ -51,6 +51,12 @@ void fillDevice(sqlite3_stmt* stmt, Device& d) {
     d.pid_preheat_hold_min = sqlite3_column_int(stmt, 25);
     const unsigned char* lr = sqlite3_column_text(stmt, 26);
     d.pid_last_result = lr ? reinterpret_cast<const char*>(lr) : "";
+    d.warmup_temp = sqlite3_column_int(stmt, 27);
+    d.warmup_ramp_min = sqlite3_column_int(stmt, 28);
+    d.warmup_hold_min = sqlite3_column_int(stmt, 29);
+    d.warmup_extra_min = sqlite3_column_int(stmt, 30);
+    d.warmup_slot = sqlite3_column_int(stmt, 31);
+    d.warmup_ready_min = sqlite3_column_int(stmt, 32);
 }
 
 const char* kSelectCols =
@@ -59,7 +65,8 @@ const char* kSelectCols =
     "       max_temp, pid_test_no, pid_setpoint, pid_hys, pid_thp, pid_tl, "
     "       pid_max_time_min, pid_min_cycles, pid_auto_cycles, "
     "       pid_preheat_enabled, pid_preheat_temp, pid_preheat_ramp_min, pid_preheat_hold_min, "
-    "       pid_last_result "
+    "       pid_last_result, warmup_temp, warmup_ramp_min, warmup_hold_min, "
+    "       warmup_extra_min, warmup_slot, warmup_ready_min "
     "FROM devices ";
 
 } // namespace
@@ -112,6 +119,8 @@ bool DeviceRepository::update(const Device& d) {
         "  pid_max_time_min = ?, pid_min_cycles = ?, pid_auto_cycles = ?, "
         "  pid_preheat_enabled = ?, pid_preheat_temp = ?, "
         "  pid_preheat_ramp_min = ?, pid_preheat_hold_min = ?, "
+        "  warmup_temp = ?, warmup_ramp_min = ?, warmup_hold_min = ?, "
+        "  warmup_extra_min = ?, warmup_slot = ?, warmup_ready_min = ?, "
         "  updated_at = datetime('now','localtime') "
         "WHERE id = ?";
         
@@ -154,7 +163,13 @@ bool DeviceRepository::update(const Device& d) {
     sqlite3_bind_double(stmt, 21, d.pid_preheat_temp);
     sqlite3_bind_int (stmt, 22, d.pid_preheat_ramp_min);
     sqlite3_bind_int (stmt, 23, d.pid_preheat_hold_min);
-    sqlite3_bind_int (stmt, 24, d.id);
+    sqlite3_bind_int (stmt, 24, d.warmup_temp);
+    sqlite3_bind_int (stmt, 25, d.warmup_ramp_min);
+    sqlite3_bind_int (stmt, 26, d.warmup_hold_min);
+    sqlite3_bind_int (stmt, 27, d.warmup_extra_min);
+    sqlite3_bind_int (stmt, 28, d.warmup_slot);
+    sqlite3_bind_int (stmt, 29, d.warmup_ready_min);
+    sqlite3_bind_int (stmt, 30, d.id);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

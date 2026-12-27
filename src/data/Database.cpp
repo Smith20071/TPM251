@@ -230,10 +230,33 @@ CREATE TABLE devices (
     pid_preheat_ramp_min INTEGER NOT NULL DEFAULT 30,
     pid_preheat_hold_min INTEGER NOT NULL DEFAULT 15,
     pid_last_result  TEXT    NOT NULL DEFAULT '',
+    warmup_temp      INTEGER NOT NULL DEFAULT 400,
+    warmup_ramp_min  INTEGER NOT NULL DEFAULT 60,
+    warmup_hold_min  INTEGER NOT NULL DEFAULT 120,
+    warmup_extra_min INTEGER NOT NULL DEFAULT 20,
+    warmup_slot      INTEGER NOT NULL DEFAULT 3,
+    warmup_ready_min INTEGER NOT NULL DEFAULT 510,
     sort_order   INTEGER NOT NULL DEFAULT 0,
     notes        TEXT,
     last_part_id INTEGER REFERENCES parts(id),
     updated_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Задание планировщика «Прогрев печи» (одно на печь)
+CREATE TABLE warmup_tasks (
+    device_id  INTEGER PRIMARY KEY CHECK(device_id BETWEEN 1 AND 8),
+    slot       INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 3),
+    temp       INTEGER NOT NULL,
+    ramp_min   INTEGER NOT NULL,
+    hold_min   INTEGER NOT NULL,
+    extra_min  INTEGER NOT NULL,
+    start_at   INTEGER NOT NULL,
+    ready_at   INTEGER NOT NULL,
+    started_at INTEGER NOT NULL DEFAULT 0,
+    status     TEXT    NOT NULL DEFAULT 'armed',
+    message    TEXT    NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 
 -- App settings
@@ -725,6 +748,23 @@ bool Database::initSchema() {
               "  updated_at TEXT NOT NULL DEFAULT (datetime('now'))"
               ")")) return false;
 
+    // Таблица заданий планировщика «Прогрев печи» (появилась в 0.4.48).
+    if (!exec("CREATE TABLE IF NOT EXISTS warmup_tasks ("
+              "  device_id INTEGER PRIMARY KEY CHECK(device_id BETWEEN 1 AND 8),"
+              "  slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 3),"
+              "  temp INTEGER NOT NULL,"
+              "  ramp_min INTEGER NOT NULL,"
+              "  hold_min INTEGER NOT NULL,"
+              "  extra_min INTEGER NOT NULL,"
+              "  start_at INTEGER NOT NULL,"
+              "  ready_at INTEGER NOT NULL,"
+              "  started_at INTEGER NOT NULL DEFAULT 0,"
+              "  status TEXT NOT NULL DEFAULT 'armed',"
+              "  message TEXT NOT NULL DEFAULT '',"
+              "  created_at INTEGER NOT NULL,"
+              "  updated_at INTEGER NOT NULL"
+              ")")) return false;
+
     // 2b-уставка. Прибор хранит уставку в десятых долях градуса
     // (8967 = 896.7 °C), а до исправления в телеметрию писались сырые
     // регистры. Правим один раз: значений выше 2000 °C у печи быть не может.
@@ -775,6 +815,12 @@ bool Database::initSchema() {
             { "devices",    "pid_preheat_ramp_min", "pid_preheat_ramp_min INTEGER NOT NULL DEFAULT 30" },
             { "devices",    "pid_preheat_hold_min", "pid_preheat_hold_min INTEGER NOT NULL DEFAULT 15" },
             { "devices",    "pid_last_result",  "pid_last_result TEXT NOT NULL DEFAULT ''" },
+            { "devices",    "warmup_temp", "warmup_temp INTEGER NOT NULL DEFAULT 400" },
+            { "devices",    "warmup_ramp_min", "warmup_ramp_min INTEGER NOT NULL DEFAULT 60" },
+            { "devices",    "warmup_hold_min", "warmup_hold_min INTEGER NOT NULL DEFAULT 120" },
+            { "devices",    "warmup_extra_min", "warmup_extra_min INTEGER NOT NULL DEFAULT 20" },
+            { "devices",    "warmup_slot", "warmup_slot INTEGER NOT NULL DEFAULT 3" },
+            { "devices",    "warmup_ready_min", "warmup_ready_min INTEGER NOT NULL DEFAULT 510" },
             { "telemetry",  "pid_test_no", "pid_test_no INTEGER NOT NULL DEFAULT 0" },
             { "telemetry",  "mode",       "mode INTEGER" },
             { "telemetry",  "program",    "program INTEGER" },
@@ -908,6 +954,12 @@ bool Database::initSchema() {
                 { 72, "ПИД: рекомендация" },
                 { 73, "ПИД: тест прерван" },
                 { 74, "ПИД: недостаточно данных" },
+                { 75, "Прогрев: запланирован" },
+                { 76, "Прогрев: отменён" },
+                { 77, "Прогрев: запущен" },
+                { 78, "Прогрев: прерван" },
+                { 79, "Прогрев: завершён" },
+                { 80, "Прогрев: ошибка" },
                 { 60, "Прочее событие 1" },
                 { 61, "Прочее событие 2" },
                 { 62, "Прочее событие 3" },
@@ -954,6 +1006,12 @@ bool Database::initSchema() {
             { 72, "ПИД: рекомендация" },
             { 73, "ПИД: тест прерван" },
             { 74, "ПИД: недостаточно данных" },
+            { 75, "Прогрев: запланирован" },
+            { 76, "Прогрев: отменён" },
+            { 77, "Прогрев: запущен" },
+            { 78, "Прогрев: прерван" },
+            { 79, "Прогрев: завершён" },
+            { 80, "Прогрев: ошибка" },
         };
         sqlite3_stmt* ins = nullptr;
         if (sqlite3_prepare_v2(db_,

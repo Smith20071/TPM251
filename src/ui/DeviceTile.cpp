@@ -10,6 +10,7 @@ wxDEFINE_EVENT(EVT_TILE_START_FROM_STEP_CLICKED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_STEP_EDIT_REQUESTED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_STOP_CLICKED,      wxCommandEvent);
 wxDEFINE_EVENT(EVT_TILE_SERVICE_CHANGED,   wxCommandEvent);
+wxDEFINE_EVENT(EVT_TILE_WARMUP_CLICKED,    wxCommandEvent);
 
 namespace {
 
@@ -82,7 +83,7 @@ constexpr int kBtnGap   = 4;
 constexpr int kBtnPad   = 6;
 
 // Высота нижней панели: полоса «выключатель + время» и два ряда кнопок
-constexpr int kBandH    = 18;
+constexpr int kBandH    = 28;
 constexpr int kButtonsH = kBandH + kBtnH * 2 + kBtnGap * 2 + kBtnPad;
 
 // Размеры выключателя обслуживания
@@ -267,6 +268,13 @@ void DeviceTile::setLinkRecovery(bool active, bool expired, int totalSec,
     Refresh();
 }
 
+void DeviceTile::setWarmupState(int state, const wxString& tip) {
+    if (warmupState_ == state && warmupTip_ == tip) return;
+    warmupState_ = state;
+    warmupTip_ = tip;
+    Refresh();
+}
+
 void DeviceTile::onBlinkTimer(wxTimerEvent&) {
     blinkOn_ = !blinkOn_;   // мигание надписи «Соединение...»
     Refresh();
@@ -316,6 +324,15 @@ void DeviceTile::layoutButtons() {
 //  Обработчики
 // ============================================================
 void DeviceTile::onLeftDown(wxMouseEvent& e) {
+    // Клик по иконке-часикам планировщика «Прогрев печи».
+    if (!warmupIconRect_.IsEmpty() && warmupIconRect_.Contains(e.GetPosition())) {
+        wxCommandEvent evt(EVT_TILE_WARMUP_CLICKED);
+        evt.SetInt(deviceId_);
+        evt.SetEventObject(this);
+        wxPostEvent(GetParent(), evt);
+        return;
+    }
+
     // Клик по выключателю обслуживания
     const wxRect sw = switchRect();
     if (!sw.IsEmpty() && sw.Contains(e.GetPosition())) {
@@ -344,6 +361,9 @@ void DeviceTile::onMouseMove(wxMouseEvent& e) {
         Refresh();   // подсветить выключатель под курсором
     }
 
+    const bool overWarmup = !warmupIconRect_.IsEmpty() &&
+                            warmupIconRect_.Contains(e.GetPosition());
+
     int slot = 0, step = 0;
     const bool overStep = startFromStepAllowed() &&
                           stepCellAt(e.GetPosition(), slot, step) &&
@@ -359,7 +379,12 @@ void DeviceTile::onMouseMove(wxMouseEvent& e) {
 
     // Ненавязчивая подсказка: рука и короткий tooltip только над шагом,
     // с которого сейчас действительно можно запустить программу.
-    if (overStep) {
+    if (overWarmup) {
+        if (stepToolTip_ != warmupTip_) {
+            SetToolTip(warmupTip_);
+            stepToolTip_ = warmupTip_;
+        }
+    } else if (overStep) {
         const wxString tip = wxString::Format("ПКМ — запуск или изменение шага %d", step);
         if (stepToolTip_ != tip) {
             SetToolTip(tip);
@@ -370,8 +395,8 @@ void DeviceTile::onMouseMove(wxMouseEvent& e) {
         stepToolTip_.clear();
     }
 
-    SetCursor((overSwitch || overStep) ? wxCursor(wxCURSOR_HAND)
-                                      : wxCursor(wxCURSOR_ARROW));
+    SetCursor((overSwitch || overStep || overWarmup) ? wxCursor(wxCURSOR_HAND)
+                                                    : wxCursor(wxCURSOR_ARROW));
     e.Skip();
 }
 
@@ -806,10 +831,28 @@ void DeviceTile::onPaint(wxPaintEvent&) {
     renderTile(dc);
 }
 
+void DeviceTile::drawWarmupIcon(wxDC& dc, const wxRect& r) {
+    if (r.IsEmpty()) return;
+    wxColour col(160, 160, 160);
+    if (warmupState_ == 1) col = wxColour(40, 170, 60);
+    else if (warmupState_ == 2) col = kRed;
+    const int cx = r.x + r.width / 2;
+    const int cy = r.y + r.height / 2;
+    const int rad = std::min(r.width, r.height) / 2 - 1;
+    dc.SetPen(wxPen(col, 1));
+    dc.SetBrush(wxBrush(col));
+    dc.DrawCircle(cx, cy, rad);
+    // Стрелки часов
+    dc.SetPen(wxPen(*wxWHITE, rad >= 8 ? 2 : 1));
+    dc.DrawLine(cx, cy, cx, cy - rad + 2);
+    dc.DrawLine(cx, cy, cx + rad - 2, cy);
+}
+
 void DeviceTile::renderTile(wxDC& dc) {
     const wxSize sz = GetClientSize();
     const int W = sz.x, H = sz.y;
     if (W <= 0 || H <= 0) return;
+    warmupIconRect_ = wxRect();
 
     dc.SetBackground(wxBrush(wxColour(250, 250, 250)));
     dc.Clear();
@@ -825,7 +868,6 @@ void DeviceTile::renderTile(wxDC& dc) {
     // Печь не обслуживается: место на экране сохраняем, но ничего не показываем
     if (!service_) {
         const int pad0 = 6;
-        int yy = pad0;
 
         wxString offTitle = wxString::Format("%d. ", deviceId_);
         offTitle += deviceName_.IsEmpty() ? wxString("Печь") : deviceName_;
@@ -833,8 +875,8 @@ void DeviceTile::renderTile(wxDC& dc) {
         dc.SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_BOLD));
         dc.SetTextForeground(wxColour(120, 120, 120));
-        dc.DrawText(offTitle, pad0, yy);
-        yy += 24;
+        dc.DrawText(offTitle, pad0, pad0);
+        int yy = pad0 + 24;
 
         dc.SetFont(wxFont(13, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                           wxFONTWEIGHT_BOLD));
@@ -850,6 +892,16 @@ void DeviceTile::renderTile(wxDC& dc) {
             "загрузки программ она не предлагается.\n\n"
             "Когда включите печь, переведите выключатель внизу плитки вправо.",
             pad0, yy, W - pad0 * 2, 13, H - kButtonsH - pad0);
+
+        // Часики — в нижней строке, где у включённой печи время опроса.
+        dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        const int clockSize = std::max(14, dc.GetTextExtent("00:00:00").y + 1);
+        const int bandTop = H - kButtonsH;
+        warmupIconRect_ = wxRect(W - pad0 - clockSize,
+                                 bandTop + (kBandH - clockSize) / 2,
+                                 clockSize, clockSize);
+        drawWarmupIcon(dc, warmupIconRect_);
         return;
     }
 
@@ -884,8 +936,8 @@ void DeviceTile::renderTile(wxDC& dc) {
     if (shownTitle.length() < title.length())
         shownTitle = shownTitle.Left(shownTitle.length() - 1) + "...";
 
-    dc.DrawText(shownTitle, pad, y);
     const wxSize nameSz = dc.GetTextExtent(shownTitle);
+    dc.DrawText(shownTitle, pad, y);
 
     wxColour statusColour = kGray;
     if (preheating)                        statusColour = wxColour(140, 70, 190);
@@ -901,29 +953,99 @@ void DeviceTile::renderTile(wxDC& dc) {
 
     y += std::max(nameSz.y, ms.y) + 3;
 
-    // ===== Строка 2: температура по центру =====
+    // ===== Строка 2: температура и параметры, как на графике телеметрии =====
     dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
                       wxFONTWEIGHT_BOLD));
     const wxString tempStr = state_.connected
         ? wxString::Format("%.1f °C", state_.temperature) : wxString("-");
     const wxSize ts = dc.GetTextExtent(tempStr);
-    dc.SetTextForeground(state_.connected ? tempColour(state_.temperature) : kGray);
-    dc.DrawText(tempStr, (W - ts.x) / 2, y);
 
-    y += ts.y + 2;
-
-    // --- Строка 3: шаг слева, мощность справа ---
-    // Мощность меряем заранее: строка шага не должна на неё налезать
-    wxString powerText;
-    int powerW = 0;
+    // Те же три строки и цвета, что в легенде телеметрии: Уст./Мгнв./Мощн.
+    wxString paramText[3];
+    const wxColour paramCol[3] = {
+        wxColour(45, 110, 210), wxColour(0, 135, 65), wxColour(150, 80, 180)
+    };
     if (state_.connected) {
-        powerText = wxString::Format("Мощность %.0f %%", state_.output / 10.0);
-        dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                          wxFONTWEIGHT_BOLD));
-        powerW = dc.GetTextExtent(powerText).x;
+        paramText[0] = state_.has_target_setpoint
+            ? wxString::Format("Уст.: %.1f °C", state_.target_setpoint)
+            : wxString("Уст.: —");
+        paramText[1] = state_.has_setpoint
+            ? wxString::Format("Мгнв.: %.1f °C", state_.setpoint)
+            : wxString("Мгнв.: —");
+        paramText[2] = wxString::Format("Мощн.: %.1f %%", state_.output / 10.0);
+    } else {
+        paramText[0] = "Уст.: —";
+        paramText[1] = "Мгнв.: —";
+        paramText[2] = "Мощн.: —";
     }
 
-    const int line2W = W - pad * 2 - (powerW > 0 ? powerW + 10 : 0);
+    // На широкой плитке три строки стоят сразу под статусом справа от
+    // температуры; на узкой — шрифт чуть уменьшается, а если места совсем
+    // нет, параметры переносятся под температуру.
+    int paramPt = 10;
+    wxFont paramFont(paramPt, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                     wxFONTWEIGHT_BOLD);
+    int paramW = 0, paramLineH = 0;
+    auto measureParams = [&]() {
+        dc.SetFont(paramFont);
+        paramW = 0; paramLineH = 0;
+        for (int i = 0; i < 3; ++i) {
+            const wxSize s = dc.GetTextExtent(paramText[i]);
+            paramW = std::max(paramW, s.x);
+            paramLineH = std::max(paramLineH, s.y);
+        }
+    };
+    measureParams();
+    const int colGap = 8;
+    int leftW = W - pad * 2 - paramW - colGap;
+    while (paramPt > 8 && leftW < ts.x + 4) {
+        --paramPt;
+        paramFont.SetPointSize(paramPt);
+        measureParams();
+        leftW = W - pad * 2 - paramW - colGap;
+    }
+    const bool sideBySide = (leftW >= ts.x + 4);
+    const int paramGap = 1;
+    const int paramBlockH = paramLineH * 3 + paramGap * 2;
+    const int rowTop = y;
+    int stepY = rowTop;
+    int stepW = W - pad * 2;
+
+    if (sideBySide) {
+        dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(state_.connected ? tempColour(state_.temperature) : kGray);
+        dc.DrawText(tempStr, pad + std::max(0, (leftW - ts.x) / 2), rowTop);
+        int py = rowTop;
+        for (int i = 0; i < 3; ++i) {
+            dc.SetFont(paramFont);
+            dc.SetTextForeground(paramCol[i]);
+            const wxSize s = dc.GetTextExtent(paramText[i]);
+            dc.DrawText(paramText[i], W - pad - s.x, py);
+            py += paramLineH + paramGap;
+        }
+        stepY = rowTop + ts.y + 2;
+        stepW = leftW;
+        y = std::max(rowTop + paramBlockH, stepY + 17) + 2;
+    } else {
+        dc.SetFont(wxFont(20, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(state_.connected ? tempColour(state_.temperature) : kGray);
+        dc.DrawText(tempStr, (W - ts.x) / 2, rowTop);
+        int py = rowTop + ts.y + 2;
+        for (int i = 0; i < 3; ++i) {
+            dc.SetFont(paramFont);
+            dc.SetTextForeground(paramCol[i]);
+            const wxSize s = dc.GetTextExtent(paramText[i]);
+            dc.DrawText(paramText[i], W - pad - s.x, py);
+            py += paramLineH + paramGap;
+        }
+        stepY = py + 2;
+        stepW = W - pad * 2;
+        y = stepY + 17 + 2;
+    }
+
+    const int line2W = stepW;
 
     if (state_.connected && state_.mode == 1 &&
         state_.program >= 1 && state_.program <= 3) {
@@ -955,18 +1077,9 @@ void DeviceTile::renderTile(wxDC& dc) {
                                   wxFONTWEIGHT_NORMAL));
 
             dc.SetTextForeground(wxColour(90, 90, 90));
-            dc.DrawText(line, pad, y);
+            dc.DrawText(line, pad, stepY);
         }
     }
-
-    if (powerW > 0) {
-        // Мощность (выход регулятора) — справа, под статусом, как имя
-        dc.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
-                          wxFONTWEIGHT_BOLD));
-        dc.SetTextForeground(wxColour(90, 90, 90));
-        dc.DrawText(powerText, W - pad - powerW, y);
-    }
-    y += 17;
 
     // --- Таблица программ ---
     y += drawPrograms(dc, pad, y, W - pad * 2) + 4;
@@ -984,6 +1097,13 @@ void DeviceTile::renderTile(wxDC& dc) {
     // --- Полоса над кнопками: время справа, ошибка между выключателем и ним ---
     const int bandTop = H - kButtonsH;
 
+    // Время и часики планировщика — одной строкой, шрифт как у статуса.
+    const wxFont timeFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL,
+                          wxFONTWEIGHT_BOLD);
+    dc.SetFont(timeFont);
+    const wxSize clockSample = dc.GetTextExtent("00:00:00");
+    const int clockSize = std::max(14, clockSample.y + 1);
+    const int clockGap = 4;
     int timeW = 0;
     if (!state_.lastUpdate.empty()) {
         wxDateTime last;
@@ -991,8 +1111,7 @@ void DeviceTile::renderTile(wxDC& dc) {
         const bool fresh = last.IsValid() &&
                            (wxDateTime::Now() - last).GetSeconds() < 15;
 
-        dc.SetFont(wxFont(7, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_ITALIC,
-                          wxFONTWEIGHT_NORMAL));
+        dc.SetFont(timeFont);
         dc.SetTextForeground(fresh ? wxColour(120, 120, 120) : kRed);
         wxString t = wxString::FromUTF8(state_.lastUpdate);
         if (t.length() >= 19) t = t.Mid(11);
@@ -1000,6 +1119,14 @@ void DeviceTile::renderTile(wxDC& dc) {
         timeW = tsz.x;
         dc.DrawText(t, W - pad - tsz.x, bandTop + (kBandH - tsz.y) / 2);
     }
+
+    // Часики — слева от времени; если времени ещё нет, у правого края.
+    int clockX = W - pad - timeW - clockSize;
+    if (timeW > 0) clockX -= clockGap;
+    warmupIconRect_ = wxRect(clockX, bandTop + (kBandH - clockSize) / 2,
+                             clockSize, clockSize);
+    drawWarmupIcon(dc, warmupIconRect_);
+    timeW += clockSize + (timeW > 0 ? clockGap : 0);
 
     // Полоска восстановления связи: ползёт вправо, поверх мигает надпись.
     // Время вышло — полоска залита красным (и звучит сигнал).

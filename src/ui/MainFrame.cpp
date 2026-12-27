@@ -43,6 +43,8 @@
 #include "services/UpdateInfo.h"
 #include "services/PidTestController.h"
 #include "services/PidTestRegistry.h"
+#include "services/WarmupScheduler.h"
+#include "ui/WarmupDialog.h"
 #include "utils/Logger.h"
 #include "utils/HelpManager.h"
 #include "utils/WindowState.h"
@@ -62,6 +64,8 @@
 #include <wx/menu.h>
 #include <wx/utils.h>   // для wxBell
 #include <wx/stopwatch.h>
+#include <wx/msw/wrapwin.h>
+#include <ctime>
 #include "ui/RouteDialog.h"
 #include "ui/DefaultRouteDialog.h"
 #include "ui/CurveDialog.h"
@@ -77,6 +81,9 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     , devices_(devices)
 {
     SetIcon(wxIcon(app_xpm));
+
+    if (App* app = dynamic_cast<App*>(wxTheApp))
+        warmup_.reset(new WarmupScheduler(app->db(), devices_));
 
     createMenuBar();
     createStatusBar();
@@ -131,6 +138,10 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(wxEVT_TIMER, &MainFrame::onPidTick, this, pidTimer_->GetId());
     pidTimer_->Start(1000);
 
+    warmupTimer_ = new wxTimer(this);
+    Bind(wxEVT_TIMER, &MainFrame::onWarmupTick, this, warmupTimer_->GetId());
+    warmupTimer_->Start(500);
+
     Bind(wxEVT_BUTTON, &MainFrame::onStopAlarm, this, ID_StopAlarm);
     Bind(EVT_DEVICE_ERROR, &MainFrame::onDeviceError, this);
 
@@ -150,6 +161,7 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
     Bind(EVT_TILE_STEP_EDIT_REQUESTED, &MainFrame::onTileStepEdit, this);
     Bind(EVT_TILE_STOP_CLICKED,      &MainFrame::onTileStop,      this);
     Bind(EVT_TILE_SERVICE_CHANGED,   &MainFrame::onTileServiceChanged, this);
+    Bind(EVT_TILE_WARMUP_CLICKED,    &MainFrame::onTileWarmupClicked, this);
 
     // Геометрия окна: размер и положение в базе, как у остальных окон
     WindowState::attach(this, "main", wxSize(1200, 800), wxSize(900, 600));
@@ -206,6 +218,8 @@ MainFrame::MainFrame(const User& user, DeviceManager& devices)
 }
 
 MainFrame::~MainFrame() {
+    releaseWarmupSleep();
+    if (warmupTimer_) warmupTimer_->Stop();
     if (trayIcon_) {
         trayIcon_->RemoveIcon();
         delete trayIcon_;
@@ -245,8 +259,14 @@ void MainFrame::createMenuBar() {
     mb->Append(dictMenu, "&Справочники");
 
     wxMenu* partsMenu = new wxMenu();
+    partsMenu_ = partsMenu;
     partsMenu->Append(ID_Parts,  "Рецепты");
     partsMenu->Append(ID_Routes, "Технологические карты");
+    partsMenu->AppendSeparator();
+    warmupMenu_ = new wxMenu();
+    partsMenu->AppendSubMenu(warmupMenu_, "Прогрев печи");
+    warmupStopMenu_ = new wxMenu();
+    partsMenu->AppendSubMenu(warmupStopMenu_, "Остановить прогрев печи");
     mb->Append(partsMenu, "&Программы");
 
     wxMenu* logMenu = new wxMenu();
@@ -277,6 +297,13 @@ void MainFrame::createMenuBar() {
     mb->Append(helpMenu, "Спр&авка");
 
     SetMenuBar(mb);
+    for (int id = 1; id <= 8; ++id) {
+        Bind(wxEVT_MENU, &MainFrame::onWarmupArmMenu, this,
+             ID_WarmupArmBase + id);
+        Bind(wxEVT_MENU, &MainFrame::onWarmupStopMenu, this,
+             ID_WarmupStopBase + id);
+    }
+    rebuildWarmupMenus();
 
     Bind(wxEVT_MENU, &MainFrame::onExit,      this, wxID_EXIT);
     Bind(wxEVT_MENU, &MainFrame::onAbout,     this, wxID_ABOUT);
@@ -417,6 +444,9 @@ void MainFrame::refreshDashboard() {
     recoverySec_.clear();
     for (const auto& d : devs)
         if (d.enable) recoverySec_[d.id] = d.recovery_sec;
+
+    rebuildWarmupMenus();
+    updateWarmupIndicators();
 }
 
 // ============================================================
@@ -470,6 +500,11 @@ void MainFrame::onClose(wxCloseEvent& event) {
             event.Veto();
             return;
         }
+        if (!confirmWarmupForClose()) {
+            reallyExit_ = false;
+            event.Veto();
+            return;
+        }
         Logger::info("onClose: выход из трея");
         Logger::info("onClose: останавливаю потоки каналов");
         devices_.stopAll();
@@ -511,6 +546,10 @@ void MainFrame::onClose(wxCloseEvent& event) {
         }
     } else {
         // Обычное закрытие
+        if (!confirmWarmupForClose()) {
+            event.Veto();
+            return;
+        }
         if (!confirmAndStopPidForClose()) {
             event.Veto();
             return;
@@ -1441,6 +1480,334 @@ void MainFrame::onTileServiceChanged(wxCommandEvent& event) {
 }
 
 // ============================================================
+//  Планировщик «Прогрев печи»
+// ============================================================
+
+static wxString warmupFmtTs(long long ticks) {
+    if (ticks <= 0) return wxString("—");
+    return wxDateTime(static_cast<time_t>(ticks)).Format("%d.%m.%Y %H:%M");
+}
+
+static wxString warmupFmtDuration(long long seconds) {
+    if (seconds < 0) seconds = 0;
+    const long h = static_cast<long>(seconds / 3600);
+    const long m = static_cast<long>((seconds % 3600) / 60);
+    if (h > 0) return wxString::Format("%ld ч %ld мин", h, m);
+    if (m > 0) return wxString::Format("%ld мин", m);
+    return wxString("меньше минуты");
+}
+
+void MainFrame::releaseWarmupSleep() {
+#ifdef __WXMSW__
+    if (warmupSleepPrevented_) {
+        SetThreadExecutionState(ES_CONTINUOUS);
+        warmupSleepPrevented_ = false;
+    }
+#endif
+}
+
+void MainFrame::rebuildWarmupMenus() {
+    if (!warmupMenu_ || !warmupStopMenu_) return;
+    auto clearMenu = [](wxMenu* m) {
+        while (m->GetMenuItemCount() > 0) {
+            wxMenuItem* it = m->FindItemByPosition(0);
+            if (!it || !m->Destroy(it)) break;
+        }
+    };
+    clearMenu(warmupMenu_);
+    clearMenu(warmupStopMenu_);
+
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app) return;
+    DeviceRepository repo(app->db());
+    std::vector<Device> devs;
+    if (!repo.listAll(devs)) return;
+
+    int shown = 0;
+    for (const auto& d : devs) {
+        if (!d.enable) continue;
+        wxString name = wxString::FromUTF8(d.name);
+        if (name.empty()) name = wxString::Format("Печь %d", d.id);
+        warmupMenu_->Append(ID_WarmupArmBase + d.id, name);
+        warmupStopMenu_->Append(ID_WarmupStopBase + d.id, name);
+        const bool active = warmup_ && warmup_->isActive(d.id);
+        warmupStopMenu_->Enable(ID_WarmupStopBase + d.id, active);
+        ++shown;
+    }
+    if (shown == 0) {
+        const int id1 = wxWindow::NewControlId();
+        warmupMenu_->Append(id1, "Нет включённых печей");
+        warmupMenu_->Enable(id1, false);
+        const int id2 = wxWindow::NewControlId();
+        warmupStopMenu_->Append(id2, "Нет включённых печей");
+        warmupStopMenu_->Enable(id2, false);
+    }
+}
+
+void MainFrame::updateWarmupIndicators() {
+    if (!dashboard_ || !warmup_) return;
+    std::map<int, WarmupTask> byId;
+    for (const auto& t : warmup_->listTasks()) byId[t.device_id] = t;
+
+    const long long now = static_cast<long long>(std::time(nullptr));
+    for (int id = 1; id <= 8; ++id) {
+        auto it = byId.find(id);
+        if (it == byId.end()) {
+            dashboard_->setWarmupState(id, 0,
+                "Прогрев не запланирован.\nНажмите, чтобы настроить.");
+            continue;
+        }
+        const WarmupTask& t = it->second;
+        if (t.status == "error") {
+            dashboard_->setWarmupState(id, 2,
+                "Прогрев печи не запущен:\n" + wxString::FromUTF8(t.message) +
+                "\n\nНажмите, чтобы закрыть сообщение.");
+            continue;
+        }
+        const long long extraEnd =
+            t.ready_at + static_cast<long long>(t.extra_min) * 60;
+        if (t.status == "armed") {
+            const wxString tip = wxString::Format(
+                "Планировщик прогрева печи запущен.\n"
+                "Старт: %s (через %s)\nГотовность: %s\nДоп. подогрев до: %s\n"
+                "Слот: ПРГ %d\n\nНажмите, чтобы отключить.",
+                warmupFmtTs(t.start_at),
+                warmupFmtDuration(t.start_at - now),
+                warmupFmtTs(t.ready_at), warmupFmtTs(extraEnd), t.slot);
+            dashboard_->setWarmupState(id, 1, tip);
+        } else if (t.status == "starting") {
+            const int rec = warmup_->recoverySec(id);
+            const wxString tip = wxString::Format(
+                "Идёт окно запуска планового прогрева.\n"
+                "Старт: %s\nОжидание связи или повторная попытка "
+                "(окно %d с).\nГотовность: %s\n\nНажмите, чтобы отключить.",
+                warmupFmtTs(t.start_at), rec, warmupFmtTs(t.ready_at));
+            dashboard_->setWarmupState(id, 1, tip);
+        } else if (t.status == "running") {
+            const DeviceState st = devices_.getState(id);
+            wxString stepText;
+            if (st.connected) {
+                if (st.step == 1) {
+                    stepText = wxString::Format(
+                        "Шаг 1/2 — выход на %d °C.", t.temp);
+                } else if (st.step == 2) {
+                    stepText = wxString::Format(
+                        "Шаг 2/2 — подогрев после готовности, осталось %s.",
+                        warmupFmtDuration(extraEnd - now));
+                } else {
+                    stepText = wxString::Format("Выполняется шаг %d.", st.step);
+                }
+            } else {
+                stepText = "Связь с печью потеряна — ждём восстановления.";
+            }
+            const wxString tip = wxString::Format(
+                "Идёт плановый прогрев печи.\n%s\nГотовность: %s\n"
+                "Доп. подогрев до: %s\n\nНажмите, чтобы остановить печь "
+                "и отключить планировщик.",
+                stepText, warmupFmtTs(t.ready_at), warmupFmtTs(extraEnd));
+            dashboard_->setWarmupState(id, 1, tip);
+        } else {
+            dashboard_->setWarmupState(id, 0,
+                "Прогрев не запланирован.\nНажмите, чтобы настроить.");
+        }
+    }
+}
+
+void MainFrame::syncWarmupUi() {
+    if (!warmup_) return;
+    if (warmup_->revision() != warmupUiRevision_) {
+        warmupUiRevision_ = warmup_->revision();
+        rebuildWarmupMenus();
+    }
+    updateWarmupIndicators();
+}
+
+void MainFrame::onWarmupTick(wxTimerEvent&) {
+    if (!warmup_) return;
+    warmup_->tick();
+    WarmupScheduler::Notice n;
+    while (warmup_->takeNotice(n)) {
+        SetStatusText(n.text, 2);
+        Logger::info(wxString("Warmup: ") + n.text);
+        if (n.error && trayIcon_) {
+            trayIcon_->ShowBalloon("HeatControl — прогрев печи", n.text, 10000);
+        }
+    }
+    syncWarmupUi();
+
+    const bool active = warmup_->hasAnyActive();
+#ifdef __WXMSW__
+    if (active && !warmupSleepPrevented_) {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        warmupSleepPrevented_ = true;
+    } else if (!active && warmupSleepPrevented_) {
+        SetThreadExecutionState(ES_CONTINUOUS);
+        warmupSleepPrevented_ = false;
+    }
+#endif
+}
+
+void MainFrame::onWarmupArmMenu(wxCommandEvent& event) {
+    openWarmupDialog(event.GetId() - ID_WarmupArmBase);
+}
+
+void MainFrame::onWarmupStopMenu(wxCommandEvent& event) {
+    confirmCancelWarmup(event.GetId() - ID_WarmupStopBase);
+}
+
+void MainFrame::onTileWarmupClicked(wxCommandEvent& event) {
+    const int id = event.GetInt();
+    WarmupTask t;
+    if (!warmup_ || !warmup_->getTask(id, t)) {
+        openWarmupDialog(id);
+        return;
+    }
+    if (t.status == "error") {
+        clearWarmupError(id);
+        return;
+    }
+    confirmCancelWarmup(id);
+}
+
+void MainFrame::openWarmupDialog(int deviceId) {
+    App* app = dynamic_cast<App*>(wxTheApp);
+    if (!app || !warmup_) return;
+    if (deviceId < 1 || deviceId > 8) return;
+    if (pidTest_ && pidTest_->isActiveFor(deviceId)) {
+        wxMessageBox("На этой печи выполняется калибровка ПИД. Сначала "
+                     "завершите её.", "Прогрев печи",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    WarmupTask existing;
+    const bool hasTask = warmup_->getTask(deviceId, existing);
+    if (hasTask && existing.status != "armed" && existing.status != "error") {
+        wxMessageBox("Прогрев этой печи уже запускается или идёт.\n"
+                     "Дождитесь завершения или остановите его.",
+                     "Прогрев печи", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    DeviceRepository repo(app->db());
+    Device d;
+    if (!repo.getById(deviceId, d)) {
+        wxMessageBox("Не удалось прочитать настройки печи.",
+                     "Прогрев печи", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    wxString devName = wxString::FromUTF8(d.name);
+    if (devName.empty()) devName = wxString::Format("Печь %d", deviceId);
+    WarmupDialog dlg(this, devName, d,
+                     (hasTask && existing.status == "armed") ? &existing : nullptr);
+    if (dlg.ShowModal() != wxID_OK) return;
+    const WarmupDialogResult r = dlg.result();
+    if (r.action == WarmupDialogAction::None) return;
+
+    d.warmup_temp = r.temp;
+    d.warmup_ramp_min = r.rampMin;
+    d.warmup_hold_min = r.holdMin;
+    d.warmup_extra_min = r.extraMin;
+    d.warmup_slot = r.slot;
+    d.warmup_ready_min = r.readyMinOfDay;
+    if (!repo.update(d)) {
+        wxMessageBox("Не удалось сохранить параметры прогрева:\n" +
+                         wxString::FromUTF8(repo.lastError()),
+                     "Прогрев печи", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    if (r.action == WarmupDialogAction::Save) {
+        if (hasTask && existing.status == "armed") {
+            SetStatusText(wxString::Format(
+                "Печь %d: параметры прогрева сохранены; взведённое задание "
+                "не изменено", deviceId), 2);
+        } else {
+            SetStatusText(wxString::Format(
+                "Печь %d: параметры прогрева сохранены", deviceId), 2);
+        }
+        syncWarmupUi();
+        return;
+    }
+
+    WarmupTask task;
+    task.device_id = deviceId;
+    task.slot = r.slot;
+    task.temp = r.temp;
+    task.ramp_min = r.rampMin;
+    task.hold_min = r.holdMin;
+    task.extra_min = r.extraMin;
+    task.start_at = r.startAt;
+    task.ready_at = r.readyAt;
+    wxString err;
+    if (!warmup_->arm(task, err)) {
+        wxMessageBox(err, "Прогрев печи", wxOK | wxICON_WARNING, this);
+        return;
+    }
+    syncWarmupUi();
+}
+
+void MainFrame::confirmCancelWarmup(int deviceId) {
+    if (!warmup_) return;
+    WarmupTask t;
+    if (!warmup_->getTask(deviceId, t)) return;
+    if (t.status == "error") {
+        clearWarmupError(deviceId);
+        return;
+    }
+    if (!t.isActive()) return;
+    const bool running = (t.status == "running" || t.status == "starting");
+    const wxString question = running
+        ? wxString::Format("Идёт прогрев печи %d.\n\n"
+                           "Остановить печь и отключить планировщик прогрева?",
+                           deviceId)
+        : wxString::Format("Отключить планировщик прогрева печи %d?", deviceId);
+    if (wxMessageBox(question, "Прогрев печи",
+                     wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
+        return;
+
+    if (running) {
+        DeviceCommand cmd;
+        cmd.type = CommandType::Stop;
+        devices_.sendCommand(deviceId, cmd);
+    }
+    warmup_->cancel(deviceId, running
+        ? "прогрев остановлен, планировщик отключён"
+        : "планировщик прогрева отключён");
+    syncWarmupUi();
+}
+
+void MainFrame::clearWarmupError(int deviceId) {
+    if (!warmup_) return;
+    WarmupTask t;
+    if (!warmup_->getTask(deviceId, t) || t.status != "error") return;
+    wxMessageBox("Прогрев печи не запущен:\n" + wxString::FromUTF8(t.message),
+                 "Прогрев печи", wxOK | wxICON_WARNING, this);
+    warmup_->clearError(deviceId);
+    syncWarmupUi();
+}
+
+bool MainFrame::confirmWarmupForClose() {
+    if (!warmup_) return true;
+    wxString lines;
+    bool any = false;
+    for (const auto& t : warmup_->listTasks()) {
+        if (!t.isActive()) continue;
+        any = true;
+        const wxString what = (t.status == "running")
+            ? wxString("идёт прогрев")
+            : ((t.status == "starting") ? wxString("окно запуска") : wxString("взведено"));
+        lines += wxString::Format("Печь %d: %s, старт %s, готовность %s\n",
+                                  t.device_id, what, warmupFmtTs(t.start_at),
+                                  warmupFmtTs(t.ready_at));
+    }
+    if (!any) return true;
+    return wxMessageBox(
+        "Есть активные задания планировщика прогрева печи:\n\n" + lines +
+        "\nПри выходе из HeatControl планировщик перестанет работать, "
+        "а взведённые задания не будут выполнены.\n\nВыйти из программы?",
+        "Прогрев печи", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) == wxYES;
+}
+
+// ============================================================
 //  События от потоков
 // ============================================================
 void MainFrame::onDeviceState(wxThreadEvent& event) {
@@ -1580,6 +1947,10 @@ void MainFrame::onPidTick(wxTimerEvent&) {
 void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
     CommandResult res = event.GetPayload<CommandResult>();
     if (pidTest_ && pidTest_->onCommandResult(res)) return;
+    if (warmup_ && warmup_->onCommandResult(res)) {
+        syncWarmupUi();
+        return;
+    }
 
     if (!res.success) {
         // Читаемое имя команды для журнала и модального окна

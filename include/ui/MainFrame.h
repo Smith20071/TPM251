@@ -14,6 +14,7 @@ namespace statsreport { class StatsReporter; }
 class DeviceManager;
 class DashboardPanel;
 class PidTestController;
+class WarmupScheduler;
 
 class MainFrame : public wxFrame {
 public:
@@ -54,6 +55,8 @@ private:
         ID_TrayOpen,      // новый
         ID_TrayExit,      // новый
         ID_StopAlarm,     // новый       
+        ID_WarmupArmBase  = wxID_HIGHEST + 200,   // + id печи (1..8)
+        ID_WarmupStopBase = wxID_HIGHEST + 220,   // + id печи (1..8)
     };
 
     void createMenuBar();
@@ -127,6 +130,7 @@ private:
     void onStopAlarm(wxCommandEvent& event);
     void onLinkTick(wxTimerEvent& event);
     void onPidTick(wxTimerEvent& event);
+    void onWarmupTick(wxTimerEvent& event);
 
     // Из-за чего сигналим. Нужно, чтобы снимать сигнал, когда причина ушла:
     // связь вернулась или прибор вышел из аварии.
@@ -136,11 +140,31 @@ private:
     void stopAlarm();
     void updateAlarmPanel();
 
+    // Планировщик «Прогрев печи»
+    void rebuildWarmupMenus();
+    void updateWarmupIndicators();
+    void syncWarmupUi();
+    void onWarmupArmMenu(wxCommandEvent& event);
+    void onWarmupStopMenu(wxCommandEvent& event);
+    void onTileWarmupClicked(wxCommandEvent& event);
+    void openWarmupDialog(int deviceId);
+    void confirmCancelWarmup(int deviceId);
+    void clearWarmupError(int deviceId);
+    bool confirmWarmupForClose();
+    void releaseWarmupSleep();
+
     User           user_;
     DeviceManager& devices_;
     DashboardPanel* dashboard_ = nullptr;
     std::unique_ptr<PidTestController> pidTest_;
     wxTimer* pidTimer_ = nullptr;
+    std::unique_ptr<WarmupScheduler> warmup_;
+    wxTimer* warmupTimer_ = nullptr;
+    unsigned long long warmupUiRevision_ = 0;
+    bool warmupSleepPrevented_ = false;
+    wxMenu* partsMenu_ = nullptr;
+    wxMenu* warmupMenu_ = nullptr;
+    wxMenu* warmupStopMenu_ = nullptr;
     
     wxTaskBarIcon* trayIcon_ = nullptr;
     bool           reallyExit_ = false;      // флаг «выходим по-настоящему»
