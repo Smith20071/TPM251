@@ -335,6 +335,7 @@ struct AppSettings {
     std::string update_mode = "start";   // "never" | "start" | "weekly"
     long long   update_last_check = 0;   // unix-время (UTC), сек
     std::string update_last_run_version; // версия, запущенная в прошлый раз
+    int         update_last_run_build = 0; // номер сборки, запущенной в прошлый раз
     std::string update_pending_version;  // версия, для которой ждём показа «Что нового»
     std::string update_pending_changes;  // JSON-массив строк (changes из манифеста)
 

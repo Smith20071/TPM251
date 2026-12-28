@@ -199,7 +199,7 @@ void ExportTelemetryDialog::onExport(wxCommandEvent&) {
         "Экспорт телеметрии", wxOK | wxICON_INFORMATION, this);
 
     EventLog::write(EventType::TelemetryExportDone,
-        wxString::Format("Экспорт телеметрии: %s (%d строк, печей %d)",
+        wxString::Format("Экспорт телеметрии: %s (%d строк, устройств %d)",
                          path, rep.rows, rep.devices));
     Logger::info(wxString::Format(
         "Экспорт телеметрии: %s, строк %d, печей %d",

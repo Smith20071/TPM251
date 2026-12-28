@@ -13,7 +13,7 @@ struct DeviceState {
     bool        enabled = false;     // из Device.enable
     bool        connected = false;   // есть ли TCP-связь
     double      temperature = 0.0;   // текущая температура, °C
-    double      setpoint = 0.0;      // мгновенная уставка 0x000D, °C (только в «Работа»)
+    double      setpoint = 0.0;      // мгновенная уставка 0x000D не читается (баг ТРМ251)
     bool        has_setpoint = false;
     double      target_setpoint = 0.0; // целевая уставка текущего шага программы, °C
     bool        has_target_setpoint = false;

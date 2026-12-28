@@ -1,6 +1,8 @@
 #include "modbus/ChannelThread.h"
 #include "services/TelemetryLog.h"
 #include "services/PidTestRegistry.h"
+#include "services/EventLog.h"
+#include "utils/Logger.h"
 #include "modbus/ModbusRtuClient.h"
 #include "modbus/ModbusTcpClient.h"
 #include "modbus/ModbusHex.h"
@@ -47,6 +49,10 @@ uint16_t slotBase(int slot) {
     return (slot == 1) ? 0x0101 : (slot == 2) ? 0x0115 : 0x0129;
 }
 
+// Пауза между последовательными Modbus-запросами внутри одного цикла опроса.
+// Нужна, чтобы шлюз/прибор успевали обработать предыдущий кадр.
+constexpr int kInterRequestPauseMs = 100;
+
 // Тексты в exe — CP1251, а DeviceState::error в интерфейсе читается как UTF-8
 // (wxString::FromUTF8). Без перекодировки ошибка на плитке не показывалась.
 std::string asUtf8(const std::string& cp1251) {
@@ -77,9 +83,9 @@ bool resetCompletedProgram(IModbusClient& client, std::string& error) {
         for (int attempt = 0; attempt < 20; ++attempt) {
             wxMilliSleep(100);
             std::vector<uint16_t> st;
-            if (!client.readHoldingRegisters(0x000E, 4, st) || st.size() < 4)
+            if (!client.readHoldingRegisters(0x000F, 3, st) || st.size() < 3)
                 continue;
-            const int mode = st[3];
+            const int mode = st[2];
             if (mode == 1) { leftCompleted = true; break; }
             if (mode == 0) return true;   // некоторые прошивки сбрасывают сразу
             if (mode != 3) { leftCompleted = true; break; }
@@ -98,9 +104,9 @@ bool resetCompletedProgram(IModbusClient& client, std::string& error) {
         for (int attempt = 0; attempt < 30; ++attempt) {
             wxMilliSleep(100);
             std::vector<uint16_t> st;
-            if (!client.readHoldingRegisters(0x000E, 4, st) || st.size() < 4)
+            if (!client.readHoldingRegisters(0x000F, 3, st) || st.size() < 3)
                 continue;
-            if (st[3] == 0) return true;
+            if (st[2] == 0) return true;
         }
         why = "прибор не перешёл в «Стоп» после сброса «Завершено»";
         return false;
@@ -257,7 +263,31 @@ bool ChannelThread::ensureConnected() {
     if (!client_) client_ = makeClient();
     if (!client_) return false;
     if (client_->isConnected()) return true;
+    if (reconnectPausePending_) {
+        const bool waited = waitBeforeReconnect();
+        reconnectPausePending_ = false;
+        if (!waited) return false;
+    }
     return client_->connect();
+}
+
+int ChannelThread::reconnectPauseMs() const {
+    const int timeoutMs = connection_.timeout_ms > 0
+                              ? connection_.timeout_ms : 1000;
+    const int extra = std::min(1000, std::max(250, timeoutMs / 2));
+    return timeoutMs + extra;
+}
+
+bool ChannelThread::waitBeforeReconnect() {
+    const int pauseMs = reconnectPauseMs();
+    Logger::info(wxString::Format(
+        "Канал '%s': пауза %d мс перед переподключением",
+        wxString::FromUTF8(asUtf8(connection_.name)), pauseMs));
+    for (int waited = 0; waited < pauseMs; waited += 100) {
+        if (stopFlag_ || TestDestroy()) return false;
+        wxMilliSleep(std::min(100, pauseMs - waited));
+    }
+    return true;
 }
 
 void ChannelThread::updateState(Worker& w,
@@ -349,6 +379,10 @@ void ChannelThread::waitInterval() {
         }
     }
 
+    // После таймаута/обрыва пауза выполняется в ensureConnected()
+    // непосредственно перед новым connect(); здесь её не дублируем.
+    if (reconnectPausePending_) return;
+
     // Пока хоть одна печь не на связи — пробуем чаще: идёт восстановление
     int effectiveSec = pollIntervalSec_;
     for (const auto& w : workers_) {
@@ -380,7 +414,10 @@ bool ChannelThread::readSlot(int slot, std::vector<Step>& out) {
     out.clear();
     std::vector<uint16_t> regs;
     if (!client_->readHoldingRegisters(slotBase(slot), 20, regs) || regs.size() < 20)
-        return false;
+        {
+            if (!client_->isConnected()) reconnectPausePending_ = true;
+            return false;
+        }
 
     // Возвращаем все 5 шагов: неиспользуемые — с temp = 0. Так плитка может
     // показать «5 клеток», сразу видно, сколько шагов реально задано.
@@ -402,15 +439,32 @@ void ChannelThread::pollWorker(Worker& w) {
     // В «Стоп» ТРМ251 не отдаёт 0x000D (мгновенную уставку) — отвечает
     // exception 0x11. Поэтому читаем двумя блоками без него:
     // 0x0003..0x000C (статус, температура, мощность) и
-    // 0x000E..0x0011 (сигнализация, программа, шаг, режим).
+    // 0x000F..0x0011 (программа, шаг, режим).
+    // Регистр 0x000E (состояние устройства сигнализации) не читается: он
+    // нигде не используется, аварию определяем по режиму 2 из 0x0011.
+    // Регистр 0x000D не читаем вообще: у ТРМ251 известная проблема —
+    // чтение мгновенной уставки может приводить к таймаутам и зависанию
+    // обмена. Получаем только целевую уставку шага из прочитанных слотов.
     std::vector<uint16_t> regs;
     std::vector<uint16_t> stateRegs;
-    if (!client_->readHoldingRegisters(0x0003, 10, regs) || regs.size() < 10 ||
-        !client_->readHoldingRegisters(0x000E, 4, stateRegs) || stateRegs.size() < 4) {
-        const std::string err = client_->lastError();
+    std::string failStage;
+    if (!client_->readHoldingRegisters(0x0003, 10, regs) || regs.size() < 10) {
+        failStage = "0x0003";
+    } else {
+        wxMilliSleep(kInterRequestPauseMs);
+        if (!client_->readHoldingRegisters(0x000F, 3, stateRegs) ||
+            stateRegs.size() < 3) {
+            failStage = "0x000F";
+        }
+    }
+    if (!failStage.empty()) {
+        std::string err = client_->lastError();
+        if (err.empty()) err = "неполный ответ";
 
         client_->disconnect();
-        const std::string utf8Err = asUtf8("ошибка опроса: " + err);
+        reconnectPausePending_ = true;
+        const std::string utf8Err = asUtf8(
+            "ошибка опроса [" + failStage + "]: " + err);
         updateState(w, [&utf8Err](DeviceState& s) {
             s.connected = false;
             s.error = utf8Err;
@@ -424,21 +478,14 @@ void ChannelThread::pollWorker(Worker& w) {
     const uint16_t floatHi  = regs[1];
     const uint16_t floatLo  = regs[2];
     const uint16_t output   = regs[9];
-    const uint16_t program  = stateRegs[1];
-    const uint16_t step     = stateRegs[2];
-    const uint16_t mode     = stateRegs[3];
+    const uint16_t program  = stateRegs[0];
+    const uint16_t step     = stateRegs[1];
+    const uint16_t mode     = stateRegs[2];
 
-    // Мгновенная уставка доступна только во время выполнения программы.
-    // В «Стоп», «Завершено» и остальных режимах не запрашиваем её вовсе.
-    uint16_t setpointRaw = 0;
-    bool hasSetpoint = false;
-    if (mode == 1) {
-        std::vector<uint16_t> spRegs;
-        if (client_->readHoldingRegisters(0x000D, 1, spRegs) && spRegs.size() >= 1) {
-            setpointRaw = spRegs[0];
-            hasSetpoint = true;
-        }
-    }
+    // Мгновенная уставка (0x000D) намеренно не читается — см. комментарий
+    // в начале pollWorker. Интерфейс показывает «Мгнв.: —».
+    const uint16_t setpointRaw = 0;
+    const bool hasSetpoint = false;
 
     const uint32_t bits = (static_cast<uint32_t>(floatHi) << 16)
                         |  static_cast<uint32_t>(floatLo);
@@ -463,24 +510,37 @@ void ChannelThread::pollWorker(Worker& w) {
     std::string slotErr;
 
     if (readAll) {
-        for (int k = 0; k < 3; ++k)
+        for (int k = 0; k < 3; ++k) {
+            wxMilliSleep(kInterRequestPauseMs);
             slotsRead[k] = readSlot(k + 1, slots[k]);
+        }
         w.slotsFullAttempted = true;
     } else if (program >= 1 && program <= 3) {
+        wxMilliSleep(kInterRequestPauseMs);
         slotsRead[program - 1] = readSlot(program, slots[program - 1]);
     }
     for (int k = 0; k < 3; ++k) {
         if (!slotsRead[k] && (idle || static_cast<int>(program) == k + 1)) {
-            slotErr = "шаги программы " + std::to_string(k + 1) +
-                      " не прочитаны: " + client_->lastError();
+            const std::string err = client_->lastError();
+            slotErr = "слот " + std::to_string(k + 1) + ": " +
+                      (err.empty() ? "неполный ответ" : err);
             break;
         }
     }
 
+    std::string subErr = slotErr;
+    if (subErr != w.lastPollError) {
+        if (!subErr.empty()) {
+            EventLog::writeWithoutOperator(EventType::PollError,
+                wxString::FromUTF8(asUtf8(subErr)), w.device.id);
+        }
+        w.lastPollError = subErr;
+    }
+
     std::string errText = decodeStatus(status);
-    if (!slotErr.empty()) {
+    if (!subErr.empty()) {
         if (!errText.empty()) errText += "; ";
-        errText += slotErr;
+        errText += subErr;
     }
 
     const std::string nowStr = nowString();
@@ -551,7 +611,7 @@ void ChannelThread::pollWorker(Worker& w) {
             wxQueueEvent(sink_, evt);
         }
     }
-    if (justAlarmed) publishError(w.device.id, "Авария печи");
+    if (justAlarmed) publishError(w.device.id, "Авария устройства");
     publishExternalCommand(w.device.id, externalChange, program);
 }
 
@@ -969,10 +1029,23 @@ wxThread::ExitCode ChannelThread::Entry() {
                 if (!processCommands(*w)) break;
             }
         }
+        // Только если до этого связь с хотя бы одной печью была —
+        // иначе на старте получится лишняя пауза перед первым connect().
+        bool hadConnected = false;
+        for (auto& w : workers_) {
+            std::lock_guard<std::mutex> lock(w->stateMutex);
+            if (w->state.connected) { hadConnected = true; break; }
+        }
+        if (hadConnected && client_ && !client_->isConnected() &&
+            !reconnectPausePending_)
+            reconnectPausePending_ = true;
 
         // 2. Связь
         if (!ensureConnected()) {
-            markAllDisconnected("нет связи: " + client_->lastError());
+            std::string err = client_->lastError();
+            if (err.empty()) err = "не удалось подключиться";
+            markAllDisconnected("подключение: " + err);
+            reconnectPausePending_ = true;
             waitInterval();
             continue;
         }

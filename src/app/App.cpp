@@ -1,5 +1,6 @@
 #include "app/App.h"
 #include "Version.h"
+#include "BuildNumber.h"
 #include "ui/MainFrame.h"
 #include "ui/LoginDialog.h"
 #include "ui/FirstRunDialog.h"
@@ -106,6 +107,10 @@ bool App::OnInit() {
 
     EventLog::init(db_.get());
     TelemetryLog::init(db_.get());
+    EventLog::writeWithoutOperator(EventType::AppStarted,
+        wxString::Format("HeatControl %s, сборка %d",
+            wxString::FromAscii(heatcontrol::kAppVersion),
+            heatcontrol::kBuildNumber));
 
     // Первый запуск: в только что созданную базу автоматически загружаем
     // стартовые справочники из data/seed, чтобы пользователь сразу видел

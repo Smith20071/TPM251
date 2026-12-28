@@ -254,7 +254,7 @@ bool PidTestController::start(int deviceId, pidtune::Config cfg, wxString& error
         cfg_.preheatEnabled ? PidTestRegistry::Preheating : PidTestRegistry::Calibrating);
 
     EventLog::write(EventType::PidTestStarted,
-        wxString::Format("Калибровка №%d печь %d (%s): старт калибровки ПИД; %s; версия %s",
+        wxString::Format("Калибровка №%d, устройство %d (%s): старт калибровки ПИД; %s; версия %s",
                          testNo_, deviceId, deviceName_, configText(),
                          heatcontrol::kAppVersion),
         deviceId);
@@ -305,7 +305,7 @@ void PidTestController::abort(const wxString& reason, bool sendStop) {
     result += gapText() + "\n";
 
     wxString details = wxString::Format(
-        "Тест №%d печь %d (%s): тест прерван — %s; %s; циклов всего=%d, принято=%d; %s; версия %s",
+        "Тест №%d, устройство %d (%s): тест прерван — %s; %s; циклов всего=%d, принято=%d; %s; версия %s",
         testNo_, deviceId_, deviceName_, reason, configText(), r.totalCompleted,
         static_cast<int>(r.accepted.size()), gapText(), heatcontrol::kAppVersion);
     finish(EventType::PidInterrupted, details, result, sendStop);
@@ -330,7 +330,7 @@ void PidTestController::finish(EventType type, const wxString& details,
     DeviceRepository repo(db_);
     if (!repo.setPidLastResult(dev, resultText.utf8_string()))
         EventLog::write(EventType::CommandError,
-            wxString::Format("Печь %d: не удалось сохранить результат ПИД-теста №%d: %s",
+            wxString::Format("Устройство %d: не удалось сохранить результат ПИД-теста №%d: %s",
                              dev, testNo_, wxString::FromUTF8(repo.lastError().c_str())),
             dev);
     if (sendStop) sendStopCommand();
@@ -425,7 +425,7 @@ void PidTestController::finishRecommended() {
               "верните rEG.t=Pid и выполните проверочный прогон.\n";
 
     wxString details = wxString::Format(
-        "Тест №%d печь %d (%s): рекомендация получена; %s; %s; циклов всего=%d, принято=%d; %s; версия %s",
+        "Тест №%d, устройство %d (%s): рекомендация получена; %s; %s; циклов всего=%d, принято=%d; %s; версия %s",
         testNo_, deviceId_, deviceName_, configText(),
         makeMetricsText(&rec), r.totalCompleted,
         static_cast<int>(r.accepted.size()), gapText(), heatcontrol::kAppVersion);
@@ -485,7 +485,7 @@ void PidTestController::finishNoRecommendation(const wxString& reason, bool send
     result += "Рекомендация не выдана. Проверьте настройки и повторите тест.\n";
 
     wxString details = wxString::Format(
-        "Тест №%d печь %d (%s): без рекомендации — %s; %s; циклов всего=%d, принято=%d; %s; версия %s",
+        "Тест №%d, устройство %d (%s): без рекомендации — %s; %s; циклов всего=%d, принято=%d; %s; версия %s",
         testNo_, deviceId_, deviceName_, reason, configText(), r.totalCompleted,
         static_cast<int>(r.accepted.size()), gapText(), heatcontrol::kAppVersion);
     finish(EventType::PidInsufficientData, details, result, sendStop);
@@ -614,7 +614,7 @@ void PidTestController::onState(const DeviceState& st) {
         if (st.mode == 3) {
             finishNoRecommendation("программа прибора завершилась (сработал страховочный таймер выдержки)", false);
         } else if (st.mode == 0) {
-            abort("печь остановлена (ручной Стоп или внешняя команда)", false);
+            abort("устройство остановлено (ручной Стоп или внешняя команда)", false);
         } else if (st.mode == 2) {
             abort("авария прибора (mode=2)", true);
         } else {

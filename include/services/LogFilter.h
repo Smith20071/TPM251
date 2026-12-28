@@ -23,5 +23,5 @@ bool matchesLogFilter(const LogEntry& entry, const LogFilter& filter);
 bool isPidLogEvent(int eventId);
 
 // TSV для буфера обмена: заголовок и выбранные строки в порядке списка.
-// Колонки: Время, Печь, Событие, Оператор, Подробности.
+// Колонки: Время, Устройство, Событие, Оператор, Подробности.
 wxString buildLogTsv(const std::vector<LogEntry>& entries);

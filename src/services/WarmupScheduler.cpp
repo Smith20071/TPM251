@@ -293,7 +293,7 @@ bool WarmupScheduler::arm(const WarmupTask& in, wxString& error) {
     }
     runtime_.erase(t.device_id);
     EventLog::write(EventType::WarmupArmed,
-        wxString::Format("Печь %d: прогрев к %s (старт %s), %d °C, ПРГ %d, "
+        wxString::Format("Устройство %d: прогрев к %s (старт %s), %d °C, ПРГ %d, "
                          "выход %d мин, выдержка %d мин, доп. подогрев %d мин",
                          t.device_id, fmtTs(t.ready_at), fmtTs(t.start_at),
                          t.temp, t.slot, t.ramp_min, t.hold_min, t.extra_min),
@@ -312,7 +312,7 @@ bool WarmupScheduler::cancel(int deviceId, const wxString& reason) {
     if (!deleteTask(db_, deviceId)) return false;
     runtime_.erase(deviceId);
     EventLog::write(EventType::WarmupCancelled,
-        wxString::Format("Печь %d: %s", deviceId, reason), deviceId);
+        wxString::Format("Устройство %d: %s", deviceId, reason), deviceId);
     pushNotice(deviceId, wxString::Format("Печь %d: %s", deviceId, reason), false);
     bump();
     return true;
@@ -338,7 +338,7 @@ void WarmupScheduler::markRunning(WarmupTask& task, long long now) {
     task.updated_at = now;
     saveTask(db_, task);
     EventLog::write(EventType::WarmupStarted,
-        wxString::Format("Печь %d: плановый прогрев запущен, %d °C, ПРГ %d, "
+        wxString::Format("Устройство %d: плановый прогрев запущен, %d °C, ПРГ %d, "
                          "готовность %s",
                          task.device_id, task.temp, task.slot,
                          fmtTs(task.ready_at)),
@@ -357,7 +357,7 @@ void WarmupScheduler::failTask(WarmupTask& task, const wxString& message,
     saveTask(db_, task);
     runtime_.erase(task.device_id);
     EventLog::write(EventType::WarmupError,
-        wxString::Format("Печь %d: прогрев не запущен: %s",
+        wxString::Format("Устройство %d: прогрев не запущен: %s",
                          task.device_id, message),
         task.device_id);
     pushNotice(task.device_id,
@@ -405,14 +405,14 @@ void WarmupScheduler::attemptStart(const WarmupTask& task, long long now) {
             // или приложение перезапустилось).
             markRunning(cur, now);
         } else {
-            failTask(cur, "Печь занята другой программой — прогрев отменён", now);
+            failTask(cur, "Устройство занято другой программой — прогрев отменён", now);
         }
         return;
     }
     if (st.mode == 2) {
         WarmupTask cur;
         if (loadTask(db_, id, cur))
-            failTask(cur, "Печь в аварии — прогрев отменён", now);
+            failTask(cur, "Устройство в аварии — прогрев отменён", now);
         return;
     }
     if (st.mode != 0 && st.mode != 3) {
@@ -496,17 +496,17 @@ void WarmupScheduler::tick() {
             if (!loadTask(db_, t.device_id, cur)) continue;
             if (st.mode == 3) {
                 removeTask(cur, EventType::WarmupFinished,
-                    wxString::Format("Печь %d: прогрев печи завершён", t.device_id),
+                    wxString::Format("Устройство %d: прогрев завершён", t.device_id),
                     now);
             } else if (st.mode == 2) {
-                failTask(cur, "Авария печи во время прогрева", now);
+                failTask(cur, "Авария устройства во время прогрева", now);
             } else if (st.mode == 0) {
                 removeTask(cur, EventType::WarmupInterrupted,
-                    wxString::Format("Печь %d: прогрев прерван (остановлен)",
+                    wxString::Format("Устройство %d: прогрев прерван (остановлен)",
                                      t.device_id), now);
             } else if (st.mode == 1) {
                 removeTask(cur, EventType::WarmupInterrupted,
-                    wxString::Format("Печь %d: прогрев прерван — в приборе "
+                    wxString::Format("Устройство %d: прогрев прерван — в приборе "
                                      "запущена другая программа", t.device_id),
                     now);
             }

@@ -46,15 +46,17 @@ enum class EventType : int {
     PartHidden          = 34,
     PartRestored        = 35,
 
-    // Печи и команды (40–47)
-    DeviceUpdated       = 40,
+    // Устройства и команды. Старые типы 40/45/46/47/56/81 с названиями
+    // «печь» остаются в базе без изменений — история журнала не переписывается.
+    // Новые события пишутся под новыми кодами 84–89 с терминологией «устройство».
+    DeviceUpdated       = 84,
     ProgramLoaded       = 41,
     ProgramStarted      = 42,
     ProgramStopped      = 43,
     CommandError        = 44,
-    DeviceDisconnected  = 45,
-    DeviceReconnected   = 46,
-    DeviceAlarm         = 47,
+    DeviceDisconnected  = 85,
+    DeviceReconnected   = 86,
+    DeviceAlarm         = 87,
 
     // Настройки (50–51)
     SettingsUpdated     = 50,
@@ -67,7 +69,7 @@ enum class EventType : int {
 
     // Связь (55)
     ConnectionUpdated   = 55,   // интерфейсы связи (connections)
-    DeviceServiceChanged = 56,  // обслуживание печи разрешено/запрещено
+    DeviceServiceChanged = 88,  // обслуживание устройства разрешено/запрещено
     DeviceLinkEstablished = 57, // первая связь после запуска программы
     ExportDone          = 58,   // экспорт справочников в архив
     TelemetryExportDone = 59,   // экспорт телеметрии в CSV
@@ -91,6 +93,10 @@ enum class EventType : int {
     WarmupInterrupted   = 78,
     WarmupFinished      = 79,
     WarmupError         = 80,
+
+    PollError           = 89,   // сбой опроса (подэтап/текст ошибки)
+    AppStarted          = 82,   // запуск программы (версия, сборка)
+    AppUpdated          = 83,   // запуск установки обновления
 
     // Резерв (60–64)
     Other1              = 60,

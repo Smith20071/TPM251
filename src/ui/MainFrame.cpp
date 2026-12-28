@@ -649,7 +649,35 @@ void MainFrame::showPendingWhatsNew() {
     }
 
     const std::string cur = heatcontrol::kAppVersion;
+    const std::string prevVersion = cfg.update_last_run_version;
+    const int prevBuild = cfg.update_last_run_build;
     bool changed = false;
+
+    // Обновление могло быть установлено любой версией (в том числе такой,
+    // которая сама ещё не умела писать событие). Поэтому фиксируем его здесь,
+    // в новой сборке, при первом запуске после замены exe.
+    const bool wasUpdated =
+        (!prevVersion.empty() && prevVersion != cur) ||
+        (prevBuild > 0 && prevBuild != heatcontrol::kBuildNumber);
+    if (wasUpdated) {
+        wxString details;
+        if (!prevVersion.empty() && prevBuild > 0) {
+            details = wxString::Format(
+                "HeatControl обновлён: %s (сборка %d) -> %s (сборка %d)",
+                wxString::FromUTF8(prevVersion), prevBuild,
+                wxString::FromUTF8(cur), heatcontrol::kBuildNumber);
+        } else if (!prevVersion.empty()) {
+            details = wxString::Format(
+                "HeatControl обновлён: %s -> %s (сборка %d)",
+                wxString::FromUTF8(prevVersion), wxString::FromUTF8(cur),
+                heatcontrol::kBuildNumber);
+        } else {
+            details = wxString::Format(
+                "HeatControl обновлён до версии %s, сборка %d",
+                wxString::FromUTF8(cur), heatcontrol::kBuildNumber);
+        }
+        EventLog::write(EventType::AppUpdated, details);
+    }
 
     if (!cfg.update_pending_version.empty() &&
         cfg.update_pending_version == cur) {
@@ -682,6 +710,11 @@ void MainFrame::showPendingWhatsNew() {
             cfg.update_last_run_version = cur;
             changed = true;
         }
+    }
+
+    if (cfg.update_last_run_build != heatcontrol::kBuildNumber) {
+        cfg.update_last_run_build = heatcontrol::kBuildNumber;
+        changed = true;
     }
 
     if (changed && !repo.save(cfg))
@@ -982,7 +1015,7 @@ void MainFrame::onParts(wxCommandEvent&) {
         cmd.slot, static_cast<int>(cmd.steps.size())));
 
     EventLog::write(EventType::ProgramLoaded,
-        wxString::Format("Печь %d, программа %d: '%s'",
+        wxString::Format("Устройство %d, программа %d: '%s'",
             dlg.selectedDeviceId(), cmd.slot,
             wxString::FromUTF8(dlg.selectedPart().name)),
         dlg.selectedDeviceId());
@@ -1464,12 +1497,13 @@ void MainFrame::onTileServiceChanged(wxCommandEvent& event) {
     }
 
     EventLog::write(EventType::DeviceServiceChanged,
-        on ? wxString("Обслуживание разрешено: печь опрашивается")
-           : wxString("Обслуживание запрещено: печь не опрашивается"),
+        on ? wxString("Обслуживание разрешено: устройство опрашивается")
+           : wxString("Обслуживание запрещено: устройство не опрашивается"),
         id);
 
     // Печь выключили - её потеря связи больше не событие
     offlineSince_.erase(id);
+    lastLinkError_.erase(id);
     linkAlarmed_.erase(id);
     linkAlarmMuted_.erase(id);
     if (dashboard_) dashboard_->setLinkRecovery(id, false, false, 0, wxDateTime());
@@ -1827,6 +1861,8 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
 
     if (st.connected) {
         const bool wasOffline = offlineSince_.count(st.id) > 0;
+        const wxDateTime offlineAt = wasOffline ? offlineSince_[st.id]
+                                                : wxDateTime();
         offlineSince_.erase(st.id);
 
         // Журнал сразу: первая связь после запуска или восстановление после потери
@@ -1838,9 +1874,21 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
             // возврата: перезаписываем её тем же событием, что ушло в журнал
             SetStatusText(wxString::Format("Печь %d: связь установлена", st.id), 2);
         } else if (wasOffline) {
+            long long outageSec = 0;
+            if (offlineAt.IsValid()) {
+                outageSec = (wxDateTime::Now() - offlineAt)
+                                .GetSeconds().GetValue();
+                if (outageSec < 0) outageSec = 0;
+            }
+            wxString details = wxString::Format(
+                "Связь восстановлена (перерыв %lld с)", outageSec);
+            auto errIt = lastLinkError_.find(st.id);
+            if (errIt != lastLinkError_.end() && !errIt->second.empty())
+                details += "; причина: " + errIt->second;
             EventLog::write(EventType::DeviceReconnected,
-                "Связь восстановлена", st.id);
+                details, st.id);
             SetStatusText(wxString::Format("Печь %d: связь восстановлена", st.id), 2);
+            lastLinkError_.erase(st.id);
         }
 
         // Время ожидания кончилось само — полоску убираем
@@ -1867,9 +1915,12 @@ void MainFrame::onDeviceState(wxThreadEvent& event) {
 
             // В журнал — сразу, не дожидаясь времени восстановления
             const bool hadLink = everConnected_.count(st.id) > 0;
-            EventLog::write(EventType::DeviceDisconnected,
-                hadLink ? "Связь потеряна" : "Связь не установлена при запуске",
-                st.id);
+            const wxString lostErr = wxString::FromUTF8(st.error);
+            lastLinkError_[st.id] = lostErr;
+            wxString details = hadLink ? wxString("Связь потеряна")
+                                       : wxString("Связь не установлена при запуске");
+            if (!lostErr.empty()) details += ": " + lostErr;
+            EventLog::write(EventType::DeviceDisconnected, details, st.id);
 
             SetStatusText(wxString::Format("Печь %d: %s", st.id,
                 hadLink ? "потеряна связь" : "нет связи"), 2);
@@ -1964,7 +2015,7 @@ void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
         }
 
         EventLog::write(EventType::CommandError,
-            wxString::Format("Печь %d: %s",
+            wxString::Format("Устройство %d: %s",
                 res.deviceId, wxString::FromUTF8(res.message)),
             res.deviceId);
 
@@ -1981,12 +2032,12 @@ void MainFrame::onDeviceCommandResult(wxThreadEvent& event) {
         // журнале как состоявшийся, а «Стоп» раньше писался как запуск.
         if (res.type == CommandType::Start) {
             EventLog::write(EventType::ProgramStarted,
-                wxString::Format("Печь %d, программа %d, с шага %d",
+                wxString::Format("Устройство %d, программа %d, с шага %d",
                                  res.deviceId, res.slot, res.startStep),
                 res.deviceId);
         } else if (res.type == CommandType::Stop) {
             EventLog::write(EventType::ProgramStopped,
-                wxString::Format("Печь %d: остановка из программы",
+                wxString::Format("Устройство %d: остановка из программы",
                                  res.deviceId),
                 res.deviceId);
         }
@@ -2206,7 +2257,7 @@ void MainFrame::onDeviceProgramFinished(wxThreadEvent& event) {
     int deviceId = event.GetInt();
 
     EventLog::write(EventType::ProgramStopped,
-        wxString::Format("Печь %d: программа завершена", deviceId),
+        wxString::Format("Устройство %d: программа завершена", deviceId),
         deviceId);
 
     SetStatusText(wxString::Format("Печь %d: программа завершена", deviceId), 2);
@@ -2227,16 +2278,16 @@ void MainFrame::onDeviceExternalCommand(wxThreadEvent& event) {
     if (info.type == CommandType::Start) {
         if (info.program >= 1 && info.program <= 3) {
             details = wxString::Format(
-                "Печь %d: запуск с панели прибора, программа %d",
+                "Устройство %d: запуск с панели прибора, программа %d",
                 info.deviceId, info.program);
         } else {
             details = wxString::Format(
-                "Печь %d: запуск с панели прибора", info.deviceId);
+                "Устройство %d: запуск с панели прибора", info.deviceId);
         }
         eventType = EventType::ProgramStarted;
     } else if (info.type == CommandType::Stop) {
         details = wxString::Format(
-            "Печь %d: остановка с панели прибора", info.deviceId);
+            "Устройство %d: остановка с панели прибора", info.deviceId);
         eventType = EventType::ProgramStopped;
     } else {
         return;
@@ -2255,7 +2306,7 @@ void MainFrame::onDeviceError(wxThreadEvent& event) {
     wxString reason = event.GetString();
 
     EventLog::write(EventType::CommandError,
-        wxString::Format("Печь %d: %s", deviceId, reason),
+        wxString::Format("Устройство %d: %s", deviceId, reason),
         deviceId);
 
     SetStatusText(wxString::Format("Печь %d: %s", deviceId, reason), 2);

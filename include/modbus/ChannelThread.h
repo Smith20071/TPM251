@@ -61,11 +61,17 @@ private:
         // опрос не будем — только при следующем подключении или по команде.
         bool slotsFullAttempted = false;
 
+        // Последний текст ошибки подэтапа опроса (слот) —
+        // чтобы не писать одинаковое событие в журнал на каждом цикле.
+        std::string lastPollError;
+
     };
 
     std::unique_ptr<IModbusClient> makeClient() const;
 
     bool ensureConnected();
+    bool waitBeforeReconnect();
+    int  reconnectPauseMs() const;
     void pollWorker(Worker& w);
     bool processCommands(Worker& w);
     bool readSlot(int slot, std::vector<Step>& out);
@@ -86,4 +92,7 @@ private:
     wxEvtHandler*               sink_;
     std::unique_ptr<IModbusClient> client_;
     std::atomic<bool>           stopFlag_;
+    // После таймаута/обрыва соединение закрыто; перед новым connect
+    // выдерживаем паузу, привязанную к timeout_ms.
+    bool                        reconnectPausePending_ = false;
 };

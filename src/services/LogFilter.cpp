@@ -71,7 +71,7 @@ wxString tsvCell(const std::string& value) {
 } // namespace
 
 wxString buildLogTsv(const std::vector<LogEntry>& entries) {
-    wxString out = "Время\tПечь\tСобытие\tОператор\tПодробности\r\n";
+    wxString out = "Время\tУстройство\tСобытие\tОператор\tПодробности\r\n";
     for (const auto& e : entries) {
         out += tsvCell(e.created_at);    out += "\t";
         out += tsvCell(e.device_name);   out += "\t";

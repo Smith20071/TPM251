@@ -57,7 +57,7 @@ public:
             grid->Add(new wxStaticText(this, wxID_ANY, value), 1, wxEXPAND);
         };
         addRow("Время:", wxString::FromUTF8(e.created_at.c_str()));
-        addRow("Печь:", e.device_id > 0
+        addRow("Устройство:", e.device_id > 0
                             ? wxString::FromUTF8(e.device_name.c_str())
                             : wxString("—"));
         addRow("Событие:", wxString::FromUTF8(e.event_name.c_str()));
@@ -125,10 +125,10 @@ LogDialog::LogDialog(wxWindow* parent, int presetDeviceId, bool pidOnly)
 void LogDialog::createControls() {
     wxBoxSizer* v = new wxBoxSizer(wxVERTICAL);
 
-    // --- Строка фильтров: печь, событие, оператор, поиск ---
+    // --- Строка фильтров: устройство, событие, оператор, поиск ---
     wxBoxSizer* filterRow = new wxBoxSizer(wxHORIZONTAL);
 
-    filterRow->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+    filterRow->Add(new wxStaticText(this, wxID_ANY, "Устройство:"),
                    0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
     deviceChoice_ = new wxChoice(this, wxID_ANY);
     deviceChoice_->SetMinSize(wxSize(150, -1));
@@ -198,7 +198,7 @@ void LogDialog::createControls() {
     list_->SetToolTip("Двойной клик по строке — открыть запись полностью: "
                       "длинные подробности переносятся по строкам и прокручиваются.");
     list_->AppendColumn("Время",       wxLIST_FORMAT_LEFT, 140);
-    list_->AppendColumn("Печь",        wxLIST_FORMAT_LEFT, 120);
+    list_->AppendColumn("Устройство",  wxLIST_FORMAT_LEFT, 120);
     list_->AppendColumn("Событие",     wxLIST_FORMAT_LEFT, 200);
     list_->AppendColumn("Оператор",    wxLIST_FORMAT_LEFT, 110);
     list_->AppendColumn("Подробности", wxLIST_FORMAT_LEFT, 380);
@@ -210,7 +210,7 @@ void LogDialog::createControls() {
     wxButton* btnCopy = new wxButton(this, wxID_ANY, "Копировать");
     btnCopy->SetToolTip("Скопировать выделенные строки (можно несколько, Ctrl/Cmd-клик) "
                         "в буфер обмена как TSV с заголовком. Ctrl+C. "
-                        "Колонки: Время, Печь, Событие, Оператор, Подробности.");
+                        "Колонки: Время, Устройство, Событие, Оператор, Подробности.");
     wxButton* btnClose   = new wxButton(this, wxID_CANCEL, "Закрыть");
     countLabel_ = new wxStaticText(this, wxID_ANY, "");
 
@@ -281,7 +281,7 @@ void LogDialog::rebuildChoices() {
         if (!deviceMap.count(e.device_id)) {
             wxString label = wxString::FromUTF8(e.device_name);
             if (e.device_id == 0) label = "Пусто";
-            else if (label.IsEmpty()) label = wxString::Format("Печь %d", e.device_id);
+            else if (label.IsEmpty()) label = wxString::Format("Устройство %d", e.device_id);
             deviceMap[e.device_id] = label;
         }
         if (!eventMap.count(e.event_id)) {
@@ -297,7 +297,7 @@ void LogDialog::rebuildChoices() {
         }
     }
     if (presetDeviceId_ > 0 && !deviceMap.count(presetDeviceId_))
-        deviceMap[presetDeviceId_] = wxString::Format("Печь %d", presetDeviceId_);
+        deviceMap[presetDeviceId_] = wxString::Format("Устройство %d", presetDeviceId_);
 
     const auto deviceOptions = sortedOptions(deviceMap);
     const auto eventOptions = sortedOptions(eventMap);
@@ -505,7 +505,7 @@ void LogDialog::applySort() {
         case 0: // Время — по id, он монотонно связан с временем
             cmp = (a.id < b.id) ? -1 : (a.id > b.id ? 1 : 0);
             break;
-        case 1: // Печь
+        case 1: // Устройство
             cmp = a.device_name.compare(b.device_name);
             break;
         case 2: // Событие
@@ -528,7 +528,7 @@ void LogDialog::applySort() {
 void LogDialog::fillList() {
     list_->DeleteAllItems();
 
-    wxString cols[] = { "Время", "Печь", "Событие", "Оператор", "Подробности" };
+    wxString cols[] = { "Время", "Устройство", "Событие", "Оператор", "Подробности" };
     for (int i = 0; i < 5; ++i) {
         wxString title = cols[i];
         if (i == sortColumn_) {

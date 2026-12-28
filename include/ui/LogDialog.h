@@ -72,6 +72,6 @@ private:
     int  presetDeviceId_ = -1;
     bool presetPidOnly_ = false;
     bool firstChoices_ = true;
-    int  sortColumn_ = 0;   // 0=Время, 1=Печь, 2=Событие, 3=Оператор, 4=Подробности
+    int  sortColumn_ = 0;   // 0=Время, 1=Устройство, 2=Событие, 3=Оператор, 4=Подробности
     bool sortAsc_    = false; // по умолчанию новые сверху
 };

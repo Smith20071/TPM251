@@ -10,7 +10,8 @@ bool SettingsRepository::load(AppSettings& out) {
         "       window_x, window_y, window_width, window_height, "
         "       update_url, update_mode, update_last_check, update_last_run_version, "
         "       update_pending_version, update_pending_changes, telemetry_temp_max, "
-        "       telemetry_show_power, installation_id, send_stats, stats_last_sent "
+        "       telemetry_show_power, installation_id, send_stats, stats_last_sent, "
+        "       update_last_run_build "
         "FROM app_settings WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -74,6 +75,7 @@ bool SettingsRepository::load(AppSettings& out) {
     out.installation_id = textCol(23);
     out.send_stats = sqlite3_column_int(stmt, 24) != 0;
     out.stats_last_sent = sqlite3_column_int64(stmt, 25);
+    out.update_last_run_build = sqlite3_column_int(stmt, 26);
 
     sqlite3_finalize(stmt);
     return true;
@@ -90,7 +92,7 @@ bool SettingsRepository::save(const AppSettings& s) {
         "  update_url = ?, update_mode = ?, update_last_check = ?, update_last_run_version = ?, "
         "  update_pending_version = ?, update_pending_changes = ?, telemetry_temp_max = ?, "
         "  telemetry_show_power = ?, installation_id = ?, send_stats = ?, "
-        "  stats_last_sent = ? "
+        "  stats_last_sent = ?, update_last_run_build = ? "
         "WHERE id = 1";
 
     if (sqlite3_prepare_v2(db_.handle(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -131,6 +133,7 @@ bool SettingsRepository::save(const AppSettings& s) {
     sqlite3_bind_text(stmt, 24, s.installation_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int (stmt, 25, s.send_stats ? 1 : 0);
     sqlite3_bind_int64(stmt, 26, s.stats_last_sent);
+    sqlite3_bind_int  (stmt, 27, s.update_last_run_build);
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     if (!ok) last_error_ = sqlite3_errmsg(db_.handle());

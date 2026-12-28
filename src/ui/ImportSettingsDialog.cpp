@@ -207,7 +207,7 @@ void ImportSettingsDialog::onImport(wxCommandEvent&) {
     showReport(report);
 
     EventLog::write(EventType::ImportSettings,
-        wxString::Format("Настройки: общих %d, интерфейсов %d (новых %d), печей %d",
+        wxString::Format("Настройки: общих %d, интерфейсов %d (новых %d), устройств %d",
                          report.general.rows, report.connections.rows,
                          report.connections.created, report.devices.rows));
 

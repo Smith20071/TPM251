@@ -90,7 +90,7 @@ bool sendRouteToFurnace(wxWindow* parent,
 
     const DeviceState st = devices->getState(dev.id);
     if (!st.connected) {
-        wxMessageBox(wxString::Format("Нет связи с печью \"%s\".\n%s",
+        wxMessageBox(wxString::Format("Нет связи с устройством \"%s\".\n%s",
                          wxString::FromUTF8(dev.name),
                          wxString::FromUTF8(st.error)),
                      caption, wxOK | wxICON_ERROR, parent);
@@ -106,7 +106,7 @@ bool sendRouteToFurnace(wxWindow* parent,
     }
 
     const int answer = wxMessageBox(
-        wxString::Format("Загрузить карту \"%s\" в печь \"%s\"?\n\n"
+        wxString::Format("Загрузить карту \"%s\" в устройство \"%s\"?\n\n"
                          "Готовых рецептов: %d из 3.\n"
                          "Операция 1 -> программа 1 и так далее. "
                          "Незаполненные программы будут обнулены.",
@@ -131,22 +131,22 @@ bool sendRouteToFurnace(wxWindow* parent,
         if (hasPart) {
             ++sent;
             EventLog::write(EventType::ProgramLoaded,
-                wxString::Format("Печь %d, программа %d: '%s'",
+                wxString::Format("Устройство %d, программа %d: '%s'",
                     dev.id, i + 1, wxString::FromUTF8(part.name)), dev.id);
         } else {
             ++cleared;
             EventLog::write(EventType::ProgramLoaded,
-                wxString::Format("Печь %d, программа %d: обнуление",
+                wxString::Format("Устройство %d, программа %d: обнуление",
                     dev.id, i + 1), dev.id);
         }
     }
 
     Logger::info(wxString::Format(
-        "Отправка карты '%s' в печь %d: рецептов %d, обнулено программ %d",
+        "Отправка карты '%s' в устройство %d: рецептов %d, обнулено программ %d",
         routeName, dev.id, sent, cleared));
 
     wxMessageBox(wxString::Format(
-                     "Команды поставлены в очередь для печи \"%s\":\n"
+                     "Команды поставлены в очередь для устройства \"%s\":\n"
                      "рецептов %d, обнулено программ %d.\n\n"
                      "Результат записи появится в сообщениях по мере выполнения.",
                      wxString::FromUTF8(dev.name), sent, cleared),
@@ -290,7 +290,7 @@ private:
 
         // --- Отправка карты в прибор ---
         wxBoxSizer* sendRow = new wxBoxSizer(wxHORIZONTAL);
-        sendRow->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+        sendRow->Add(new wxStaticText(this, wxID_ANY, "Устройство:"),
                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
         furnaceChoice_ = new wxChoice(this, wxID_ANY);
@@ -640,7 +640,7 @@ private:
 
         const int sel = furnaceChoice_->GetSelection();
         if (sel == wxNOT_FOUND || sel >= static_cast<int>(furnaces_.size())) {
-            wxMessageBox("Выберите печь.", "Загрузка карты", wxOK | wxICON_INFORMATION, this);
+            wxMessageBox("Выберите устройство.", "Загрузка карты", wxOK | wxICON_INFORMATION, this);
             return;
         }
 
@@ -707,7 +707,7 @@ private:
             int r = wxMessageBox(
                 wxString::Format("Заполнены не все рецепты (%d).\n"
                                  "Карта будет сохранена как черновик, "
-                                 "в печь уйдут только заполненные операции.\n"
+                                 "в устройство уйдут только заполненные операции.\n"
                                  "Продолжить?", emptyOps),
                 "Незаполненные операции",
                 wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this);
@@ -879,7 +879,7 @@ void RouteDialog::createControls() {
 
     if (!exportMode_) {
         // Загрузка карты целиком: операция 1 -> программа 1 и так далее
-        h->Add(new wxStaticText(this, wxID_ANY, "Печь:"),
+        h->Add(new wxStaticText(this, wxID_ANY, "Устройство:"),
                0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
         furnaceChoice_ = new wxChoice(this, wxID_ANY);
         for (const auto& d : furnaces_)
@@ -1034,7 +1034,7 @@ void RouteDialog::updateButtons() {
         btnLoad_->Enable(canLoad);
         if (devices_ == nullptr || furnaces_.empty()) {
             btnLoad_->SetToolTip(
-                "Нет включённых печей. Включите печь в меню Настройки -> Устройства.");
+                "Нет включённых устройств. Включите устройство в меню Настройки -> Устройства.");
         } else {
             btnLoad_->SetToolTip(
                 "Записать все операции карты в прибор: операция 1 -> программа 1, "
@@ -1189,7 +1189,7 @@ void RouteDialog::onLoadRoute(wxCommandEvent&) {
 
     const int sel = furnaceChoice_->GetSelection();
     if (sel == wxNOT_FOUND || sel >= static_cast<int>(furnaces_.size())) {
-        wxMessageBox("Выберите печь.", "Загрузка карты",
+        wxMessageBox("Выберите устройство.", "Загрузка карты",
                      wxOK | wxICON_INFORMATION, this);
         return;
     }
