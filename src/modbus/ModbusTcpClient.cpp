@@ -56,14 +56,25 @@ bool ModbusTcpClient::connect() {
     u_long mode = 1;
     ioctlsocket(s, FIONBIO, &mode);
 
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<u_short>(port_));
-    if (inet_pton(AF_INET, host_.c_str(), &addr.sin_addr) != 1) {
-        setError("invalid host: " + host_);
+    // Адрес может быть как числовым IPv4, так и доменным именем
+    // (например, DDNS-именем роутера). Разрешаем его через getaddrinfo;
+    // inet_pton принимал только числовой IPv4 и давал "invalid host".
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    addrinfo* resolved = nullptr;
+    const std::string portText = std::to_string(port_);
+    const int gai = getaddrinfo(host_.c_str(), portText.c_str(), &hints, &resolved);
+    if (gai != 0 || !resolved) {
+        setError("не удалось разрешить хост " + host_ + " (код " +
+                 std::to_string(gai) + ")");
         closesocket(s);
         return false;
     }
+    sockaddr_in addr{};
+    std::memcpy(&addr, resolved->ai_addr, sizeof(addr));
+    freeaddrinfo(resolved);
 
     int rc = ::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
     if (rc == SOCKET_ERROR) {
