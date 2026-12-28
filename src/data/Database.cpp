@@ -263,6 +263,7 @@ CREATE TABLE warmup_tasks (
 CREATE TABLE app_settings (
     id                 INTEGER PRIMARY KEY CHECK(id = 1),
     poll_interval_sec  INTEGER NOT NULL DEFAULT 5,
+    read_attempts      INTEGER NOT NULL DEFAULT 3 CHECK(read_attempts BETWEEN 1 AND 5),
     confirm_start      INTEGER NOT NULL DEFAULT 1,
     last_user_name     TEXT    NOT NULL DEFAULT '',
     last_layout        INTEGER NOT NULL DEFAULT 4 CHECK(last_layout IN (1,2,4,8)),
@@ -850,6 +851,7 @@ bool Database::initSchema() {
             { "update_last_run_build", "update_last_run_build INTEGER NOT NULL DEFAULT 0" },
             { "update_pending_version", "update_pending_version TEXT NOT NULL DEFAULT ''" },
             { "update_pending_changes", "update_pending_changes TEXT NOT NULL DEFAULT ''" },
+            { "read_attempts", "read_attempts INTEGER NOT NULL DEFAULT 3 CHECK(read_attempts BETWEEN 1 AND 5)" },
             { "telemetry_temp_max", "telemetry_temp_max INTEGER NOT NULL DEFAULT 1300" },
             { "telemetry_show_power", "telemetry_show_power INTEGER NOT NULL DEFAULT 1" },
             { "installation_id", "installation_id TEXT NOT NULL DEFAULT ''" },

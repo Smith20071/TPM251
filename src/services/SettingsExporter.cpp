@@ -40,7 +40,7 @@ bool SettingsExporter::run(const std::string& zipPath, SettingsExportReport& out
     {
         struct Field { const char* name; };
         static const Field fields[] = {
-            { "poll_interval_sec" }, { "confirm_start" }, { "last_layout" },
+            { "poll_interval_sec" }, { "read_attempts" }, { "confirm_start" }, { "last_layout" },
             { "telemetry_scale" }, { "close_action" }, { "history_depth_days" },
             { "sound_enabled" }, { "sound_duration_sec" }, { "sound_volume" },
         };

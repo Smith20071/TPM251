@@ -1037,11 +1037,11 @@ void MainFrame::onSettings(wxCommandEvent&) {
     SettingsRepository repo(app->db());
     SettingsDialog dlg(this, repo);
     const int rc = dlg.ShowModal();
-    // Перезапуск нужен только после сохранения и только если изменился
-    // период опроса: остальные настройки не меняют работу каналов.
-    if (rc == wxID_OK && dlg.PollIntervalChanged()) {
+    // Перезапуск нужен только после сохранения и только если изменились
+    // параметры опроса: остальные настройки не меняют работу каналов.
+    if (rc == wxID_OK && dlg.PollingChanged()) {
         if (pidTest_ && pidTest_->isActive())
-            SetStatusText("Период опроса изменится после завершения ПИД-теста", 2);
+            SetStatusText("Настройки опроса изменятся после завершения ПИД-теста", 2);
         else
             restartDevices();
     }
@@ -1119,7 +1119,7 @@ void MainFrame::restartDevices() {
         if (d.enable && d.service) polled.push_back(d);
 
     // Поток — на канал связи; печи на канале различаются адресом
-    devices_.configure(conns, polled, cfg.poll_interval_sec);
+    devices_.configure(conns, polled, cfg.poll_interval_sec, cfg.read_attempts);
 
     Logger::info(wxString::Format(
         "Опрос перезапущен: каналов %d, печей на опросе %d",

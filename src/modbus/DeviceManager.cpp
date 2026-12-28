@@ -11,7 +11,7 @@ DeviceManager::~DeviceManager() {
 // ============================================================
 void DeviceManager::configure(const std::vector<Connection>& connections,
                               const std::vector<Device>& devices,
-                              int pollIntervalSec) {
+                              int pollIntervalSec, int readAttempts) {
     std::lock_guard<std::mutex> lock(mutex_);
 
     // 1. Остановить всё, что было
@@ -36,7 +36,8 @@ void DeviceManager::configure(const std::vector<Connection>& connections,
         }
         if (own.empty()) continue;
 
-        auto channel = std::make_unique<ChannelThread>(c, own, pollIntervalSec, sink_);
+        auto channel = std::make_unique<ChannelThread>(
+            c, own, pollIntervalSec, readAttempts, sink_);
         channel->Run();
         channels_.push_back(std::move(channel));
     }

@@ -145,6 +145,7 @@ bool SettingsImporter::process(bool write, SettingsImportReport& out) {
     struct GeneralField { const char* name; bool isInt; int lo, hi; };
     static const GeneralField generalFields[] = {
         { "poll_interval_sec", true, 1, 3600 },
+        { "read_attempts", true, 1, 5 },
         { "confirm_start", true, 0, 1 },
         { "last_layout", true, 1, 8 },
         { "telemetry_scale", true, 1, 1440 },

@@ -311,6 +311,7 @@ struct Connection {
 // ============================================================
 struct AppSettings {
     int poll_interval_sec = 5;
+    int read_attempts = 3;          // попыток чтения блока подряд (1..5)
     bool confirm_start = true;
 
     std::string last_user_name;

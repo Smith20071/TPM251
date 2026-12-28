@@ -25,6 +25,7 @@ public:
     ChannelThread(const Connection& connection,
                   const std::vector<Device>& devices,
                   int pollIntervalSec,
+                  int readAttempts,
                   wxEvtHandler* sink);
     ~ChannelThread() override;
 
@@ -70,11 +71,16 @@ private:
     std::unique_ptr<IModbusClient> makeClient() const;
 
     bool ensureConnected();
+    bool ensureConnectedWithRetries();
     bool waitBeforeReconnect();
     int  reconnectPauseMs() const;
+    bool readHoldingWithRetries(uint16_t address, uint16_t count,
+                                std::vector<uint16_t>& out, size_t minCount,
+                                const std::string& stage, int deviceId,
+                                std::string& error);
     void pollWorker(Worker& w);
     bool processCommands(Worker& w);
-    bool readSlot(int slot, std::vector<Step>& out);
+    bool readSlot(Worker& w, int slot, std::vector<Step>& out, std::string& error);
 
     void updateState(Worker& w, const std::function<void(DeviceState&)>& fn);
     void publishState(const Worker& w);
@@ -89,6 +95,7 @@ private:
     Connection                  connection_;
     std::vector<std::unique_ptr<Worker>> workers_;
     int                         pollIntervalSec_;
+    int                         readAttempts_;
     wxEvtHandler*               sink_;
     std::unique_ptr<IModbusClient> client_;
     std::atomic<bool>           stopFlag_;

@@ -8,8 +8,9 @@
 class SettingsDialog : public wxDialog {
 public:
     SettingsDialog(wxWindow* parent, SettingsRepository& repo);
-    bool PollIntervalChanged() const {
-        return settings_.poll_interval_sec != oldSettings_.poll_interval_sec;
+    bool PollingChanged() const {
+        return settings_.poll_interval_sec != oldSettings_.poll_interval_sec ||
+               settings_.read_attempts != oldSettings_.read_attempts;
     }
 
 private:
@@ -28,6 +29,7 @@ private:
 
     // Опрос и телеметрия
     wxSpinCtrl* pollCtrl_;
+    wxSpinCtrl* readAttemptsCtrl_;
 
     // Поведение
     wxCheckBox* confirmCheck_;

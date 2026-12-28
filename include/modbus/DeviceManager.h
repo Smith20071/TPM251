@@ -31,7 +31,7 @@ public:
     // по текущим настройкам интерфейсов и устройств.
     void configure(const std::vector<Connection>& connections,
                    const std::vector<Device>& devices,
-                   int pollIntervalSec);
+                   int pollIntervalSec, int readAttempts = 3);
 
     // Остановить все каналы (выход из программы)
     void stopAll();

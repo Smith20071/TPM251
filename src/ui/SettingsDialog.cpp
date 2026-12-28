@@ -44,6 +44,18 @@ void SettingsDialog::createControls() {
                                wxSP_ARROW_KEYS, 1, 3600, 5);
     grid->Add(pollCtrl_, 0);
 
+    grid->Add(new wxStaticText(this, wxID_ANY, "Количество попыток чтения:"),
+              0, wxALIGN_CENTER_VERTICAL);
+    readAttemptsCtrl_ = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
+                                       wxDefaultPosition, wxDefaultSize,
+                                       wxSP_ARROW_KEYS, 1, 5, 3);
+    readAttemptsCtrl_->SetToolTip(
+        "Сколько раз подряд программа пытается прочитать блок данных, прежде чем "
+        "зафиксировать потерю связи.\n"
+        "1 — фиксировать с первого сбоя; 3 — первая попытка и два повтора.\n"
+        "Кратковременные сбои, устранённые повтором, остаются только в файловом журнале.");
+    grid->Add(readAttemptsCtrl_, 0);
+
     v->Add(grid, 0, wxEXPAND | wxALL, 12);
 
     confirmCheck_ = new wxCheckBox(this, wxID_ANY,
@@ -191,7 +203,7 @@ void SettingsDialog::createControls() {
     v->Add(statsBox, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     wxStaticText* hint = new wxStaticText(this, wxID_ANY,
-        "Период опроса общий для всех печей. Параметры подключения "
+        "Период опроса и число попыток чтения общие для всех печей. Параметры подключения "
         "каждой печи настраиваются в разделе «Настройки - Устройства».");
     wxFont f = hint->GetFont();
     f.SetStyle(wxFONTSTYLE_ITALIC);
@@ -218,6 +230,7 @@ void SettingsDialog::createControls() {
 
 void SettingsDialog::fillControls() {
     pollCtrl_->SetValue(settings_.poll_interval_sec);
+    readAttemptsCtrl_->SetValue(settings_.read_attempts);
     confirmCheck_->SetValue(settings_.confirm_start);
     if (settings_.close_action == "close") {
         closeActionChoice_->SetSelection(1);
@@ -243,6 +256,7 @@ void SettingsDialog::fillControls() {
 
 bool SettingsDialog::collectSettings() {
     settings_.poll_interval_sec = pollCtrl_->GetValue();
+    settings_.read_attempts     = readAttemptsCtrl_->GetValue();
     settings_.confirm_start     = confirmCheck_->GetValue();
     settings_.close_action = (closeActionChoice_->GetSelection() == 1)
                              ? "close" : "tray";
@@ -288,6 +302,7 @@ void SettingsDialog::onSave(wxCommandEvent&) {
 
     wxString ch;
     EventLog::diff("Период опроса",       oldSettings_.poll_interval_sec, settings_.poll_interval_sec, ch);
+    EventLog::diff("Количество попыток чтения", oldSettings_.read_attempts, settings_.read_attempts, ch);
     EventLog::diff("Подтверждать запуск", oldSettings_.confirm_start,     settings_.confirm_start,     ch);
     EventLog::diff("Раскладка",           oldSettings_.last_layout,       settings_.last_layout,       ch);
     EventLog::diff("Локальная папка обновлений", oldSettings_.update_local_dir,

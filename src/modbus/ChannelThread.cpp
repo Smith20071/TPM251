@@ -178,10 +178,12 @@ bool resetCompletedProgram(IModbusClient& client, std::string& error) {
 ChannelThread::ChannelThread(const Connection& connection,
                              const std::vector<Device>& devices,
                              int pollIntervalSec,
+                             int readAttempts,
                              wxEvtHandler* sink)
     : wxThread(wxTHREAD_JOINABLE)
     , connection_(connection)
     , pollIntervalSec_(pollIntervalSec > 0 ? pollIntervalSec : 5)
+    , readAttempts_(readAttempts >= 1 && readAttempts <= 5 ? readAttempts : 3)
     , sink_(sink)
     , stopFlag_(false)
 {
@@ -269,6 +271,35 @@ bool ChannelThread::ensureConnected() {
         if (!waited) return false;
     }
     return client_->connect();
+}
+
+// Подключение перед очередным циклом опроса. Это не повтор записи команд:
+// команды по-прежнему выполняются один раз, а здесь только устанавливается
+// соединение, без которого чтение невозможно.
+bool ChannelThread::ensureConnectedWithRetries() {
+    for (int attempt = 1; attempt <= readAttempts_; ++attempt) {
+        if (stopFlag_ || TestDestroy()) return false;
+        if (ensureConnected()) {
+            if (attempt > 1) {
+                Logger::info(wxString::Format(
+                    "Канал '%s': подключение восстановлено с попытки %d/%d",
+                    wxString::FromUTF8(asUtf8(connection_.name)),
+                    attempt, readAttempts_));
+            }
+            return true;
+        }
+        reconnectPausePending_ = true;
+        if (stopFlag_ || TestDestroy()) return false;
+        const std::string err = client_
+            ? client_->lastError()
+            : std::string("клиент не создан");
+        Logger::info(wxString::Format(
+            "Канал '%s': ошибка подключения, попытка %d/%d: %s",
+            wxString::FromUTF8(asUtf8(connection_.name)),
+            attempt, readAttempts_,
+            wxString::FromUTF8(asUtf8(err))));
+    }
+    return false;
 }
 
 int ChannelThread::reconnectPauseMs() const {
@@ -410,14 +441,73 @@ void ChannelThread::waitInterval() {
 // ============================================================
 //  Опрос одного прибора
 // ============================================================
-bool ChannelThread::readSlot(int slot, std::vector<Step>& out) {
+bool ChannelThread::readHoldingWithRetries(uint16_t address, uint16_t count,
+                                           std::vector<uint16_t>& out,
+                                           size_t minCount,
+                                           const std::string& stage, int deviceId,
+                                           std::string& error) {
+    error.clear();
     out.clear();
-    std::vector<uint16_t> regs;
-    if (!client_->readHoldingRegisters(slotBase(slot), 20, regs) || regs.size() < 20)
-        {
-            if (!client_->isConnected()) reconnectPausePending_ = true;
+    std::string lastFailure;
+    for (int attempt = 1; attempt <= readAttempts_; ++attempt) {
+        if (stopFlag_ || TestDestroy()) {
+            error = "остановлено";
             return false;
         }
+        if (!ensureConnected()) {
+            lastFailure = client_ ? client_->lastError()
+                                  : std::string("клиент не создан");
+            if (lastFailure.empty()) lastFailure = "не удалось подключиться";
+            reconnectPausePending_ = true;
+            if (stopFlag_ || TestDestroy()) return false;
+            Logger::info(wxString::Format(
+                "Канал '%s', устройство %d: ошибка чтения [%s], попытка %d/%d: %s",
+                wxString::FromUTF8(asUtf8(connection_.name)), deviceId,
+                wxString::FromUTF8(asUtf8(stage)), attempt, readAttempts_,
+                wxString::FromUTF8(asUtf8(lastFailure))));
+            continue;
+        }
+
+        out.clear();
+        const bool ok = client_->readHoldingRegisters(address, count, out) &&
+                        out.size() >= minCount;
+        if (ok) {
+            if (attempt > 1) {
+                Logger::info(wxString::Format(
+                    "Канал '%s', устройство %d: чтение [%s] успешно с попытки %d/%d",
+                    wxString::FromUTF8(asUtf8(connection_.name)), deviceId,
+                    wxString::FromUTF8(asUtf8(stage)),
+                    attempt, readAttempts_));
+            }
+            error.clear();
+            return true;
+        }
+
+        lastFailure = client_->lastError();
+        if (lastFailure.empty()) lastFailure = "неполный ответ";
+        // Закрываем соединение/порт после любой неудачной попытки чтения:
+        // для TCP это исключает приём запоздавшего ответа, для RTU —
+        // очищает буфер при повторном открытии порта.
+        client_->disconnect();
+        reconnectPausePending_ = true;
+        Logger::info(wxString::Format(
+            "Канал '%s', устройство %d: ошибка чтения [%s], попытка %d/%d: %s",
+            wxString::FromUTF8(asUtf8(connection_.name)), deviceId,
+            wxString::FromUTF8(asUtf8(stage)), attempt, readAttempts_,
+            wxString::FromUTF8(asUtf8(lastFailure))));
+    }
+    error = lastFailure;
+    return false;
+}
+
+bool ChannelThread::readSlot(Worker& w, int slot, std::vector<Step>& out,
+                             std::string& error) {
+    out.clear();
+    std::vector<uint16_t> regs;
+    if (!readHoldingWithRetries(slotBase(slot), 20, regs, 20,
+                                "слот " + std::to_string(slot),
+                                w.device.id, error))
+        return false;
 
     // Возвращаем все 5 шагов: неиспользуемые — с temp = 0. Так плитка может
     // показать «5 клеток», сразу видно, сколько шагов реально задано.
@@ -448,23 +538,27 @@ void ChannelThread::pollWorker(Worker& w) {
     std::vector<uint16_t> regs;
     std::vector<uint16_t> stateRegs;
     std::string failStage;
-    if (!client_->readHoldingRegisters(0x0003, 10, regs) || regs.size() < 10) {
+    std::string readError;
+    if (!readHoldingWithRetries(0x0003, 10, regs, 10, "0x0003",
+                                w.device.id, readError)) {
         failStage = "0x0003";
     } else {
         wxMilliSleep(kInterRequestPauseMs);
-        if (!client_->readHoldingRegisters(0x000F, 3, stateRegs) ||
-            stateRegs.size() < 3) {
+        if (!readHoldingWithRetries(0x000F, 3, stateRegs, 3, "0x000F",
+                                    w.device.id, readError)) {
             failStage = "0x000F";
         }
     }
     if (!failStage.empty()) {
-        std::string err = client_->lastError();
+        if (stopFlag_ || TestDestroy()) return;
+        std::string err = readError;
         if (err.empty()) err = "неполный ответ";
 
         client_->disconnect();
         reconnectPausePending_ = true;
         const std::string utf8Err = asUtf8(
-            "ошибка опроса [" + failStage + "]: " + err);
+            "ошибка опроса [" + failStage + "]: " + err +
+            " (попыток: " + std::to_string(readAttempts_) + ")");
         updateState(w, [&utf8Err](DeviceState& s) {
             s.connected = false;
             s.error = utf8Err;
@@ -507,23 +601,30 @@ void ChannelThread::pollWorker(Worker& w) {
 
     std::vector<Step> slots[3];
     bool slotsRead[3] = { false, false, false };
+    std::string slotErrors[3];
     std::string slotErr;
 
     if (readAll) {
         for (int k = 0; k < 3; ++k) {
             wxMilliSleep(kInterRequestPauseMs);
-            slotsRead[k] = readSlot(k + 1, slots[k]);
+            slotsRead[k] = readSlot(w, k + 1, slots[k], slotErrors[k]);
+            if (stopFlag_ || TestDestroy()) return;
         }
         w.slotsFullAttempted = true;
     } else if (program >= 1 && program <= 3) {
         wxMilliSleep(kInterRequestPauseMs);
-        slotsRead[program - 1] = readSlot(program, slots[program - 1]);
+        slotsRead[program - 1] = readSlot(w, program, slots[program - 1],
+                                          slotErrors[program - 1]);
+        if (stopFlag_ || TestDestroy()) return;
     }
     for (int k = 0; k < 3; ++k) {
         if (!slotsRead[k] && (idle || static_cast<int>(program) == k + 1)) {
-            const std::string err = client_->lastError();
+            const std::string err = slotErrors[k].empty()
+                                       ? std::string("неполный ответ")
+                                       : slotErrors[k];
             slotErr = "слот " + std::to_string(k + 1) + ": " +
-                      (err.empty() ? "неполный ответ" : err);
+                      err + " (попыток: " +
+                      std::to_string(readAttempts_) + ")";
             break;
         }
     }
@@ -979,15 +1080,21 @@ bool ChannelThread::processCommands(Worker& w) {
     // -------- Прочитать программы из прибора --------
     case CommandType::ReadConfig: {
         bool any = false;
+        std::string lastSlotError;
         for (int k = 0; k < 3; ++k) {
             client_->setUnitId(w.device.addr);
             std::vector<Step> steps;
-            if (!readSlot(k + 1, steps)) continue;
+            std::string slotError;
+            if (!readSlot(w, k + 1, steps, slotError)) {
+                lastSlotError = slotError;
+                continue;
+            }
             any = true;
             updateState(w, [&](DeviceState& s) { s.slotSteps[k] = steps; });
         }
         if (!any) {
-            msg = "не удалось прочитать программы: " + client_->lastError();
+            msg = "не удалось прочитать программы: " +
+                  (lastSlotError.empty() ? client_->lastError() : lastSlotError);
             break;
         }
         ok  = true;
@@ -1041,7 +1148,7 @@ wxThread::ExitCode ChannelThread::Entry() {
             reconnectPausePending_ = true;
 
         // 2. Связь
-        if (!ensureConnected()) {
+        if (!ensureConnectedWithRetries()) {
             std::string err = client_->lastError();
             if (err.empty()) err = "не удалось подключиться";
             markAllDisconnected("подключение: " + err);

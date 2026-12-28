@@ -146,7 +146,8 @@ bool App::OnInit() {
                      + "\n\nБудут использованы значения по умолчанию.",
                      "Настройки", wxOK | wxICON_WARNING);
     } else {
-        Logger::info("Настройки загружены (poll=" + std::to_string(cfg.poll_interval_sec) + " с)");
+        Logger::info("Настройки загружены (poll=" + std::to_string(cfg.poll_interval_sec) +
+                     " с, попыток чтения=" + std::to_string(cfg.read_attempts) + ")");
         // ID установки: один раз для новой базы или базы, обновлённой со старой версии.
         // Если ID уже есть — не меняем его никогда.
         if (cfg.installation_id.empty()) {
@@ -263,7 +264,7 @@ bool App::OnInit() {
         if (!deviceRepo.listAll(devs))
             Logger::error("Не удалось прочитать устройства: " + deviceRepo.lastError());
 
-        devices_->configure(conns, devs, cfg.poll_interval_sec);
+        devices_->configure(conns, devs, cfg.poll_interval_sec, cfg.read_attempts);
 
         int enabledChannels = 0;
         for (const auto& c : conns) {
