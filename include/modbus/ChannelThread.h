@@ -66,6 +66,10 @@ private:
         // чтобы не писать одинаковое событие в журнал на каждом цикле.
         std::string lastPollError;
 
+        // Последняя ошибка необязательного чтения 0x000D — чтобы не
+        // повторять одинаковую строку в файловом журнале на каждом цикле.
+        std::string lastSetpointError;
+
     };
 
     std::unique_ptr<IModbusClient> makeClient() const;

@@ -526,15 +526,16 @@ bool ChannelThread::readSlot(Worker& w, int slot, std::vector<Step>& out,
 void ChannelThread::pollWorker(Worker& w) {
     client_->setUnitId(w.device.addr);
 
-    // В «Стоп» ТРМ251 не отдаёт 0x000D (мгновенную уставку) — отвечает
-    // exception 0x11. Поэтому читаем двумя блоками без него:
+    // В «Стоп» ТРМ251 не отдаёт 0x000D (мгновенную уставку) — её там нет.
+    // Поэтому обязательные данные читаем двумя блоками без него:
     // 0x0003..0x000C (статус, температура, мощность) и
     // 0x000F..0x0011 (программа, шаг, режим).
     // Регистр 0x000E (состояние устройства сигнализации) не читается: он
     // нигде не используется, аварию определяем по режиму 2 из 0x0011.
-    // Регистр 0x000D не читаем вообще: у ТРМ251 известная проблема —
-    // чтение мгновенной уставки может приводить к таймаутам и зависанию
-    // обмена. Получаем только целевую уставку шага из прочитанных слотов.
+    // Регистр 0x000D читаем только после подтверждения mode==1 («Работа»):
+    // в «Стоп»/«Завершено» мгновенной уставки нет. Это необязательное
+    // значение: ошибка его чтения не считается потерей связи и не пишется
+    // в журнал событий.
     std::vector<uint16_t> regs;
     std::vector<uint16_t> stateRegs;
     std::string failStage;
@@ -576,10 +577,38 @@ void ChannelThread::pollWorker(Worker& w) {
     const uint16_t step     = stateRegs[1];
     const uint16_t mode     = stateRegs[2];
 
-    // Мгновенная уставка (0x000D) намеренно не читается — см. комментарий
-    // в начале pollWorker. Интерфейс показывает «Мгнв.: —».
-    const uint16_t setpointRaw = 0;
-    const bool hasSetpoint = false;
+    // Мгновенная уставка (0x000D) существует только в режиме «Работа».
+    // Читаем её одним запросом; при ошибке оставляем «Мгнв.: —», не меняя
+    // состояние связи и не создавая событие журнала.
+    uint16_t setpointRaw = 0;
+    bool hasSetpoint = false;
+    if (mode == 1) {
+        wxMilliSleep(kInterRequestPauseMs);
+        std::vector<uint16_t> spRegs;
+        if (client_->readHoldingRegisters(0x000D, 1, spRegs) && spRegs.size() >= 1) {
+            setpointRaw = spRegs[0];
+            hasSetpoint = true;
+            if (!w.lastSetpointError.empty()) {
+                Logger::info(wxString::Format(
+                    "Канал '%s', устройство %d: необязательное чтение [0x000D] восстановилось",
+                    wxString::FromUTF8(asUtf8(connection_.name)), w.device.id));
+                w.lastSetpointError.clear();
+            }
+        } else {
+            std::string spErr = client_->lastError();
+            if (spErr.empty()) spErr = "неполный ответ";
+            if (!client_->isConnected()) reconnectPausePending_ = true;
+            if (spErr != w.lastSetpointError) {
+                Logger::info(wxString::Format(
+                    "Канал '%s', устройство %d: необязательное чтение [0x000D] в режиме Работа не удалось: %s",
+                    wxString::FromUTF8(asUtf8(connection_.name)), w.device.id,
+                    wxString::FromUTF8(asUtf8(spErr))));
+                w.lastSetpointError = spErr;
+            }
+        }
+    } else {
+        w.lastSetpointError.clear();
+    }
 
     const uint32_t bits = (static_cast<uint32_t>(floatHi) << 16)
                         |  static_cast<uint32_t>(floatLo);
