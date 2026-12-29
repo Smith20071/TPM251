@@ -16,6 +16,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from help_nav import inject_help_nav
+
 
 def parse_key(name: str):
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", name)
@@ -124,6 +126,7 @@ def generate_history(root: Path, help_dir: Path | None = None, txt_paths=None):
         p = Path(p)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8-sig", newline="")
+    inject_help_nav(help_dir, root)
     return entries
 
 

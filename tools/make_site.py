@@ -14,6 +14,8 @@ import json
 import shutil
 from pathlib import Path
 
+from help_nav import inject_help_nav
+
 
 def parse_changes_block(block: str) -> tuple[str, list[str]]:
     lines = [line.strip() for line in block.splitlines() if line.strip()]
@@ -72,6 +74,7 @@ def build_site(root: Path, updates_root: Path, site_dir: Path) -> Path:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HeatControl — управление муфельными печами</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <style>
 body {{ font-family: "Segoe UI", Arial, sans-serif; color:#1f2933; margin:0; line-height:1.55; background:#f6f8fb; }}
 main {{ max-width: 900px; margin: 0 auto; padding: 36px 20px 56px; }}
@@ -141,9 +144,11 @@ a {{ color:#1a5fb4; }}
     (site_dir / "index.html").write_text(page, encoding="utf-8", newline="\n")
     help_src = root / "build" / "data" / "help"
     help_dst = site_dir / "help"
+    inject_help_nav(help_src, root)
     if help_dst.exists():
         shutil.rmtree(help_dst)
     shutil.copytree(help_src, help_dst)
+    shutil.copyfile(help_src / "favicon.ico", site_dir / "favicon.ico")
     return site_dir / "index.html"
 
 

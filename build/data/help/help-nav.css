@@ -1,0 +1,21 @@
+.help-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0 0 18px;
+  padding: 9px 12px;
+  background: #eef5ff;
+  border: 1px solid #c9d9ee;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.help-nav a {
+  color: #2060b0;
+  text-decoration: none;
+  font-weight: 600;
+}
+.help-nav a:hover { text-decoration: underline; }
+.help-nav .help-nav-disabled { color: #8a94a0; }
+.help-nav .help-nav-sep { color: #9aa8b8; }
