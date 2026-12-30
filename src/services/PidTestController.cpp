@@ -81,7 +81,7 @@ wxString PidTestController::makeMetricsText(const pidtune::Recommendation* rec) 
         s = wxString::Format(
             "Pu=%.1f с; a=%.2f °C; скважность=%.1f %%; Ku=%.4f; Kc=%.4f; "
             "Pb=%.3f °C; ti=%s (%d с); Td=%.2f с; td.ti=%.4f; P.nom=%.0f %%; "
-            "i.min=%.0f %%; i.UPr=%.0f %% (смещение от P.nom)",
+            "i.min=%.0f %%; i.UPr=%.0f %% (абсолютные пределы интеграла)",
             rec->pu, rec->amplitude, rec->dutyPct, rec->ku, rec->kc,
             rec->pb, fmtMinSec(rec->tiSec),
             static_cast<int>(std::llround(rec->tiSec)), rec->tdSec, rec->tdTi,
@@ -391,8 +391,8 @@ void PidTestController::finishRecommended() {
         "  td.ti = %.3f  (Td/Ti = %.4f)\n"
         "  Контрольно: Kc=%.4f; Ti=%.1f с; Td=%.2f с\n"
         "  P.nom = %.0f %%\n"
-        "  i.min = %.0f %%  (смещение от P.nom)\n"
-        "  i.UPr = %.0f %%  (смещение от P.nom)\n",
+        "  i.min = %.0f %%  (абсолютный предел интеграла)\n"
+        "  i.UPr = %.0f %%  (абсолютный предел интеграла)\n",
         rec.pb, fmtMinSec(rec.tiSec), static_cast<int>(std::llround(rec.tiSec)),
         rec.tdTi, rec.tdTi, rec.kc, rec.tiSec, rec.tdSec, rec.pNom, rec.iMin, rec.iUPr);
     result += "Параметры теста: " + configText() + "\n";
